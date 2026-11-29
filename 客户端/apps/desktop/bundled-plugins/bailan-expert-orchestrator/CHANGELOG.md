@@ -2,15 +2,20 @@
 
 All notable changes to `dsh-expert-orchestrator`. Format loosely follows Keep a Changelog; versions are plugin semver (independent of the host `dsh` version, which is declared via `engines.dsh` / `peerDependencies`).
 
-## [Unreleased] — BaiLan 客户端内置版（部署修订 `2.9.8+bailan2`）
+## [Unreleased] — BaiLan 客户端内置版（部署修订 `2.9.8+bailan8`）
 
 ### Added
+
+- 白岚专家主会话和新召唤的专家可以用 `browser` 点击、填表并返回截图文件。被召唤专家的浏览器权限按专家档案生效，并随专家会话保存。
 
 - **输入框「专家」选择器：按会话指定专家 / 团队** (`lib/client.js` + `lib/teams.js` + `lib/remote.js` + `lib/tools.js`): 客户端在 `conversation.input.left` 槽位注册「专家」按钮与弹层，用户为**当前会话**勾选专家（≤8，`summon_experts` 单批上限）或选用已保存的团队，不必每条消息都写“召唤某某专家”。宿主侧 `lib/teams.js` 负责团队（每队 1–8 位、≤50 个、名称 ≤40 字、说明 ≤500 字，`expectedRevision` 乐观锁）与会话选择（按会话 last-write-wins，只保留最近更新的 200 条），落盘在 `expert-sources/teams.json`（USER_DATA 侧，部署刷新不覆盖）；专家以 `{source, file}` 引用存储，名称在读取时从合并花名册解析，被停用 / 改名 / 移除的专家在界面显示为不可用且不进提示。`lib/remote.js` 新增 `getComposerState` / `setSessionSelection` / `saveTeam` / `deleteTeam` 四个 RPC。**模型可见面**：`lib/tools.js` 经 `ctx.systemPrompt.context` 注册 `expert-orchestrator:selection` 运行时上下文（旧宿主无 context 面时退回动态 section），把本会话的选择渲染成“已指定专家 + 协作方式”提示——多位走 `summon_experts`、一位走 `summon_expert`，选团队时可按任务内容只召唤相关成员；未选择或子代理会话贡献空串，被召唤专家不继承父会话的选择。注册失败只降级为 `console.error`，不影响召唤工具。
 - **被召唤专家在客户端的可见位置（说明，非插件代码变更）**: 专家仍以普通子智能体运行（标签 `expert:<名称>`），不是宿主「智能体团队」功能的 teammate，因此不在其“成员”名单里；BaiLan 客户端的团队面板另设“子智能体”一栏列出它们（客户端 `client-ui-agent-team` 包的变更）。README 已补充这一点。
 
 ### Fixed
 
+- 普通专家模式通过「同意执行／调整方案」选择卡征求用户批准。选定团队后，主会话同样等候当前方案的批准再委派实施。
+- 主会话按当前工具清单加载编排技能。单专家直接答复，由宿主回传。中转仅返回安全检查中断提示时，主会话收到该专家的中断错误并结束等待。
+- 桌面主会话在后台专家工作期间继续处理独立步骤，随后保持派工回合打开。专家通知和用户插话会在同一回合继续，点击停止会取消本轮仍在运行的专家。
 - 通过 `run_code` 派出的专家和专家小组现在返回后台任务编号。即使派发程序超时，主会话仍可领取结果。主动停止发起委派的轮次或调用 `job_kill` 会取消任务。
 - **首次启动缺少合并花名册，内置专家不可用** (`lib/index.js`): 此前只有登记过来源（存在 `sources.json`）或发生过旧专家迁移时才重建合并视图，从未动过来源的新档案没有 `merged/roster.json`。现在只要花名册文件缺失就强制重建一次（含派生目录 `merged/` 被删除后的情形），内置专家从首次启动起即可召唤，也能在「专家」选择器里列出，而不是等到下载过某个来源之后。
 

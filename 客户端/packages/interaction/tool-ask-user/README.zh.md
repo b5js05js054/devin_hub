@@ -41,6 +41,8 @@ kind: "package-reference"
 
 ### 何时调用该工具
 
+对允许多选的题目设置 `multi_select: true`，默认是单选。两种模式都兼容布尔别名 `multiSelect`。显式设置的 `multi_select` 优先，包括 `false`。
+
 发送一个或多个问题，每个问题的 `id` 在本次调用内必须唯一；回答会带回这些 id。推荐选项放在首位，并在标签末尾追加 `(Recommended)`。可选的单次调用 `timeout` 以秒为单位；如果没有回答就无法安全继续，请使用 `-1`。超时绝不表示批准。在 Web 卡片中，开始编辑或选择“慢慢回答”也会让该 Client 的等待持续到提交或取消。
 
 ```json

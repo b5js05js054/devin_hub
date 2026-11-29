@@ -63,7 +63,7 @@ No direct invalidation; the named consumer owns any request-prefix changes.
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-None.
+Projection version 3 rebuilds cached questions from the recorded arguments, restoring multi-select flags that earlier versions dropped.
 
 </details>
 

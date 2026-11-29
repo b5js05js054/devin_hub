@@ -18,11 +18,16 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./when-available": {
+      "types": "./lib/types/when-available.d.ts",
+      "default": "./lib/when-available.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
   "files": [
     "lib/index.js",
+    "lib/when-available.js",
     "lib/types/**/*.d.ts"
   ],
   "license": "MIT",

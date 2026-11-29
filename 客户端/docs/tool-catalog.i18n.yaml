@@ -9,8 +9,8 @@
   en: 6cc2cd9ced70bb09
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: 0131044213ccedc2
-  zh: 23ff6005d1ad14be
+  en: e827f57a78d256d3
+  zh: bc2483269bd872e9
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
@@ -61,7 +61,7 @@
   zh: c44a74e0f9e21ab4
 /tool-schema-catalog/deepseek-ai-dsh-tool-browser/browser:
   en: dc4cc0e1095239cf
-  zh: 5943295b8748f3c5
+  zh: 7d11a837fb66f058
 /tool-schema-catalog/deepseek-ai-dsh-tool-ask-user:
   en: e713a4a11a15d13c
   zh: e713a4a11a15d13c
@@ -131,6 +131,9 @@
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs/edit:
   en: 5b6a252adde51af6
   zh: 7aa172a5d8b9cbd2
+/tool-schema-catalog/deepseek-ai-dsh-tool-fs/notebook-edit:
+  en: d0799cb2a36b1867
+  zh: a647ad23cb4d3eb1
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs/read:
   en: 94bfc5b03c63baef
   zh: 339338a0e74696c3
@@ -201,8 +204,8 @@
   en: 32982123b1f0e5bc
   zh: 32982123b1f0e5bc
 /tool-schema-catalog/deepseek-ai-dsh-tool-lsp/lsp:
-  en: 14b0853a96ccbf6d
-  zh: 3ce3607e18c99dad
+  en: 23923472f2e68d23
+  zh: 23a98acf0f5c5803
 /tool-schema-catalog/deepseek-ai-dsh-tool-ralph:
   en: 45bd083870e2c92d
   zh: 45bd083870e2c92d

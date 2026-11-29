@@ -262,38 +262,45 @@
     },
     {
       "name": "lsp",
-      "description": "Query a language server for precise code navigation. operation is one of goToDefinition, findReferences, goToImplementation, hover. line and character are one-based UTF-16 cursor coordinates. findReferences includes the declaration.",
+      "description": "Query a language server for precise code navigation. Use one-based UTF-16 cursor positions for definitions, references, implementations, hover, callers (incomingCalls) and callees (outgoingCalls). documentSymbol and diagnostics take only file_path. workspaceSymbol searches the project containing file_path for a symbol name. findReferences includes the declaration.",
       "parameters": {
         "type": "object",
         "properties": {
           "operation": {
             "type": "string",
-            "description": "goToDefinition, findReferences, goToImplementation, or hover.",
+            "description": "Choose a code-navigation operation, documentSymbol for the file outline, diagnostics for errors and warnings, or workspaceSymbol for project symbols.",
             "enum": [
               "goToDefinition",
               "findReferences",
               "goToImplementation",
-              "hover"
+              "hover",
+              "documentSymbol",
+              "diagnostics",
+              "workspaceSymbol",
+              "incomingCalls",
+              "outgoingCalls"
             ]
           },
           "file_path": {
             "type": "string",
             "description": "The source file to query, relative to the workspace or absolute."
           },
+          "query": {
+            "type": "string",
+            "description": "Symbol name or search text for workspaceSymbol. Omit or pass an empty string to list symbols."
+          },
           "line": {
             "type": "number",
-            "description": "One-based line of the cursor."
+            "description": "One-based line of the cursor. Optional for documentSymbol, diagnostics and workspaceSymbol."
           },
           "character": {
             "type": "number",
-            "description": "One-based UTF-16 column of the cursor."
+            "description": "One-based UTF-16 column of the cursor. Optional for documentSymbol, diagnostics and workspaceSymbol."
           }
         },
         "required": [
           "operation",
-          "file_path",
-          "line",
-          "character"
+          "file_path"
         ]
       }
     },

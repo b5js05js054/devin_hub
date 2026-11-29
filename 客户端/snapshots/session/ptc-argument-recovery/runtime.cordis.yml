@@ -1,0 +1,8 @@
+- id: tool-skill
+  disabled: true
+
+- insert:
+    - id: tool-ask-user
+      name: '@deepseek-ai/dsh-tool-ask-user'
+    - id: argument-recovery-fixture
+      name: './answerer.mjs'

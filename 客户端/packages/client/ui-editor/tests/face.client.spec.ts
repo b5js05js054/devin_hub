@@ -56,7 +56,7 @@ describe('readText', () => {
       { text: 'c', lines: 1, eof: true, version: 'v1', bytes: 6 },
     ])
     const result = await readText(remote, 's' as never, '/w/a.ts')
-    expect(result).toEqual({ ok: true, value: { text: 'a\nb\nc', version: 'v1', finalNewline: true } })
+    expect(result).toEqual({ ok: true, value: { text: 'a\nb\nc\n', version: 'v1' } })
   })
 
   it('rereads from the start when the version changes between pages', async () => {
@@ -84,7 +84,7 @@ const PATH = '/w/a.ts'
 function hostOf(initial: { text: string; version: string } | undefined, watch = emptyWatch()) {
   const host = {
     file: initial, reads: 0, readError: undefined as Error | undefined, unreachable: false,
-    writes: [] as { body: string; version: string }[],
+    writes: [] as { body: string; version: string }[], writeGate: undefined as Promise<boolean> | undefined,
   }
   let next = 1
   const remote = {
@@ -93,15 +93,17 @@ function hostOf(initial: { text: string; version: string } | undefined, watch = 
       read: async () => {
         host.reads++
         if (host.readError !== undefined) throw host.readError
-        return host.file === undefined
-          ? { ok: false as const, error: { code: 'workspace-file/not-found', message: 'File no longer exists' } }
-          : { ok: true as const, value: { text: host.file.text, lines: host.file.text.split('\n').length, eof: true, version: host.file.version, bytes: new TextEncoder().encode(host.file.text).length + 1 } }
+        if (host.file === undefined) return { ok: false as const, error: { code: 'workspace-file/not-found', message: 'File no longer exists' } }
+        const body = host.file.text
+        const text = body.endsWith('\n') ? body.slice(0, -1) : body
+        return { ok: true as const, value: { text, lines: body === '' ? 0 : text.split('\n').length, eof: true, version: host.file.version, bytes: new TextEncoder().encode(body).length } }
       },
       write: async (_session: unknown, _path: string, body: string, version: string) => {
+        await host.writeGate
         if (host.unreachable) throw new Error('unreachable')
         host.writes.push({ body, version })
         if (host.file?.version !== version) return { ok: false as const, error: { code: 'workspace-file/stale-version' } }
-        host.file = { text: body.replace(/\n$/, ''), version: `w${next++}` }
+        host.file = { text: body, version: `w${next++}` }
         return { ok: true as const, value: { absolutePath: PATH, version: host.file.version, bytes: body.length } }
       },
     },
@@ -113,6 +115,23 @@ function hostOf(initial: { text: string; version: string } | undefined, watch = 
 }
 
 describe('ideFace', () => {
+  it.each([
+    ['one\n', 'first\nlast\n'],
+    ['one\n', 'last'],
+    ['one\n\n', '\n'],
+    ['one', 'last\n\n'],
+    ['开头\r\n', '末尾\r\n'],
+  ])('round-trips the exact editor text when saving %j as %j', async (before, after) => {
+    const { host, handle, face, file } = hostOf({ text: before, version: 'v1' })
+    face.openFile(PATH, 'a.ts')
+    await vi.waitFor(() => { expect(file()?.status).toBe('ready') })
+    expect(file()?.draft).toBe(before)
+    handle.actions.edited(PATH, after)
+    expect(await face.write(PATH, after, 'v1', before)).toBe(true)
+    expect(host.file?.text).toBe(after)
+    expect(file()).toMatchObject({ draft: after, disk: after, baseline: after })
+  })
+
   it('refuses a save made against text the disk no longer holds, and overwrites only on request', async () => {
     const { host, handle, face, file } = hostOf({ text: 'one', version: 'v1' })
     face.openFile(PATH, 'a.ts')
@@ -122,15 +141,15 @@ describe('ideFace', () => {
     face.reload(PATH)
     await vi.waitFor(() => { expect(file()).toMatchObject({ error: 'stale', version: 'v1', diskVersion: 'v2', draft: 'mine' }) })
 
-    face.write(PATH, 'mine', file()!.version, file()!.disk)
+    expect(await face.write(PATH, 'mine', file()!.version, file()!.disk)).toBe(false)
     await vi.waitFor(() => { expect(host.writes).toHaveLength(1) })
     await vi.waitFor(() => { expect(file()).toMatchObject({ saving: false, error: 'stale' }) })
     expect(host.file).toEqual({ text: 'theirs', version: 'v2' })
 
-    face.write(PATH, 'mine', file()!.diskVersion, file()!.disk)
+    expect(await face.write(PATH, 'mine', file()!.diskVersion, file()!.disk)).toBe(true)
     await vi.waitFor(() => { expect(file()).toMatchObject({ saving: false, disk: 'mine', draft: 'mine', baseline: 'mine', version: 'w1', diskVersion: 'w1' }) })
     expect(file()?.error).toBeUndefined()
-    expect(host.writes[1]).toEqual({ body: 'mine\n', version: 'v2' })
+    expect(host.writes[1]).toEqual({ body: 'mine', version: 'v2' })
   })
 
   it('keeps an open file and its unsaved edits when a reread fails, and recovers on reload', async () => {
@@ -249,8 +268,25 @@ describe('ideFace', () => {
     await vi.waitFor(() => { expect(file()?.status).toBe('ready') })
     handle.actions.edited(PATH, 'mine')
     host.unreachable = true
-    face.write(PATH, 'mine', 'v1', 'one')
+    expect(await face.write(PATH, 'mine', 'v1', 'one')).toBe(false)
     await vi.waitFor(() => { expect(file()).toMatchObject({ saving: false, error: 'save', draft: 'mine', disk: 'one' }) })
+  })
+
+  it('ignores a pending save from a closed tab when its path is reopened', async () => {
+    const { host, face, file } = hostOf({ text: 'one', version: 'v1' })
+    face.openFile(PATH, 'a.ts')
+    await vi.waitFor(() => { expect(file()?.status).toBe('ready') })
+    const gate = Promise.withResolvers<boolean>()
+    host.writeGate = gate.promise
+    const previous = face.write(PATH, 'mine', 'v1', 'one')
+    face.closeFile(PATH)
+    face.openFile(PATH, 'a.ts')
+    await vi.waitFor(() => { expect(file()?.status).toBe('ready') })
+    host.unreachable = true
+    gate.resolve(true)
+    expect(await previous).toBe(false)
+    expect(file()?.error).toBeUndefined()
+    expect(file()?.draft).toBe('one')
   })
 
   it('writes a rejected block back without taking it into the baseline', async () => {
@@ -260,7 +296,7 @@ describe('ideFace', () => {
     host.file = { text: 'agent', version: 'v2' }
     face.reload(PATH)
     await vi.waitFor(() => { expect(file()).toMatchObject({ disk: 'agent', draft: 'agent', baseline: 'one' }) })
-    face.write(PATH, 'one', file()!.diskVersion)
+    expect(await face.write(PATH, 'one', file()!.diskVersion)).toBe(true)
     await vi.waitFor(() => { expect(file()).toMatchObject({ saving: false, disk: 'one', draft: 'one', baseline: 'one' }) })
   })
 })

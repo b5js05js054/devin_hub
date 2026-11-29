@@ -173,7 +173,7 @@ interface ContinuableCreateSpec {
 
 ## Messages and interruption
 
-sendMessage authorizes the exact live sender and permits only adjacent local agents. Running children receive steering input; absent continuable children resume from persistence. External executions reject follow-ups. Both local and external executions automatically report their final text, structured result, diagnostic, and status in the parent settlement notice. Local children can also send messages through send_message. caller delivery suppresses settlement notices. drainDescendants and drainChildren await owned work teardown for local and external activations.
+sendMessage authorizes the exact live sender and permits only adjacent local agents. Running children receive steering input; absent continuable children resume from persistence. External executions reject follow-ups. With parent delivery, local and external executions report their final text, structured result, diagnostic, and status in a settlement notice. Local children can also send messages through send_message. A cold resume uses parent delivery by default. A caller collecting the result through `subagent/end` can set `resumeDelivery: 'caller'` to suppress the notice. A resident activation keeps its original recipient. drainDescendants and drainChildren await owned work teardown for local and external activations.
 
 ```ts type-equiv
 /** Durable attribution for one model-authored message between Agents. */
@@ -210,6 +210,11 @@ interface SubagentSettledMessageSource {
 interface SubagentSendMessageOptions {
   /** Caller cancellation, owning the operation only until inbox acceptance. */
   readonly signal: AbortSignal
+  /**
+   * Result recipient when this message cold-resumes a child. Defaults to `parent`.
+   * With `caller`, observe `subagent/end` for the result. A resident activation keeps its recipient.
+   */
+  readonly resumeDelivery?: SubagentActivationSpec['delivery']
 }
 ```
 
@@ -461,7 +466,7 @@ async waitForChildren(parent: Agent): Promise<boolean>
  * @param sender - exact live Agent authorizing and originating the message.
  * @param targetId - durable direct-parent or direct-child session id.
  * @param content - model-authored content to deliver.
- * @param options - caller cancellation before inbox acceptance.
+ * @param options - pre-acceptance cancellation and the result recipient for a cold resume.
  * @returns the accepted message's inbox id.
  * @throws when continuation services are unavailable, adjacency is rejected,
  *   or the message was not admitted.

@@ -63,7 +63,7 @@ kind: "package-reference"
 <details>
 <summary>维护者工作上下文——点击展开</summary>
 
-无。
+第 3 版投影从记录的调用参数重建缓存中的问题，恢复早期版本丢失的多选标志。
 
 </details>
 

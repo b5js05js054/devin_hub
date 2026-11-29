@@ -21,9 +21,10 @@
 // 容错（S1④）：单文件解析失败/读取失败 → stderr 告警 + 跳过，绝不炸整个花名
 // 册；目录缺失/不可读 → 视为空层。零第三方依赖：frontmatter 为行式 key: value
 // 子集解析（对齐 extractPersonaMethod 的行解析惯例，不做完整 YAML）。
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { parseClaudeAgent } from './claude-agents.js'
 
 /** 文件层专家在 summon 解析链中的伪来源 id（花名册来源 id 语义独立，不进
  *  sources 状态机；不参与 getExpertContent/安装流水线）。
@@ -87,7 +88,7 @@ export function parseExpertFile(raw) {
 /** 扫描单层目录顶层 *.md（非递归，文件名排序保证确定性）。返回条目数组：
  *  { source:'file', layer, file, name, title, method, path }。坏文件告警跳过；
  *  同层同名（name 归一重复）首文件胜出、后者告警跳过。 */
-export function scanExpertDir(dir, layer, warn = defaultWarn) {
+export function scanExpertDir(dir, layer, warn = defaultWarn, parse = parseExpertFile) {
   if (typeof dir !== 'string' || !dir) return []
   // 回炉 M1-R2（目录级守卫，对齐 lib/index.js 来源根符号链接直接拒绝的先例）：
   // 对目录本身 lstat（不用 existsSync——它跟随链接）。<proj>/.dsh/experts 可随
@@ -98,6 +99,10 @@ export function scanExpertDir(dir, layer, warn = defaultWarn) {
   // （既有 S1④ 容错语义不变，静默）。
   let dst = null
   try {
+    if (layer === 'claude-project' && lstatSync(dirname(dir)).isSymbolicLink()) {
+      warn(`项目 .claude 目录是符号链接，已跳过：${dirname(dir)}`)
+      return []
+    }
     dst = lstatSync(dir)
   } catch {
     return []
@@ -152,7 +157,7 @@ export function scanExpertDir(dir, layer, warn = defaultWarn) {
       warn(`专家定义文件不可读，已跳过：${path}——${err?.message ?? err}`)
       continue
     }
-    const p = parseExpertFile(raw)
+    const p = parse(raw)
     if (!p.ok) {
       warn(`专家定义文件解析失败，已跳过：${path}——${p.error}`)
       continue
@@ -167,9 +172,7 @@ export function scanExpertDir(dir, layer, warn = defaultWarn) {
       source: FILE_LAYER_SOURCE_ID,
       layer,
       file: fn,
-      name: p.expert.name,
-      title: p.expert.title,
-      method: p.expert.method,
+      ...p.expert,
       path,
     })
   }
@@ -178,10 +181,32 @@ export function scanExpertDir(dir, layer, warn = defaultWarn) {
 
 /** 双层级加载（执行期重读入口，S3）：每次调用现场扫描。all = 项目层在前、全
  *  局层在后——resolveFileExpert 首命中即实现「项目层 > 全局层」覆盖。 */
-export function loadFileExperts({ homeDir, projectDir } = {}, warn = defaultWarn) {
+export function loadFileExperts({ homeDir, projectDir, claudeUserDir, claudeProjectDir } = {}, warn = defaultWarn) {
   const globalEntries = scanExpertDir(homeDir, 'global', warn)
   const projectEntries = scanExpertDir(projectDir, 'project', warn)
-  return { global: globalEntries, project: projectEntries, all: [...projectEntries, ...globalEntries] }
+  const native = [...projectEntries, ...globalEntries]
+  const imported = [
+    ...scanExpertDir(claudeProjectDir, 'claude-project', warn, parseClaudeAgent),
+    ...scanExpertDir(claudeUserDir, 'claude-user', warn, parseClaudeAgent),
+  ]
+  const names = new Set(native.map(entry => normName(entry.name)))
+  const all = [...native]
+  for (const entry of imported) {
+    const key = normName(entry.name)
+    if (names.has(key)) continue
+    names.add(key)
+    all.push(entry)
+  }
+  return { global: globalEntries, project: projectEntries, all }
+}
+
+/** Discover the native and Claude directories for the calling session's active workspace. */
+export function expertFileDirs(cwd, env = process.env) {
+  return {
+    homeDir: globalExpertsDir(env), projectDir: projectExpertsDir(cwd),
+    claudeUserDir: join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'agents'),
+    claudeProjectDir: join(cwd, '.claude', 'agents'),
+  }
 }
 
 /** 文件层解析：① name 归一精确命中（all 已按 项目>全局 排序，首命中即覆盖

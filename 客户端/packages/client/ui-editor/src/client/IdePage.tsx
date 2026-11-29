@@ -350,6 +350,8 @@ export function IdePage(props: IdePageProps): ReactNode {
   const [dialogName, setDialogName] = useState('')
   const [dialogInvalid, setDialogInvalid] = useState(false)
   const [discard, setDiscard] = useState<{ count: number; run: () => void } | undefined>(undefined)
+  const [closingTab, setClosingTab] = useState<{ path: string; phase: 'confirm' | 'writing' | 'saved' }>()
+  const closeTarget = closingTab === undefined ? undefined : state.files[closingTab.path]
   const [search, setSearch] = useState<SearchMode | undefined>(undefined)
   const [revealLine, setRevealLine] = useState<{ path: string; line: number; column: number; revision: number } | undefined>(undefined)
   const revealRevision = useRef(0)
@@ -360,9 +362,11 @@ export function IdePage(props: IdePageProps): ReactNode {
     setSearch(undefined)
   }
   const requestClose = (path: string): void => {
-    const count = dirtyUnder(state, [path]).length
-    if (count > 0) setDiscard({ count, run: () => { closeFile(path) } })
-    else closeFile(path)
+    const target = state.files[path]
+    if (target === undefined) return
+    if (target.draft === target.disk && !target.saving) { closeFile(path); return }
+    actions.activated(path)
+    setClosingTab({ path, phase: 'confirm' })
   }
   const openMenu = (event: MouseEvent, path: string, kind: 'entry' | 'create' = 'entry'): void => {
     event.preventDefault()
@@ -423,11 +427,34 @@ export function IdePage(props: IdePageProps): ReactNode {
     const current = state.files[path]
     // A second save before the first settles would carry a version the first is about to replace;
     // a conflict is settled through its own two choices, not by saving again.
-    if (current !== undefined && !current.saving && current.error !== 'stale') write(path, current.draft, current.version, current.disk)
+    if (current !== undefined && !current.saving && current.error !== 'stale') void write(path, current.draft, current.version, current.disk)
   }
+  const saveAndClose = async (): Promise<void> => {
+    if (closingTab?.phase !== 'confirm' || closeTarget === undefined || closeTarget.saving || closeTarget.error === 'stale') return
+    if (closeTarget.draft === closeTarget.disk) {
+      setClosingTab(undefined)
+      closeFile(closeTarget.path)
+      return
+    }
+    const pending = { path: closeTarget.path, phase: 'writing' as const }
+    setClosingTab(pending)
+    const saved = await write(closeTarget.path, closeTarget.draft, closeTarget.version, closeTarget.disk)
+    setClosingTab((current) => {
+      if (current !== pending) return current
+      return saved ? { path: pending.path, phase: 'saved' } : undefined
+    })
+  }
+
+  // Recheck the live draft after the Host reply. Input may have changed while the write was in flight.
+  useEffect(() => {
+    if (closingTab?.phase !== 'saved') return
+    setClosingTab(undefined)
+    if (closeTarget !== undefined && !closeTarget.saving && closeTarget.draft === closeTarget.disk) closeFile(closingTab.path)
+  }, [closingTab, closeTarget, closeFile])
+
   const overwrite = (path: string): void => {
     const current = state.files[path]
-    if (current !== undefined && !current.saving) write(path, current.draft, current.diskVersion, current.disk)
+    if (current !== undefined && !current.saving) void write(path, current.draft, current.diskVersion, current.disk)
   }
   const accept = (path: string, hunk?: Hunk): void => {
     const current = state.files[path]
@@ -436,15 +463,18 @@ export function IdePage(props: IdePageProps): ReactNode {
   const reject = (path: string, hunk?: Hunk): void => {
     const current = state.files[path]
     if (current === undefined || current.saving) return
-    write(path, hunk === undefined ? current.baseline : rejectHunk(current.baseline, current.disk, hunk), current.diskVersion)
+    void write(path, hunk === undefined ? current.baseline : rejectHunk(current.baseline, current.disk, hunk), current.diskVersion)
   }
 
   const file = state.active === undefined ? undefined : state.files[state.active]
+  // Keep the editable models mounted while another tab loads or shows an image.
+  const editorFile = file?.status === 'ready' && file.image === undefined
+    ? file : Object.values(state.files).find(open => open.status === 'ready' && open.image === undefined)
   const pendingHunks = useMemo(
-    () => (file === undefined || file.status !== 'ready' || file.image !== undefined ? [] : computeHunks(file.baseline, file.disk)),
-    [file?.baseline, file?.disk, file?.status, file?.image],
+    () => (editorFile === undefined ? [] : computeHunks(editorFile.baseline, editorFile.disk)),
+    [editorFile?.baseline, editorFile?.disk],
   )
-  const draftClean = file !== undefined && file.draft === file.disk
+  const draftClean = editorFile !== undefined && editorFile.draft === editorFile.disk
   const hunks = draftClean ? pendingHunks : NO_HUNKS
   const filesDrag = useDrag(state.filesWidth, 'left', FILES_MAX, px => { actions.layout({ filesWidth: px }) })
   const terminalDrag = useDragY(state.terminalHeight, px => { actions.layout({ terminalHeight: px }) })
@@ -685,15 +715,15 @@ export function IdePage(props: IdePageProps): ReactNode {
               <div className={css.review}>
                 <span>{t('unsavedMark')}</span>
                 <span className={css.spacer} />
-                <Button variant="outline" size="sm" disabled={file.saving} onClick={() => { save(file.path) }}>{t('save')}</Button>
+                <Button variant="outline" size="sm" disabled={Boolean(file.saving)} onClick={() => { save(file.path) }}>{t(file.saving ? 'saving' : 'save')}</Button>
               </div>
             )}
             {file.error === 'stale' && (
               <div className={css.review}>
                 <span className={css.notice} role="alert">{t('staleConflict')}</span>
                 <span className={css.spacer} />
-                <Button variant="outline" size="sm" disabled={file.saving} onClick={() => { actions.draftReset(file.path) }}>{t('useDiskVersion')}</Button>
-                <Button variant="outline" size="sm" disabled={file.saving} onClick={() => { overwrite(file.path) }}>{t('overwriteDisk')}</Button>
+                <Button variant="outline" size="sm" disabled={Boolean(file.saving)} onClick={() => { actions.draftReset(file.path) }}>{t('useDiskVersion')}</Button>
+                <Button variant="outline" size="sm" disabled={Boolean(file.saving)} onClick={() => { overwrite(file.path) }}>{t('overwriteDisk')}</Button>
               </div>
             )}
             {file.error === 'read' && (
@@ -706,18 +736,20 @@ export function IdePage(props: IdePageProps): ReactNode {
               </div>
             )}
             {file.error === 'save' && <div className={css.error} role="alert">{t('saveFailed')}</div>}
-            <div className={css.body}>
-              <Suspense fallback={<div className={css.empty}>{t('loading')}</div>}>
-                <CodeEditor
-                  path={file.path} baseline={file.baseline} text={file.draft} hunks={hunks} dark={theme === 'dark'}
-                  reveal={revealLine?.path === file.path ? revealLine : undefined}
-                  onChange={(text) => { actions.edited(file.path, text) }}
-                  onSave={() => { save(file.path) }}
-                  renderHunkActions={(hunk) => <HunkStrip hunk={hunk} path={file.path} accept={accept} reject={reject} t={t} />}
-                />
-              </Suspense>
-            </div>
           </>
+        )}
+        {editorFile !== undefined && (
+          <div className={css.body} hidden={file !== editorFile}>
+            <Suspense fallback={<div className={css.empty}>{t('loading')}</div>}>
+              <CodeEditor
+                path={editorFile.path} baseline={editorFile.baseline} text={editorFile.draft} reviewing={pendingHunks.length > 0} hunks={hunks} dark={theme === 'dark'}
+                reveal={file === editorFile && revealLine?.path === editorFile.path ? revealLine : undefined}
+                onChange={(text) => { actions.edited(editorFile.path, text) }}
+                onSave={() => { save(editorFile.path) }}
+                renderHunkActions={hunk => <HunkStrip hunk={hunk} path={editorFile.path} accept={accept} reject={reject} t={t} />}
+              />
+            </Suspense>
+          </div>
         )}
         {state.terminalOpen && (
           <div className={css.termHandle} role="separator" tabIndex={0} aria-valuenow={state.terminalHeight} aria-valuemin={MIN} aria-valuemax={TERMINAL_MAX} aria-orientation="horizontal" aria-label={t('resizeTerminal')} onKeyDown={event => { resizeKey(event, state.terminalHeight, value => actions.layout({ terminalHeight: value }), MIN, TERMINAL_MAX, true) }} {...terminalDrag} />
@@ -808,6 +840,22 @@ export function IdePage(props: IdePageProps): ReactNode {
             </>
           )}
       </section>
+      {closingTab !== undefined && closeTarget !== undefined && closingTab.phase !== 'saved' && (
+        <Modal open title={t('closeUnsavedTitle')} description={t('closeUnsavedMessage', { name: closeTarget.name })}
+          closeLabel={t('closeDialog')} onClose={() => { setClosingTab(undefined) }} footer={(
+            <>
+              <Button onClick={() => { setClosingTab(undefined) }}>{t('cancel')}</Button>
+              <Button variant="outline" disabled={Boolean(closeTarget.saving) || closingTab.phase === 'writing'} onClick={() => {
+                setClosingTab(undefined)
+                closeFile(closeTarget.path)
+              }}>{t('discard')}</Button>
+              <Button variant="primary" data-modal-autofocus disabled={Boolean(closeTarget.saving) || closingTab.phase === 'writing' || closeTarget.error === 'stale'}
+                onClick={() => { void saveAndClose() }}>{t(closeTarget.saving || closingTab.phase === 'writing' ? 'saving' : 'saveAndClose')}</Button>
+            </>
+          )}>
+          {closeTarget.error === 'stale' && <span role="alert">{t('staleConflict')}</span>}
+        </Modal>
+      )}
       {discard !== undefined && (
         <form
           className={css.discard} role="alertdialog" aria-label={t('discardTitle')}

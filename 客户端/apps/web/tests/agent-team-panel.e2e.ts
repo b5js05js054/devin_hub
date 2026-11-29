@@ -204,6 +204,44 @@ describe('web e2e: Agent Teams panel', () => {
     }
   })
 
+  it('clears both overlap warnings when a writer completes and keeps them cleared on reload', async () => {
+    const agent = scaffold.ctx.agents.list()[0]!
+    const teams = scaffold.ctx.agentTeams
+    const first = await teams.createTask(agent, {
+      subject: 'First writer', description: 'Edit the widgets directory', writeScopes: ['widgets'],
+    })
+    const running = await teams.updateTask(agent, { taskId: first.id, expectedRevision: first.revision, action: 'claim' })
+    const second = await teams.createTask(agent, {
+      subject: 'Second writer', description: 'Edit the widget button', writeScopes: ['widgets/button.ts'],
+    })
+    await teams.updateTask(agent, { taskId: second.id, expectedRevision: second.revision, action: 'claim' })
+
+    const trigger = page.locator('[data-team-action]').getByRole('button', { name: 'Agent Team', exact: true })
+    const panel = page.getByRole('dialog', { name: 'Agent Team', exact: true })
+    const firstCard = panel.getByRole('article').filter({ hasText: 'First writer' })
+    const secondCard = panel.getByRole('article').filter({ hasText: 'Second writer' })
+    const firstWarning = firstCard.getByText(new RegExp('^write scopes overlap with ' + second.id + '$', 'iu'))
+    const secondWarning = secondCard.getByText(new RegExp('^write scopes overlap with ' + first.id + '$', 'iu'))
+    await trigger.click()
+    try {
+      await firstWarning.waitFor()
+      await secondWarning.waitFor()
+      await teams.updateTask(agent, { taskId: first.id, expectedRevision: running.revision, action: 'complete' })
+      await firstCard.getByText('Completed', { exact: true }).waitFor()
+      expect(await firstWarning.count()).toBe(0)
+      expect(await secondWarning.count()).toBe(0)
+      await scaffold.ctx.sessions.flush(agent.session)
+      await page.reload({ waitUntil: 'load' })
+      await trigger.click()
+      await firstCard.getByText('Completed', { exact: true }).waitFor()
+      await secondCard.getByText('In progress', { exact: true }).waitFor()
+      expect(await firstWarning.count()).toBe(0)
+      expect(await secondWarning.count()).toBe(0)
+    } finally {
+      await page.keyboard.press('Escape')
+    }
+  }, 60_000)
+
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, ['task.expected.md', 'resize.expected.md'])
   })

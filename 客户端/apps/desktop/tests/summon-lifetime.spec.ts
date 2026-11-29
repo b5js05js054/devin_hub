@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -30,7 +30,11 @@ afterEach(async () => {
   try { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() } finally { vi.unstubAllEnvs() }
 })
 
-async function setup(mode: 'native' | 'ptc' = 'ptc', parentScript?: ConstructorParameters<typeof MockAdapter>[0]) {
+async function setup(
+  mode: 'native' | 'ptc' = 'ptc',
+  parentScript?: ConstructorParameters<typeof MockAdapter>[0],
+  prepareHome?: (root: string) => Promise<void>,
+) {
   const root = await mkdtemp(join(tmpdir(), 'summon-lifetime-'))
   const ctx = new Context()
   const release = Promise.withResolvers<void>()
@@ -39,6 +43,7 @@ async function setup(mode: 'native' | 'ptc' = 'ptc', parentScript?: ConstructorP
     await ctx.fiber.dispose()
     await rm(root, { recursive: true, force: true, maxRetries: 3 })
   })
+  await prepareHome?.(root)
   vi.stubEnv('DSH_HOME', root)
   ctx.baseUrl = pathToFileURL(root).href + '/'
   await ctx.plugin(Loader)
@@ -86,9 +91,36 @@ async function setup(mode: 'native' | 'ptc' = 'ptc', parentScript?: ConstructorP
   return { ctx, parent, model, call, release, started, ends }
 }
 
+/** Observe a completed parent step after the driver has had a chance to close the turn. */
+function afterStep({ ctx, parent }: Pick<Awaited<ReturnType<typeof setup>>, 'ctx' | 'parent'>, step: number) {
+  return new Promise<void>((resolve) => {
+    const off = ctx.on('session/event', (session, event) => {
+      if (session === parent.session && event.type === 'step/end' && event.data.turn === 1 && event.data.step === step) {
+        off()
+        setImmediate(resolve)
+      }
+    })
+  })
+}
+
 const task = { expert: 'generalist', task: 'Review the change', readOnly: true }
 const single = 'await tools.summon_expert(' + JSON.stringify(task) + ')'
 const batch = 'await tools.summon_experts(' + JSON.stringify({ experts: [task, { ...task, expert: 'Missing' }] }) + ')'
+
+it('refreshes the waiting guidance in an existing desktop preset', async () => {
+  let preset = ''
+  await setup('ptc', undefined, async (root) => {
+    preset = join(root, '.agent-presets', 'expert-orchestrator')
+    const skill = join(preset, 'skills', 'expert-orchestration')
+    await mkdir(skill, { recursive: true })
+    await writeFile(join(preset, '.deployed-version'), '2.9.8+bailan3')
+    await writeFile(join(skill, 'SKILL.md'), '只有剩余工作都依赖未返回的结果时，才结束当前回合等待完成通知。')
+    await writeFile(join(skill, 'lessons.md'), 'Keep this local lesson.')
+  })
+  const skill = join(preset, 'skills', 'expert-orchestration')
+  expect(await readFile(join(skill, 'SKILL.md'), 'utf8')).toContain('保留当前回合')
+  expect(await readFile(join(skill, 'lessons.md'), 'utf8')).toBe('Keep this local lesson.')
+})
 
 it('delivers the expert answer after the dispatching program times out', async () => {
   const { ctx, parent, call, release, ends } = await setup()
@@ -135,21 +167,64 @@ it.each([true, false])('stops a running expert when the owner kills its job (res
   await vi.waitFor(() => expect(ends).toEqual(['aborted']))
 })
 
-it('wakes the idle parent once to collect the answer after its dispatching turn ends', async () => {
-  const { ctx, parent, release, started } = await setup('ptc', [
+it('runs an independent check in the dispatching turn and collects the expert when it finishes', async () => {
+  let jobId = ''
+  const { ctx, parent, model, release, started } = await setup('ptc', [
+    toolCallResponse('delegate', 'run_code', { description: 'Ask for the design', code: 'return ' + single }),
+    toolCallResponse('check', 'run_code', { description: 'Check existing contrast ratios', code: 'return [4.49, 4.72].filter(ratio => ratio < 4.5)' }),
+    textResponse('The remaining check needs the design.'),
+    textResponse('Design ready.'),
+    () => toolCallResponse('collect', 'run_code', { description: 'Read the design', code: 'return await tools.job_output({ job_id: ' + JSON.stringify(jobId) + ' })' }),
+    textResponse('Review complete.'),
+  ])
+  const checked = afterStep({ ctx, parent }, 3)
+  parent.followup(createUserMessage({ content: [{ type: 'text', text: 'Delegate the design and check the existing contrast ratios.' }], source: { kind: 'user' } }))
+  await started.promise
+  await checked
+  expect(model.requests).toHaveLength(3)
+  expect(parent.status).toBe('running')
+  const [job] = ctx.jobs.list(parent.id)
+  expect(job?.status).toBe('running')
+  jobId = job!.id
+  const events = parent.session.snapshotEvents()
+  expect(events.filter(event => event.type === 'turn/start')).toHaveLength(1)
+  const result = events.find(event => event.type === 'tool/result' && event.data.message.source.callId === ToolCallId('check'))
+  expect(result?.data).toMatchObject({ message: { isError: false, content: [expect.objectContaining({ text: expect.stringContaining('4.49') })] } })
+  expect(events.some(event => event.type === 'turn/end')).toBe(false)
+  release.resolve()
+  await parent.whenIdle()
+  expect(parent.session.snapshotEvents().filter(event => event.type === 'turn/start')).toHaveLength(1)
+  expect(model.requests[4]!.messages.filter(message => message.source?.kind === 'tool-jobs')).toHaveLength(1)
+  expect(model.requests.at(-1)?.messages).toContainEqual(expect.objectContaining({
+    role: 'tool', content: [expect.objectContaining({ text: expect.stringContaining('Design ready.') })],
+  }))
+  const instructions = model.requests[1]!.messages.filter(message => message.role === 'system')
+    .flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : [])).join('\n')
+  expect(instructions).toContain('派工后在当前回合继续做可独立完成的工作')
+  expect(instructions).toContain('保留当前回合')
+})
+
+it('handles steering during an expert wait and collects the result in the original turn', async () => {
+  const { ctx, parent, release, model } = await setup('ptc', [
     toolCallResponse('delegate', 'run_code', { description: 'Ask the reviewer', code: 'return ' + single }),
     textResponse('The review is running.'),
+    textResponse('I will use the new constraint.'),
     textResponse('review finished'),
     toolCallResponse('collect', 'run_code', { description: 'Read the review', code: 'const [job] = await tools.job_list({}); return await tools.job_output({ job_id: job.id })' }),
     textResponse('The review is ready.'),
   ])
+  const waiting = afterStep({ ctx, parent }, 2)
   parent.followup(createUserMessage({ content: [{ type: 'text', text: 'delegate the review' }], source: { kind: 'user' } }))
-  await started.promise
-  await parent.whenIdle()
+  await waiting
+  expect(parent.status).toBe('running')
+  const steered = afterStep({ ctx, parent }, 3)
+  parent.steer(createUserMessage({ content: [{ type: 'text', text: 'Use this extra constraint.' }], source: { kind: 'user' } }))
+  await steered
+  expect(model.requests[2]?.messages.at(-1)?.content).toEqual([{ type: 'text', text: 'Use this extra constraint.' }])
   expect(ctx.jobs.list(parent.id)[0]?.status).toBe('running')
   release.resolve()
-  await vi.waitFor(() => expect(parent.session.snapshotEvents().filter(event => event.type === 'turn/start')).toHaveLength(2))
   await parent.whenIdle()
+  expect(parent.session.snapshotEvents().filter(event => event.type === 'turn/end')).toHaveLength(1)
   const results = parent.session.snapshotEvents().filter(event => event.type === 'tool/result')
   const answer = results.find(event => event.data.message.source.callId === ToolCallId('collect'))
   expect(answer?.data.message.content).toEqual([expect.objectContaining({ text: expect.stringContaining('review finished') })])
@@ -185,17 +260,63 @@ it('delivers a job settling at the final step boundary without another user mess
   expect(parent.inbox.nextTurn).toHaveLength(0)
 })
 
-it('stops the delegated job when the user stops its initiating turn', async () => {
-  const { ctx, parent, started, ends } = await setup('ptc', [
-    toolCallResponse('delegate', 'run_code', { description: 'Ask the reviewer', code: 'return ' + single }), 'hang',
+it.each([false, true])('keeps queued follow-ups behind two expert jobs (first result already awaited: %s)', async (firstAwaited) => {
+  const { ctx, parent, model } = await setup('ptc', [
+    textResponse('Waiting for both experts.'),
+    ...(firstAwaited ? [] : [textResponse('The other expert is still working.')]),
+    textResponse('All expert results received.'), textResponse('Queued question answered.'),
   ])
+  const first = Promise.withResolvers<string>()
+  const second = Promise.withResolvers<string>()
+  const dispatch = createSummonDispatcher(ctx)
+  ctx.on('session/event', (session, event) => {
+    if (session !== parent.session || event.type !== 'step/start' || event.data.turn !== 1 || event.data.step !== 1) return
+    for (const [label, pending] of [['design', first], ['review', second]] as const) {
+      dispatch({ agent: parent, parent: 'run_code', callId: ToolCallId(label), rootCallId: ToolCallId('batch'),
+        signal: new AbortController().signal }, label, () => pending.promise)
+    }
+  })
+  const waiting = afterStep({ ctx, parent }, 1)
+  parent.followup(createUserMessage({ content: [{ type: 'text', text: 'Start two independent experts.' }], source: { kind: 'user' } }))
+  try {
+    await waiting
+    parent.followup(createUserMessage({ content: [{ type: 'text', text: 'A question for the next turn.' }], source: { kind: 'user' } }))
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(model.requests).toHaveLength(1)
+    const [job] = ctx.jobs.list(parent.id)
+    const reported = firstAwaited ? ctx.jobs.wait(job!.id, 5_000, parent.id) : afterStep({ ctx, parent }, 2)
+    first.resolve('Design ready.')
+    await reported
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(parent.session.snapshotEvents().filter(event => event.type === 'turn/end')).toHaveLength(0)
+    expect(model.requests).toHaveLength(firstAwaited ? 1 : 2)
+    second.resolve('Review ready.')
+    await parent.whenIdle()
+    expect(parent.session.snapshotEvents().filter(event => event.type === 'turn/end')).toHaveLength(2)
+    expect(model.requests.at(-1)?.messages.at(-1)?.content).toEqual([{ type: 'text', text: 'A question for the next turn.' }])
+  } finally {
+    first.resolve('Design ready.')
+    second.resolve('Review ready.')
+    await parent.whenIdle()
+  }
+})
+
+it.each(['streaming', 'waiting'] as const)('cancels the expert when the user stops a %s parent', async (stage) => {
+  const { ctx, parent, started, ends } = await setup('ptc', [
+    toolCallResponse('delegate', 'run_code', { description: 'Ask the reviewer', code: 'return ' + single }),
+    stage === 'streaming' ? 'hang' : textResponse('Waiting for the review.'),
+  ])
+  const ready = stage === 'waiting' ? afterStep({ ctx, parent }, 2) : started.promise
   parent.followup(createUserMessage({ content: [{ type: 'text', text: 'delegate the review' }], source: { kind: 'user' } }))
-  await started.promise
+  await ready
+  expect(parent.status).toBe('running')
   parent.cancel({ kind: 'user' })
   await vi.waitFor(() => expect(ctx.jobs.list(parent.id)[0]?.status).toBe('killed'))
   expect(ends).toEqual(['aborted'])
   await parent.whenIdle()
   expect(parent.session.snapshotEvents().filter(event => event.type === 'turn/start')).toHaveLength(1)
+  expect(parent.session.snapshotEvents().filter(event => event.type === 'turn/end').map(event => event.data.reason.kind)).toEqual(['aborted'])
+  expect(parent.inbox.nextStep).toHaveLength(0)
 })
 
 it('shows each native batch answer and failure in the next model request', async () => {

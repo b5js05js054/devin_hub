@@ -4,7 +4,7 @@
     - id: lsp
       name: '@deepseek-ai/dsh-lsp'
     - id: lsp-stdio
-      name: '@deepseek-ai/dsh-lsp-stdio'
+      name: ../../../packages/lsp/tool-lsp/tests/stdio-provider.mjs
       config:
         servers:
           fixture:

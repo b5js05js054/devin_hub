@@ -3,18 +3,17 @@
  * {@link LspError} taxonomy and the {@link LspProviderId} brand factory are runtime and live in
  * `index.ts`. Positions and ranges are zero-based UTF-16, matching the protocol; the model-facing
  * tool owns the one-based cursor convention. The seam exposes no protocol types, process or document
- * controls, or generic JSON-RPC escape hatch — only the six semantic operations.
+ * controls, or generic JSON-RPC escape hatch.
  * @module @deepseek-ai/dsh-lsp/types
  */
 
 import type { LspProviderId } from './brand.ts'
 
 /**
- * The six semantic queries the seam and model expose. A closed union: adding an operation is a
- * compile-enforced change across the seam, providers, and the tool. `documentSymbol` and
- * `diagnostics` take no cursor position; call hierarchy is not an operation here.
+ * Read-only queries routed by source file extension. Document outlines, diagnostics and workspace
+ * symbol searches ignore the cursor position.
  */
-export type LspOperation = 'goToDefinition' | 'findReferences' | 'goToImplementation' | 'hover' | 'documentSymbol' | 'diagnostics'
+export type LspOperation = 'goToDefinition' | 'findReferences' | 'goToImplementation' | 'hover' | 'documentSymbol' | 'diagnostics' | 'workspaceSymbol' | 'incomingCalls' | 'outgoingCalls'
 
 /** A zero-based UTF-16 cursor coordinate, matching the LSP wire convention. */
 export interface LspPosition {
@@ -31,9 +30,8 @@ export interface LspRange {
 }
 
 /**
- * A caller's normalized query. Every field is required: `workspaceRoot` is caller-supplied,
- * `languageId` comes from the provider registration (not here), and consumers own timeouts and
- * result limits — so no field needs implementation defaulting and there is no `resolve()` step.
+ * A caller's normalized query. The source file selects the language server and project. Consumers
+ * supply the workspace root and own timeouts and presentation limits.
  */
 export interface LspQueryRequest {
   /** Which semantic query to run. */
@@ -42,6 +40,8 @@ export interface LspQueryRequest {
   readonly filePath: string
   /** The zero-based UTF-16 cursor position to query at. */
   readonly position: LspPosition
+  /** Workspace symbol search text. An omitted or empty query requests the server's unfiltered list. */
+  readonly query?: string
   /** The workspace root the provider resolves against and indexes; required, never defaulted. */
   readonly workspaceRoot: string
 }
@@ -86,6 +86,21 @@ export interface LspSymbol {
   readonly detail?: string
 }
 
+/** A cross-file symbol with the location supplied by its language server. */
+export interface LspLocatedSymbol extends LspLocation {
+  readonly name: string
+  /** LSP symbol kind such as Function or Method. */
+  readonly kind: string
+}
+
+/** A direct call from a caller to a callee. The endpoint ranges select their names. */
+export interface LspCall {
+  readonly from: LspLocatedSymbol
+  readonly to: LspLocatedSymbol
+  /** Call site ranges in the caller's document, as reported by the server. */
+  readonly fromRanges: readonly LspRange[]
+}
+
 /** Severity of an {@link LspDiagnostic}. */
 export type LspSeverity = 'error' | 'warning' | 'information' | 'hint'
 
@@ -101,19 +116,15 @@ export interface LspDiagnostic {
 }
 
 /**
- * The closed result union. Navigation operations (`goToDefinition`, `findReferences`,
- * `goToImplementation`) normalize to `locations`; `hover` normalizes to content or `null`.
- * Consumers `switch` on `kind` to exhaustiveness so a new arm breaks compilation until handled.
- *
- * The `locations` variant carries `resolvedWorkspaceUri`: the provider's canonical `file:` URI for
- * the request's workspace root. A caller that relativizes location URIs MUST use this, not parse the
- * request's possibly symlinked process path with host-platform rules; the execution platform may
- * differ from the caller's.
+ * Normalized read-only results. Cross-file results carry `resolvedWorkspaceUri`, the provider's
+ * canonical workspace `file:` URI for rendering locations relative to the same workspace.
  */
 export type LspQueryResult =
   | { readonly kind: 'locations'; readonly locations: readonly LspLocation[]; readonly resolvedWorkspaceUri: string }
   | { readonly kind: 'hover'; readonly hover: LspHover | null }
   | { readonly kind: 'symbols'; readonly symbols: readonly LspSymbol[] }
+  | { readonly kind: 'workspaceSymbols'; readonly symbols: readonly LspLocatedSymbol[]; readonly resolvedWorkspaceUri: string }
+  | { readonly kind: 'calls'; readonly calls: readonly LspCall[]; readonly resolvedWorkspaceUri: string }
   | { readonly kind: 'diagnostics'; readonly diagnostics: readonly LspDiagnostic[] }
 
 /**
@@ -138,7 +149,7 @@ export interface LspProvider {
 
 /**
  * The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and normalized query
- * execution; exposes exactly the six operations and no protocol escape hatch.
+ * execution. Providers implement the semantic operations without exposing protocol commands.
  */
 export interface LspService {
   /**

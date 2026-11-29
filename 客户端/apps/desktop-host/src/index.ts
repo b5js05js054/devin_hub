@@ -9,6 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { installDesktopNavigation } from './code-navigation.ts'
 import * as desktopOffice from './office.ts'
 
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
@@ -23,6 +24,7 @@ async function main(): Promise<void> {
   const installAnchor = join(runtimeDir, 'package.json')
   const primaryRuntime = process.argv[4] ?? join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const dependencies = workspaceDependencyPaths(primaryRuntime, await readPrimaryRuntime(primaryRuntime))
+  if (dependencies.node === undefined) throw new Error('desktop runtime: code navigation requires bundled Node.js')
   process.env.DSH_EXPERT_ORCHESTRATOR_PYTHON = dependencies.python
   const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
   reportSkippedBundles('dsh', profile)
@@ -96,6 +98,7 @@ async function main(): Promise<void> {
   const { ctx } = await application
   control.updateTasks = installDesktopUpdateTaskControl(ctx)
   control.quitInspection = installDesktopQuitInspection(ctx)
+  await installDesktopNavigation(ctx, runtimeDir, dependencies.node)
   await ctx.plugin(desktopOffice, {
     runtimeDir,
     source: primaryRuntime,

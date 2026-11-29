@@ -1,13 +1,12 @@
 /**
  * Service Definition for the LSP capability seam (`ctx.lsp`): a language-server provider registry and per-query,
- * order-independent selection over normalized goToDefinition/findReferences/goToImplementation/
- * hover queries.
+ * order-independent selection for read-only source navigation.
  *
  * A provider reserves a branded id and an exclusive set of file extensions atomically:
  * {@link Lsp.registerProvider} validates and conflict-checks everything before mutating, so an
  * invalid or conflicting registration publishes nothing, and its disposer releases every
  * reservation together. Selection routes a query by the file's final extension; it never depends on
- * registration order. The seam exposes exactly the six operations and no JSON-RPC escape hatch.
+ * registration order. Providers return normalized results.
  * @module @deepseek-ai/dsh-lsp
  */
 
@@ -23,9 +22,11 @@ import type {
 
 export { LspProviderId } from './brand.ts'
 export type {
+  LspCall,
   LspDiagnostic,
   LspHover,
   LspLocation,
+  LspLocatedSymbol,
   LspOperation,
   LspPosition,
   LspProvider,

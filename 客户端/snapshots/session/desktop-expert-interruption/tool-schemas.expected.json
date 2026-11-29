@@ -1,0 +1,54 @@
+{
+  "initial": [
+    {
+      "name": "read",
+      "description": "Read a UTF-8 text file and return line-numbered content.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "Path to read, resolved by the filesystem backend."
+          },
+          "offset": {
+            "type": "number",
+            "description": "1-based first line to return. Defaults to 1."
+          },
+          "limit": {
+            "type": "number",
+            "description": "Maximum number of lines to return. Defaults to 2000."
+          }
+        },
+        "required": [
+          "file_path"
+        ]
+      }
+    },
+    {
+      "name": "summon_expert",
+      "description": "Delegate one task with { expert, task }. Look up the expert name with list_experts if needed. Use a returned answer directly. If the receipt contains jobId, collect job_output after notification or use job_kill to cancel that job. Report a safety interruption or refusal and stop that delegation.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "expert": {
+            "type": "string",
+            "description": "Expert name to summon (roster native name, or a legacy alias listed in roster-aliases.json)."
+          },
+          "task": {
+            "type": "string",
+            "description": "The complete, self-contained task for the expert (max 8000 chars)."
+          },
+          "readOnly": {
+            "type": "boolean",
+            "description": "Declare this delegation read-only: it will not contend for the per-cwd write lock. Omit (default) for write-capable delegations."
+          }
+        },
+        "required": [
+          "expert",
+          "task"
+        ]
+      }
+    }
+  ],
+  "changes": []
+}

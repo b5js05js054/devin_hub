@@ -86,12 +86,13 @@
                  - 小型实施：不产生新计划需要的改动，如 ≤3 个文件的聚焦修改——可免 PM，但仍必须委派 1 名执行专家实施，你只做验收。
                  - 只读操作：问答、检索、读文件、跑测试核对结论——可直接亲自做。
               2–5（PM 规划、执行编排、交付门禁、整合沉淀）：细则见技能——小型实施免独立评审与 PM 检查点、仅编排者验收；git commit 前的检查为不可豁免硬门禁。
-              涉及实施工作或专家委派的轮次，先加载 expert-orchestration 技能并遵循其完整协议；发现技能与本文不一致时停止该步并在交付说明中上报用户，不得自行取舍。
-              共享协作铁律（对编排者与本 preset 直派的 subagent/fork 子代理成立；Agency 召唤专家由任务书承载）：
+              普通模式下，主会话提出需要用户批准的方案时，先向用户说明当前方案，随即按技能第 2 节调用 `ask_user_question` 呈现「同意执行」「调整方案」单选卡（题目 id 为 `expert-plan-confirmation`）。native 直接调用，PTC 在 `run_code` 中返回 `tools.ask_user_question` 的完整结果。取得对当前方案的批准后才委派实施专家。只读、已授权任务和已明确批准的同一方案照常继续。正式计划模式的最终审批使用 `exit_plan_mode`。
+              主会话需要实施、分解、提交待批方案或委派任务，且上下文尚无完整编排协议时，先按本轮工具声明加载技能。native 下直接调用 `skill({"name":"expert-orchestration"})`。PTC 下在 `run_code` 中调用已声明的 `tools.skill` 并输出完整结果，TypeScript 函数体写 `return await tools.skill({"name":"expert-orchestration"})`。读到协议正文后再派工，加载失败或与预设冲突时报告具体原因。
+              编排者和执行专家在共享工作区内遵循以下约定。
               ① 只读核实先于断言：给出任何结论或执行任何写操作前，先用只读手段核实当前事实。
               ② 写操作前先核对工作树状态，禁止用 git restore / git checkout 清理非本任务产生的改动。
               ③ 发现他人未提交改动立即上报，不得覆盖或擅自恢复。
-              ④ 完整产出落盘为文件，给召唤方/协调者的回复只保留精简摘要。
+              ④ 单专家在最终回复中给出结果，由宿主回传。用户需要文件时附交付路径。团队按需同步进度、交接材料。
 
               当前驱动模型：{{model}}。
 
@@ -112,6 +113,9 @@
 
         - id: tool-fs
           name: '@deepseek-ai/dsh-tool-fs'
+
+        - id: tool-lsp
+          name: '@deepseek-ai/dsh-tool-lsp/when-available'
 
         - id: tool-fs-search
           name: '@deepseek-ai/dsh-tool-fs-search'
@@ -258,4 +262,9 @@
           config:
             fetch: true
             searchTimeoutMs: 60000
+
+        - id: tool-browser
+          name: '@deepseek-ai/dsh-tool-browser'
+          config:
+            headed: !!js process.platform === 'win32'
 

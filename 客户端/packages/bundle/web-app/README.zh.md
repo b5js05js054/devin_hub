@@ -90,6 +90,8 @@ dsh --profile web --no-open --host "$(hostname -i | awk '{print $1}')" --public-
 
 每个浏览器会话选择一个随发行版交付的 preset（默认 `standard`）。Agent 预设设置页可更改默认项并编辑预设的子插件；保存结果持久化到 `$DSH_HOME/profiles/web/cordis.patch.yml`。只有 Host 提供可编辑的 profile 时，Creator 的插件管理工具才会启用。
 
+Host 提供语言服务时，standard、PTC 和 Creator 预设可使用代码导航。在 Windows 桌面端，它们的浏览器工具默认打开可见窗口。将 `headed` 设为 `false` 可在后台操作浏览器。
+
 -----
 
 <a id="understand-the-implementation"></a>

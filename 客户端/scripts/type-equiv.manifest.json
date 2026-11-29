@@ -1758,6 +1758,16 @@
     },
     {
       "doc": "docs/subsystems/lsp.md",
+      "symbol": "LspLocatedSymbol",
+      "source": "packages/lsp/lsp/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/lsp.md",
+      "symbol": "LspCall",
+      "source": "packages/lsp/lsp/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/lsp.md",
       "symbol": "LspSeverity",
       "source": "packages/lsp/lsp/src/types.ts"
     },

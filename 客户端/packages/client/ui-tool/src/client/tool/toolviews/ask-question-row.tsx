@@ -90,10 +90,9 @@ function optionEntries(value: unknown): AskUserQuestionOption[] | undefined {
 
 /**
  * Questions from call JSON; null when pairing with answers would be ambiguous.
- * The optional presentation fields are carried for the read-only answer panel,
- * which renders the same option lists the user chose from; a malformed one is
- * dropped rather than failing the whole call, because the transcript card needs
- * only the id and the question text.
+ * The read-only panel uses the recorded selection mode. A malformed flag leaves
+ * the raw call visible for inspection. Malformed optional display text or options
+ * can be omitted while preserving the question and its recorded answer.
  */
 function questionEntries(argsRaw: string): AskUserQuestionItem[] | null {
   const parsed = parseJson(argsRaw)
@@ -106,6 +105,8 @@ function questionEntries(argsRaw: string): AskUserQuestionItem[] | null {
       || typeof question.question !== 'string'
       || ids.has(question.id)) return null
     ids.add(question.id)
+    const multiSelect = question.multi_select === undefined ? question.multiSelect : question.multi_select
+    if (multiSelect !== undefined && typeof multiSelect !== 'boolean') return null
     const options = optionEntries(question.options)
     questions.push({
       id: question.id,
@@ -113,8 +114,7 @@ function questionEntries(argsRaw: string): AskUserQuestionItem[] | null {
       ...(typeof question.header === 'string' ? { header: question.header } : {}),
       ...(typeof question.detail === 'string' ? { detail: question.detail } : {}),
       ...(options === undefined ? {} : { options }),
-      // The tool schema spells the multi-select flag in snake case.
-      ...(typeof question.multi_select === 'boolean' ? { multiSelect: question.multi_select } : {}),
+      ...(multiSelect === undefined ? {} : { multiSelect }),
     })
   }
   return questions

@@ -44,7 +44,10 @@ import { ActivationPool, ChildLock, activationAgent, captureLocalResult, observe
 import type { Activation, ActivationResource, LocalActivation } from './activation.ts'
 
 /** Inputs shared by model steering and human prompt delivery. */
-type ChildDeliveryOptions =
+type ChildDeliveryOptions = {
+  readonly signal: AbortSignal
+  readonly resumeDelivery?: SubagentSendMessageOptions['resumeDelivery']
+} & (
   | {
     readonly delivery: 'steer'
     /**
@@ -52,9 +55,9 @@ type ChildDeliveryOptions =
      * an adjacent-Agent message to the parent.
      */
     readonly source?: MessageSource
-    readonly signal: AbortSignal
   }
-  | { readonly delivery: 'queue'; readonly source: MessageSource; readonly signal: AbortSignal }
+  | { readonly delivery: 'queue'; readonly source: MessageSource }
+)
 
 /** Package-private hooks supplied by the owning service. */
 interface SubagentHost {
@@ -71,7 +74,7 @@ interface MaterializeBase {
   provider: string
   parent: Agent
   signal: AbortSignal
-  delivery?: 'parent' | 'caller' | undefined
+  delivery: SubagentActivationSpec['delivery']
 }
 
 /** Creation inputs for a local residency or one external backend execution. */
@@ -537,7 +540,7 @@ export class SubagentManager {
    * @param sender - exact live Agent authorizing and originating the message.
    * @param targetId - durable direct-parent or direct-child session id.
    * @param content - model-authored content to deliver.
-   * @param options - caller cancellation before acceptance.
+   * @param options - pre-acceptance cancellation and the result recipient for a cold resume.
    * @returns the accepted message's inbox id.
    */
   async sendMessage(
@@ -570,6 +573,7 @@ export class SubagentManager {
     return this.deliverToChild(sender, targetId, content, {
       signal: options.signal,
       delivery: 'steer',
+      resumeDelivery: options.resumeDelivery,
     })
   }
 
@@ -931,7 +935,7 @@ export class SubagentManager {
       childId,
       ...resource,
       parent,
-      delivery: inputs.delivery ?? 'parent',
+      delivery: inputs.delivery,
       result: Promise.withResolvers<SubagentResult>(),
       closing: undefined,
       ancestry: new WeakSet(resource.kind === 'external' ? parentLineage : [resource.handle.agent, ...parentLineage]),
@@ -1374,6 +1378,7 @@ export class SubagentManager {
         },
         composition: { agentPreset: agentPreset ?? undefined, persona: descriptor.persona, toolFilter: descriptor.toolFilter },
         signal: options.signal,
+        delivery: options.resumeDelivery ?? 'parent',
       })
     } catch (error: unknown) {
       options.signal.throwIfAborted()

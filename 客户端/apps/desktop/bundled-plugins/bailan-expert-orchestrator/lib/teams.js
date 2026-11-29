@@ -526,7 +526,7 @@ export function renderSelectionContext(resolved) {
   }
   if (resolved.team?.description) lines.push(`团队说明：${resolved.team.description}`)
   lines.push(
-    `协作方式：用户发来需要专业处理的任务时，不必等用户再说“召唤某专家”——直接把任务委派给以上专家：${count > 1 ? '多位用 `summon_experts`，只需一位时用 `summon_expert`' : '用 `summon_expert`'}。`
+    `协作方式：用户已授权的专业任务可直接委派给以上专家。实施方案需要用户批准时，收到对当前方案的同意后再派工。${count > 1 ? '多位用 `summon_experts`，只需一位时用 `summon_expert`' : '用 `summon_expert`'}。`
       + '`expert` 参数原样填写上面引号内的名字；`task` 写成自包含的完整任务书（目标、范围、相关路径、交付要求）。'
       + `${count > 1 ? '可按任务内容只召唤相关成员；' : ''}专家返回后由你整合、核对，再向用户汇报。`,
     '寒暄、澄清提问、与这些专家领域无关的简单问题可直接回答。用户在输入框改选或清除专家后，以最新的指定为准。',

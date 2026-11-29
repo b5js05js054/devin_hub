@@ -8,15 +8,14 @@ LSP seam 是一个[能力 seam](../glossary.zh.md#capability-seam)：它在单�
 
 ## 操作与坐标
 
-seam 与模型恰好公开 6 项语义查询；该联合是闭合的，因此新增一项查询会通过编译强制要求同步修改 seam、提供方和工具。`documentSymbol` 与 `diagnostics` 描述整个文档，其请求携带的位置会被提供方忽略。位置与范围采用从零开始的 UTF-16 坐标，与协议一致；面向模型的工具采用从 1 开始的光标约定，并在输入和输出时进行转换。
+`documentSymbol` 和 `diagnostics` 检查整个源文件。`workspaceSymbol` 搜索该文件所在的项目。这三项操作均忽略光标。其余操作通过光标选择符号，其中 `incomingCalls` 查找直接调用者，`outgoingCalls` 查找直接被调用者。服务使用从零开始的 UTF-16 坐标。工具接受并显示从 1 开始的坐标。
 
 ```ts type-equiv
 /**
- * The six semantic queries the seam and model expose. A closed union: adding an operation is a
- * compile-enforced change across the seam, providers, and the tool. `documentSymbol` and
- * `diagnostics` take no cursor position; call hierarchy is not an operation here.
+ * Read-only queries routed by source file extension. Document outlines, diagnostics and workspace
+ * symbol searches ignore the cursor position.
  */
-type LspOperation = 'goToDefinition' | 'findReferences' | 'goToImplementation' | 'hover' | 'documentSymbol' | 'diagnostics'
+type LspOperation = 'goToDefinition' | 'findReferences' | 'goToImplementation' | 'hover' | 'documentSymbol' | 'diagnostics' | 'workspaceSymbol' | 'incomingCalls' | 'outgoingCalls'
 ```
 
 ```ts type-equiv
@@ -39,13 +38,12 @@ interface LspRange {
 
 ## 请求
 
-每个字段都是必填项：`workspaceRoot` 由调用方提供，`languageId` 来自提供方注册而非请求，超时与结果上限由消费方决定。因此没有字段需要由实现提供默认值，也不存在 `resolve()` 步骤。提供方收到调用方请求和派生的 `languageId`；后者只用于同步瞬态文档，从不参与选择。
+调用方提供工作区根目录和文件。文件扩展名决定使用哪个提供方。同步打开的文档时，服务使用该提供方注册的 `languageId`。调用 `workspaceSymbol` 时可省略 `query` 或传入空字符串，以请求服务器提供的全部符号。
 
 ```ts type-equiv
 /**
- * A caller's normalized query. Every field is required: `workspaceRoot` is caller-supplied,
- * `languageId` comes from the provider registration (not here), and consumers own timeouts and
- * result limits — so no field needs implementation defaulting and there is no `resolve()` step.
+ * A caller's normalized query. The source file selects the language server and project. Consumers
+ * supply the workspace root and own timeouts and presentation limits.
  */
 interface LspQueryRequest {
   /** Which semantic query to run. */
@@ -54,6 +52,8 @@ interface LspQueryRequest {
   readonly filePath: string
   /** The zero-based UTF-16 cursor position to query at. */
   readonly position: LspPosition
+  /** Workspace symbol search text. An omitted or empty query requests the server's unfiltered list. */
+  readonly query?: string
   /** The workspace root the provider resolves against and indexes; required, never defaulted. */
   readonly workspaceRoot: string
 }
@@ -73,7 +73,7 @@ interface LspProviderQuery extends LspQueryRequest {
 
 ## 结果
 
-这是一个闭合的可辨识联合：导航操作规范化为 `locations`，`hover` 规范化为内容或 `null`，`documentSymbol` 规范化为 `symbols`，`diagnostics` 规范化为 `diagnostics`。消费方使用 `switch` 对 `kind` 做穷尽处理，因此新增分支会使编译失败，直到完成处理。`findReferences` 始终包含声明；提供方在内部强制保证这一点，因此调用方没有对应 flag。`locations` 变体携带 `resolvedWorkspaceUri`，即提供方的规范工作区 `file:` URI。调用方相对化位置 URI 时应使用这一坐标，而不是对可能经过符号链接的请求根目录应用宿主平台路径规则。
+消费方通过 `kind` 区分位置列表、悬停内容、文档大纲、诊断、工作区符号和直接调用关系。`findReferences` 包含声明。两个调用方向均返回 `from`（调用者）、`to`（被调用者）和 `fromRanges`（调用者文档中的调用位置）。`locations`、`workspaceSymbols` 和 `calls` 结果均携带提供方的规范 URI `resolvedWorkspaceUri`，用来显示工作区相对位置。
 
 ```ts type-equiv
 /** One resolved location: a document URI and the range within it. */
@@ -112,6 +112,25 @@ interface LspSymbol {
 ```
 
 ```ts type-equiv
+/** A cross-file symbol with the location supplied by its language server. */
+interface LspLocatedSymbol extends LspLocation {
+  readonly name: string
+  /** LSP symbol kind such as Function or Method. */
+  readonly kind: string
+}
+```
+
+```ts type-equiv
+/** A direct call from a caller to a callee. The endpoint ranges select their names. */
+interface LspCall {
+  readonly from: LspLocatedSymbol
+  readonly to: LspLocatedSymbol
+  /** Call site ranges in the caller's document, as reported by the server. */
+  readonly fromRanges: readonly LspRange[]
+}
+```
+
+```ts type-equiv
 /** Severity of an {@link LspDiagnostic}. */
 type LspSeverity = 'error' | 'warning' | 'information' | 'hint'
 ```
@@ -131,19 +150,15 @@ interface LspDiagnostic {
 
 ```ts type-equiv
 /**
- * The closed result union. Navigation operations (`goToDefinition`, `findReferences`,
- * `goToImplementation`) normalize to `locations`; `hover` normalizes to content or `null`.
- * Consumers `switch` on `kind` to exhaustiveness so a new arm breaks compilation until handled.
- *
- * The `locations` variant carries `resolvedWorkspaceUri`: the provider's canonical `file:` URI for
- * the request's workspace root. A caller that relativizes location URIs MUST use this, not parse the
- * request's possibly symlinked process path with host-platform rules; the execution platform may
- * differ from the caller's.
+ * Normalized read-only results. Cross-file results carry `resolvedWorkspaceUri`, the provider's
+ * canonical workspace `file:` URI for rendering locations relative to the same workspace.
  */
 type LspQueryResult =
   | { readonly kind: 'locations'; readonly locations: readonly LspLocation[]; readonly resolvedWorkspaceUri: string }
   | { readonly kind: 'hover'; readonly hover: LspHover | null }
   | { readonly kind: 'symbols'; readonly symbols: readonly LspSymbol[] }
+  | { readonly kind: 'workspaceSymbols'; readonly symbols: readonly LspLocatedSymbol[]; readonly resolvedWorkspaceUri: string }
+  | { readonly kind: 'calls'; readonly calls: readonly LspCall[]; readonly resolvedWorkspaceUri: string }
   | { readonly kind: 'diagnostics'; readonly diagnostics: readonly LspDiagnostic[] }
 ```
 
@@ -176,7 +191,7 @@ interface LspProvider {
 ```ts type-equiv
 /**
  * The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and normalized query
- * execution; exposes exactly the six operations and no protocol escape hatch.
+ * execution. Providers implement the semantic operations without exposing protocol commands.
  */
 interface LspService {
   /**
@@ -212,7 +227,7 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 ### `ctx.lsp` — `LspService`
 
-The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and normalized query execution; exposes exactly the six operations and no protocol escape hatch.
+The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and normalized query execution. Providers implement the semantic operations without exposing protocol commands.
 
 ```ts cordis-catalog
 /**

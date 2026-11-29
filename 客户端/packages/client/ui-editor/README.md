@@ -29,7 +29,7 @@ Select **IDE** in the sidebar. The page binds to the selected Session's workspac
 
 ### Open, edit and save
 
-Click a file to open it in a tab; click a folder to expand it, and use the refresh button to reload the tree. Edit in the editor and press the save shortcut to write the file back. A tab shows a dot while its text differs from the disk. A file that is not UTF-8 text, or is larger than the workspace-files size cap, shows a read failure instead of opening.
+Click a file to open it in a tab; click a folder to expand it, and use the refresh button to reload the tree. Use the fold controls beside the line numbers to collapse or expand code. Press the save shortcut to write the file back. A tab shows a dot while its text differs from the disk. A file that is not UTF-8 text, or is larger than the workspace-files size cap, shows a read failure instead of opening.
 
 If the file changes on disk while you have unsaved edits, the page shows a conflict notice and refuses a save, so nothing is overwritten by accident. Settle it with **Use the disk version**, which drops your edits, or **Keep my edits and overwrite**. The editor reads an open file immediately, then rereads it when the file watch starts or reconnects, so changes during setup or a disconnect are not missed. If a read still fails, the editor keeps the last text with your edits and offers **Retry**.
 
@@ -45,7 +45,7 @@ Read failures show the reported error code and message instead of inferring that
 
 ### Keyboard
 
-In the file tree, the arrow keys move and fold or expand folders, `Enter` opens, `F2` renames and `Delete` moves the selection to the recycle bin. A tab closes with its close button or a middle click, and the column separators resize with the arrow keys. Closing, renaming or deleting a file with unsaved edits asks you to confirm before discarding them.
+In the file tree, the arrow keys move and fold or expand folders, `Enter` opens, `F2` renames and `Delete` moves the selection to the recycle bin. A tab closes with its close button or a middle click, and the column separators resize with the arrow keys. When closing an unsaved tab, choose **Save and close**, **Discard changes** or **Cancel**. A failed save or a newer unsaved edit keeps the tab open. Renaming or deleting an entry with unsaved edits asks for confirmation.
 
 ### Review the Agent's edits
 
@@ -81,7 +81,7 @@ The page reads and writes only through its store actions and an injected face. T
 
 ### Editor
 
-Monaco loads lazily on first open and runs without workers. The build inlines its stylesheet and icon font into the client bundle through the shared client bundler.
+Monaco loads lazily on first open. Ordinary editing and inline Agent review share the editable model and its undo history. File names and extensions select the language, with the interpreter on the first `#!` line as a fallback for scripts. For example, `.bashrc` and an extensionless script starting with `#!/usr/bin/env bash` both use Shell highlighting and support `Ctrl/Cmd+/` to toggle a `#` line comment. The build inlines its stylesheet and icon font into the client bundle through the shared client bundler.
 
 ### Terminal
 
@@ -133,7 +133,7 @@ These limits define the reach of the editor; they are current package constraint
 
 - **Limited file operations** — the tree can create, rename and move files to the recycle bin, but cannot copy or move them between folders, and shows no Git status marks; only existing text files can be saved.
 - **One baseline per file** — the review compares the last accepted text with the disk text; there is no per-edit history and no undo of an accepted change.
-- **Review needs a clean draft** — while a file has unsaved edits, the page does not show Agent review for it.
+- **Review with unsaved edits** — the inline comparison stays visible while you type. Save or discard your draft to use the per-block controls or reject all pending changes.
 
 <a id="dev-note"></a>
 ### Dev Note

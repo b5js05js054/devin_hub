@@ -245,6 +245,21 @@ describe('QuestionComposer', () => {
     expect(answer).not.toHaveBeenCalled()
   })
 
+  it('uses the flag on the second question even when both prompts say multiple choices are allowed', () => {
+    const prompt = { question: '请选择要更新的内容（可多选）', options: [{ label: '测试' }, { label: '文档' }] }
+    const { carrier, answer } = wait([{ ...prompt, id: 'first' }, { ...prompt, id: 'second', multiSelect: true }])
+    render(<QuestionComposer matched={carrier} {...kit} />)
+
+    fireEvent.click(screen.getByRole('radio', { name: '测试' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '测试' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '文档' }))
+    fireEvent.click(screen.getByRole('button', { name: '提交' }))
+
+    expect(answer).toHaveBeenCalledWith({ answers: [
+      { id: 'first', selected: ['测试'] }, { id: 'second', selected: ['测试', '文档'] },
+    ] })
+  })
+
   it('collects single, custom, and multi-select answers before one batch submit', () => {
     const { carrier, answer } = wait()
     render(<QuestionComposer matched={carrier} {...kit} />)

@@ -24,7 +24,7 @@ function loc(uri: string, line: number, character = 0): LspLocation {
 
 describe('parseLspArgs', () => {
   it('accepts the position operations and converts one-based to zero-based', () => {
-    for (const operation of LSP_OPERATIONS.filter(op => op !== 'documentSymbol' && op !== 'diagnostics')) {
+    for (const operation of LSP_OPERATIONS.filter(op => op !== 'documentSymbol' && op !== 'diagnostics' && op !== 'workspaceSymbol')) {
       const input = parseLspArgs({ operation, file_path: 'a.ts', line: 3, character: 5 })
       expect(input.operation).toBe(operation)
       expect(input.position).toEqual({ line: 2, character: 4 })
@@ -32,8 +32,10 @@ describe('parseLspArgs', () => {
   })
 
   it('requires a cursor for position operations but not for whole-file ones', () => {
+    expect(parseLspArgs({ operation: 'workspaceSymbol', file_path: 'a.ts' }).query).toBe('')
+    expect(() => parseLspArgs({ operation: 'outgoingCalls', file_path: 'a.ts' })).toThrow('line must be a positive integer')
     expect(() => parseLspArgs({ operation: 'hover', file_path: 'a.ts' })).toThrow('line must be a positive integer')
-    for (const operation of ['documentSymbol', 'diagnostics']) {
+    for (const operation of ['documentSymbol', 'diagnostics', 'workspaceSymbol']) {
       expect(parseLspArgs({ operation, file_path: 'a.ts' }).operation).toBe(operation)
     }
   })

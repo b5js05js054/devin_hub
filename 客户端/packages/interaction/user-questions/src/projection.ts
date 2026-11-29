@@ -145,20 +145,26 @@ export function questionsOf(argumentsText: string): readonly AskUserQuestionItem
   }
   const result = toolArgumentsSchema.safeParse(parsed)
   if (!result.success) return null
-  return result.data.questions.map(question => ({
-    id: question.id,
-    question: question.question,
-    ...(question.header === undefined ? {} : { header: question.header }),
-    ...(question.options === undefined
-      ? {}
-      : {
-        options: question.options.map(option => ({
-          label: option.label,
-          ...(option.description === undefined ? {} : { description: option.description }),
-        })),
-      }),
-    ...(question.multi_select === undefined ? {} : { multiSelect: question.multi_select }),
-  }))
+  const questions: AskUserQuestionItem[] = []
+  for (const question of result.data.questions) {
+    const multiSelect = question.multi_select ?? question.multiSelect
+    if (multiSelect !== undefined && typeof multiSelect !== 'boolean') return null
+    questions.push({
+      id: question.id,
+      question: question.question,
+      ...(question.header === undefined ? {} : { header: question.header }),
+      ...(question.options === undefined
+        ? {}
+        : {
+          options: question.options.map(option => ({
+            label: option.label,
+            ...(option.description === undefined ? {} : { description: option.description }),
+          })),
+        }),
+      ...(multiSelect === undefined ? {} : { multiSelect }),
+    })
+  }
+  return questions
 }
 
 function isPendingResult(content: readonly ContentBlock[]): boolean {
@@ -327,7 +333,7 @@ export const userQuestionProjectionDefinition = {
     return fold === state ? state : { ...state, ...fold }
   },
   wire: { viewSchema: projectionViewSchema, view: state => state.questions },
-  stateVersion: 2,
+  stateVersion: 3,
 } satisfies ProjectionDefinition<'userQuestions', UserQuestionProjectionState>
 
 declare module '@deepseek-ai/dsh-session-projection/types' {

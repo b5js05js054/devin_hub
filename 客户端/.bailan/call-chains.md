@@ -31,4 +31,11 @@ Go 中继 `Catalog`(每 `model_catalog_refresh_seconds` 向后台 `/api/license/
 `cordis.patch.yml`(web-app)关闭固定身份句 → "powered by DevinHub" → 后接 `You are a coding agent powered by the {{model}} model.`
 
 ## 五个中继包
-relay-account(会话、PKCE)→ relay-license(卡密、设备、余额)→ api-relay-controller(Remote `relay` 命名空间)→ client-ui-relay-account(设置页)→ llm-relay(模型通道,relayURL=http://devinhub.08879.cn/api)
+relay-account(会话、PKCE)→ relay-license(卡密、设备、余额)→ api-relay-controller(Remote `relay` 命名空间)→ client-ui-relay-account(设置页)→ llm-relay(模型通道,relayURL=http://devin.ainu.eu.cc/api)
+
+## IDE 文件编辑、审阅与关闭
+
+- 打开或切换文本标签时，`IdePage` → `computeHunks(baseline, disk)` → `CodeEditor`。有待审的磁盘修改时显示行内差异，其余文本使用可折叠的普通编辑器。两个视图使用同一份可编辑模型。切到正在读取的文件或图片时，已有文本模型随页面保留。
+- `CodeEditor.entryFor` → `monaco.editor.createModel(text, undefined, uri)` → Monaco 按已注册的文件名、扩展名和脚本首行选择语言。语言配置同时决定语法高亮与行注释。未知文件使用纯文本。
+- `requestClose(path)` → `saveAndClose()` → `ideFace.write(path, draft, version, disk)` → `workspaceFiles.write` → `actions.saved` → `load(path)`。写入成功且该标签的最新草稿已落盘时才调用 `closeFile(path)`。取消只撤销关闭请求。放弃会关闭标签。
+- `readText(remote, sessionId, path)` 根据分行读取接口与文件字节数重组完整正文，草稿和磁盘文本都包含原有末尾换行。单文件保存与整轮拒绝分别将草稿和 `revertHunks` 还原的完整文本原样写回。

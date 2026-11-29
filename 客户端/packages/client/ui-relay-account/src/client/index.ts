@@ -67,7 +67,6 @@ export function apply(ctx: Context): void {
     startSignIn: () => unwrap(ctx.remote.relay.startSignIn()),
     cancelSignIn: () => unwrap(ctx.remote.relay.cancelSignIn()),
     logout: () => unwrap(ctx.remote.relay.logout()),
-    activate: cardKey => unwrap(ctx.remote.relay.activate(cardKey)),
     redeem: code => unwrap(ctx.remote.relay.redeem(code)),
     refreshBalance: () => unwrap(ctx.remote.relay.refreshBalance()),
     shopCatalog: () => unwrap(ctx.remote.relay.shopCatalog()),

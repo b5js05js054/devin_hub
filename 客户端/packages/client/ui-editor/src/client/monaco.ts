@@ -39,30 +39,39 @@ const json: Grammar = {
   },
 }
 
-const GRAMMARS: ReadonlyArray<readonly [string, readonly string[], Grammar]> = [
-  ['python', ['.py', '.pyw'], python],
-  ['typescript', ['.ts', '.tsx', '.mts', '.cts'], typescript],
-  ['javascript', ['.js', '.jsx', '.mjs', '.cjs'], javascript],
-  ['json', ['.json', '.jsonc'], json],
-  ['css', ['.css'], css],
-  ['html', ['.html', '.htm'], html],
-  ['markdown', ['.md', '.markdown'], markdown],
-  ['shell', ['.sh', '.bash'], shell],
-  ['yaml', ['.yml', '.yaml'], yaml],
-  ['xml', ['.xml', '.svg'], xml],
-  ['go', ['.go'], go],
-  ['rust', ['.rs'], rust],
-  ['java', ['.java'], java],
-  ['sql', ['.sql'], sql],
+const GRAMMARS: ReadonlyArray<readonly [monaco.languages.ILanguageExtensionPoint, Grammar]> = [
+  [{ id: 'python', extensions: ['.py', '.pyw'], firstLine: '^#!.*\\bpython[0-9.]*\\b' }, python],
+  [{ id: 'typescript', extensions: ['.ts', '.tsx', '.mts', '.cts'] }, typescript],
+  [{ id: 'javascript', extensions: ['.js', '.jsx', '.mjs', '.cjs'], filenames: ['jakefile'], firstLine: '^#!.*\\bnode\\b' }, javascript],
+  [{ id: 'json', extensions: ['.json', '.jsonc'] }, json],
+  [{ id: 'css', extensions: ['.css'] }, css],
+  [{ id: 'html', extensions: ['.html', '.htm'] }, html],
+  [{ id: 'markdown', extensions: ['.md', '.markdown'] }, markdown],
+  [{
+    id: 'shell', extensions: ['.sh', '.bash', '.zsh', '.ksh'],
+    filenames: [
+      '.bashrc', '.bash_aliases', '.bash_profile', '.bash_login', '.bash_logout', '.profile',
+      '.zshrc', '.zshenv', '.zprofile', '.zlogin', '.zlogout', '.envrc', 'APKBUILD', 'PKGBUILD',
+    ],
+    firstLine: '^#!.*\\b(?:bash|dash|ash|sh|zsh|ksh)\\b',
+  }, shell],
+  [{ id: 'yaml', extensions: ['.yml', '.yaml'] }, yaml],
+  [{ id: 'xml', extensions: ['.xml', '.svg'] }, xml],
+  [{ id: 'go', extensions: ['.go'] }, go],
+  [{ id: 'rust', extensions: ['.rs'] }, rust],
+  [{ id: 'java', extensions: ['.java'] }, java],
+  [{ id: 'sql', extensions: ['.sql'] }, sql],
 ]
 
-for (const [id, extensions, grammar] of GRAMMARS) {
-  monaco.languages.register({ id, extensions: [...extensions] })
-  monaco.languages.setLanguageConfiguration(id, grammar.conf)
-  monaco.languages.setMonarchTokensProvider(id, grammar.language)
+for (const [association, grammar] of GRAMMARS) {
+  monaco.languages.register(association)
+  monaco.languages.setLanguageConfiguration(association.id, grammar.conf)
+  monaco.languages.setMonarchTokensProvider(association.id, grammar.language)
 }
 
 const scope = globalThis as { MonacoEnvironment?: unknown }
 scope.MonacoEnvironment ??= { getWorker: () => { throw new Error('ui-editor: Monaco runs without workers') } }
 
-export { monaco }
+/** Monaco's editor API with the workspace grammars registered. */
+const api: typeof import('monaco-editor') = monaco
+export { api as monaco }

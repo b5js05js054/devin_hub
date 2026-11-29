@@ -48,7 +48,7 @@ export async function rejectTurn(
   remote: ClientRemote, sessionId: SessionId, cwd: string | undefined, files: readonly TurnFile[],
   readDiff: (index: number) => Promise<TurnDiff>,
 ): Promise<RejectResult> {
-  const plan: { display: string; path: string; text: string; body: string; version: string }[] = []
+  const plan: { display: string; path: string; text: string; version: string }[] = []
   for (const [index, file] of files.entries()) {
     const diff = await readDiff(index)
     if (diff?.kind !== 'text' || diff.before !== true || diff.after !== true || diff.hunks === undefined) return { failed: file.display, written: [] }
@@ -57,11 +57,11 @@ export async function rejectTurn(
     if (!current.ok) return { failed: file.display, written: [] }
     const text = revertHunks(current.value.text, diff.hunks)
     if (text === undefined) return { failed: file.display, written: [] }
-    plan.push({ display: file.display, path, text, body: current.value.finalNewline && text !== '' ? `${text}\n` : text, version: current.value.version })
+    plan.push({ display: file.display, path, text, version: current.value.version })
   }
   const written: { path: string; text: string }[] = []
   for (const step of plan) {
-    const result = await remote.workspaceFiles.write(sessionId, step.path, step.body, step.version, new AbortController().signal)
+    const result = await remote.workspaceFiles.write(sessionId, step.path, step.text, step.version, new AbortController().signal)
     if (!result.ok) return { failed: step.display, written }
     written.push({ path: step.path, text: step.text })
   }

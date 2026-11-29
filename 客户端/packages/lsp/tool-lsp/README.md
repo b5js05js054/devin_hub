@@ -1,5 +1,5 @@
 ---
-description: "The model-facing lsp tool: four read-only code-navigation operations with one-based UTF-16 cursor coordinates, bounded results, and hover text, for users and maintainers composing model code navigation."
+description: "The model-facing lsp tool: read-only code navigation with one-based UTF-16 cursor coordinates, bounded results, and hover text, for users and maintainers composing model code navigation."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-tool-lsp` lets a model navigate code through one read-only `lsp` tool: open a symbol's definition, find references and implementations, or read hover documentation. Requests use one-based UTF-16 line and character positions. Navigation results are bounded, grouped by file, and labeled when locations are omitted or text is truncated; hover results are normalized and distinguish missing information from errors. The package requires a configured LSP provider and a session workspace root. Choose it when textual search is ambiguous or a change needs precise symbol relationships; ordinary navigation should continue to use `search` and `read`.
+`dsh-tool-lsp` lets a model navigate code through one read-only `lsp` tool: open a symbol's definition, find references and implementations, read hover documentation, search project symbols, or follow direct calls. Requests use one-based UTF-16 line and character positions. Navigation results are bounded, grouped by file, and labeled when locations are omitted or text is truncated; hover results are normalized and distinguish missing information from errors. The package requires a configured LSP provider and a session workspace root. Choose it when textual search is ambiguous or a change needs precise symbol relationships; ordinary navigation should continue to use `search` and `read`.
 
 ## Table of Contents
 
@@ -31,11 +31,21 @@ An agent uses `lsp` when textual matches are ambiguous or before a change that n
 
 ### The tool
 
-`lsp` takes `operation` (`goToDefinition`, `findReferences`, `goToImplementation`, `hover`, `documentSymbol`, or `diagnostics`) and `file_path`, plus `line` and `character` for every operation except `documentSymbol` and `diagnostics`, which cover the whole file. `line` and `character` are positive one-based UTF-16 cursor coordinates; an off-symbol position may return no results. `diagnostics` uses the server's pull diagnostics (`textDocument/diagnostic`), so servers without that capability report an unsupported operation. `findReferences` always includes the declaration, so impact analysis never misses the defining site. Provider choice, language id, workspace root, limits, timeout, and executable stay outside model input.
+Every operation takes a source `file_path`. `workspaceSymbol` searches the project containing that file for an optional `query`. An empty query requests the server's symbol list. `documentSymbol` and `diagnostics` cover the source file. `goToDefinition`, `findReferences`, `goToImplementation`, `hover`, `incomingCalls` (direct callers) and `outgoingCalls` (direct callees) require positive, one-based UTF-16 `line` and `character`. An off-symbol cursor can return an empty result. `findReferences` includes the declaration.
+
+```json
+{"operation":"workspaceSymbol","file_path":"src/app.ts","query":"greet"}
+```
+
+A workspace symbol can point to the start of a declaration. Read that line and put the cursor on the function name to query its direct callers. In `export function greet()`, `greet` starts at column 17.
+
+```json
+{"operation":"incomingCalls","file_path":"src/lib.ts","line":1,"character":17}
+```
 
 ### What the model gets back
 
-Navigation returns `path:line:character` locations grouped by file (one-based); hover returns normalized text or a no-hover notice; `documentSymbol` returns an indented `Kind name (line N)` outline; `diagnostics` returns `line:character severity [source code] message` rows. Empty locations, no hover, no symbols, and no diagnostics are successful no-result responses. Results are capped first by `maxLocations` and then by `maxResultChars`, with omission and truncation markers inside the complete cap; the caps affect only presentation, not the canonical result value.
+Navigation returns `path:line:character` locations grouped by file (one-based); hover returns normalized text or a no-hover notice; `documentSymbol` returns an indented `Kind name (line N)` outline; `diagnostics` returns `line:character severity [source code] message` rows. `workspaceSymbol` returns names and one-based locations. Both call queries show `caller → callee` with their declaration locations and the first reported call site. `No calls.` and the other empty results indicate a successful query. `maxLocations` limits displayed locations, workspace symbols and calls. `maxResultChars` limits the complete rendered text, including omission and truncation markers. The service result retains every entry.
 
 ### Configuration
 
@@ -49,7 +59,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Failures and recovery
 
-The tool requires an Agent Session; a non-agent call fails with `LSP_WORKSPACE_REQUIRED` before any query. The working-directory service supplies and validates its current root. When no provider handles the file's extension, the query fails with `LSP_UNAVAILABLE`; malformed provider payloads remain structured `LSP_MALFORMED_RESPONSE` errors. These surface to the model as error tool results it can read and route on.
+The tool requires an Agent Session; a non-agent call fails with `LSP_WORKSPACE_REQUIRED` before any query. The working-directory service supplies and validates its current root. When no provider handles the file's extension, the query fails with `LSP_UNAVAILABLE`; a server missing the requested capability returns `LSP_UNSUPPORTED_OPERATION`. Malformed responses return `LSP_MALFORMED_RESPONSE`. These surface to the model as error tool results it can read and route on.
 
 -----
 
@@ -63,9 +73,9 @@ This section explains the design decisions behind the tool and where the code re
 
 ### Design notes
 
-- **Consumer-only.** The tool runtime-injects only `tools`, `lsp`, and `systemPrompt`, imports no provider, and passes only `exec.signal` to the seam.
+- **Consumer-only.** The tool uses `tools`, `lsp`, `systemPrompt` and `workingDirectory`. It forwards the execution's abort signal to the provider.
 - **Coordinate conversion.** `parseLspArgs` validates that `line` and `character` are positive integers and converts them to the seam's zero-based positions; rendered locations convert back to one-based form.
-- **Canonical result passthrough.** The tool returns the seam's closed union (`{ kind: 'locations', locations, resolvedWorkspaceUri }`, `{ kind: 'hover', hover }`, `{ kind: 'symbols', symbols }`, or `{ kind: 'diagnostics', diagnostics }`) so native renderers can inspect every acquired location and zero-based range directly.
+- **Canonical result passthrough.** The tool retains the full service result, including every caller, callee and call-site range in `calls`, even when the displayed list is capped.
 - **Execution-world URI rendering.** `renderUri` resolves a `file:` URI against the provider's canonical workspace URI — workspace-relative inside it, URI-derived absolute outside it, verbatim when malformed or not `file:` — never applying host-platform path rules to the session cwd.
 - **Caps after rendering.** `maxLocations` bounds the item count first, then `maxResultChars` bounds the complete rendered text including its omission or truncation marker.
 - **Generic search-card presentation.** `presentLspCall` renders a `{ card: 'generic', kind: 'search', title, locations: [{ path, line }] }` view; the args-derived title carries the operation and one-based cursor, and follow-along focuses the queried line while the title preserves the column.
@@ -105,7 +115,7 @@ One system-prompt section (first-party order 2200) positions LSP as a precision 
 ##### Verbatim guidance
 
 ```markdown
-Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16) at the cursor; an off-symbol position may return no results. findReferences always includes the declaration. documentSymbol (file outline) and diagnostics (compiler errors and warnings after an edit) take only file_path.
+Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16) at the cursor; an off-symbol position may return no results. findReferences always includes the declaration. documentSymbol (file outline) and diagnostics (compiler errors and warnings after an edit) take only file_path. workspaceSymbol searches the project containing file_path by query without a cursor. Use incomingCalls for callers and outgoingCalls for callees at a cursor.
 ```
 
 #### Token effect
@@ -134,7 +144,7 @@ Prefix-stable while the visible tool definition and order are unchanged; registr
 
 #### What the model sees
 
-File-grouped `path:line:character` location lines or normalized hover text, capped first by `maxLocations` and then by `maxResultChars`; omission and truncation markers are included inside the complete character cap. These caps affect only Native/model presentation, not the canonical value. Empty results use distinct `No results.` / `No hover information.` / `No symbols.` / `No diagnostics.` lines.
+Location, workspace symbol and call lists show one-based `path:line:character` positions. Other operations return an outline, diagnostics or hover text. Empty results use distinct `No results.` / `No hover information.` / `No symbols.` / `No calls.` / `No diagnostics.` lines.
 
 #### Token effect
 

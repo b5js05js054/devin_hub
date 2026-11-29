@@ -90,6 +90,8 @@ When you launch `dsh --profile web` over SSH, the URL line still prints but the 
 
 Each browser session selects a shipped preset (`standard` by default). The Agent presets settings page changes the default and edits preset child plugins; saves persist in `$DSH_HOME/profiles/web/cordis.patch.yml`. Creator's plugin-management tool is enabled only when the Host provides an editable profile.
 
+The standard, PTC and Creator presets expose code navigation when the Host supplies a language service. On Windows Desktop, their browser tools open a visible window by default. Set `headed: false` to run a browser session in the background.
+
 -----
 
 <a id="understand-the-implementation"></a>

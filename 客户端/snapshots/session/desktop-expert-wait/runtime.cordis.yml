@@ -1,0 +1,6 @@
+- id: tool-skill
+  disabled: true
+
+- insert:
+    - id: desktop-expert-review
+      name: './review.mjs'

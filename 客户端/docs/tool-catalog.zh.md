@@ -34,7 +34,7 @@
 | `@deepseek-ai/dsh-tool-bash-persistent` | `bash` | `ctx.workingDirectory`、`ctx.tools`、`ctx.terminals`、`an owning Agent at execution time` | `tool/call`、`PTY shell state`、`tool/result` | - | 一个按所有者隔离的持久 bash 工具；部署组合提供 PTY 后端，并可覆盖面向模型的环境描述。 |
 | `@deepseek-ai/dsh-tool-pwsh-persistent` | `pwsh` | `ctx.workingDirectory`、`ctx.tools`、`ctx.terminals`、`an owning Agent at execution time` | `tool/call`、`PTY shell state`、`tool/result` | - | 一个按所有者隔离的持久 pwsh 工具，持久 bash 工具的 Windows 对应物；部署组合提供 pwsh 方言的 PTY 后端，并可覆盖面向模型的环境描述。 |
 | `@deepseek-ai/dsh-tool-str-replace-editor` | `str_replace_editor` | `ctx.tools`、`ctx.fs` | `tool/call`、`fs/observed after view presence/absence, edit absence, or successful mutation`、`tool/result` | - | 基于文件系统 seam 的独立查看／创建／唯一字面量替换／按行插入工具；可与任何 shell 或终端接口组合。 |
-| `@deepseek-ai/dsh-tool-fs` | `edit`、`read`、`read_image`、`write` | `ctx.workingDirectory`、`ctx.tools`、`ctx.fs`、`ctx.systemPrompt`、`ctx.attachments (image-tool registration)`、`ctx.llm + an image-capable route (image-tool execution)` | `tool/call`、`fs/write-intent or fs/edit-intent for mutations`、`fs/observed after read presence/absence or successful file operation`、`durable attachment (read_image)`、`tool/result` | - | 先读后写／编辑策略由 `@deepseek-ai/dsh-fs-observation-policy` 添加；它是一个 `fs/*` 事件门禁插件，不会改变 schema。加载这些工具的部署按预期也应加载该插件。没有 `ctx.attachments` 时图片工具不会注册；其 schema 与路由无关，执行时除非确切路由的模型声明图片输入，否则拒绝。 |
+| `@deepseek-ai/dsh-tool-fs` | `edit`、`notebook_edit`、`read`、`read_image`、`write` | `ctx.workingDirectory`、`ctx.tools`、`ctx.fs`、`ctx.systemPrompt`、`ctx.attachments (image-tool registration)`、`ctx.llm + an image-capable route (image-tool execution)` | `tool/call`、`fs/write-intent or fs/edit-intent for mutations`、`fs/observed after read presence/absence or successful file operation`、`durable attachment (read_image)`、`tool/result` | - | 先读后写／编辑策略由 `@deepseek-ai/dsh-fs-observation-policy` 添加；它是一个 `fs/*` 事件门禁插件，不会改变 schema。加载这些工具的部署按预期也应加载该插件。没有 `ctx.attachments` 时图片工具不会注册；其 schema 与路由无关，执行时除非确切路由的模型声明图片输入，否则拒绝。 |
 | `@deepseek-ai/dsh-tool-fs-search` | `glob`、`grep` | `ctx.workingDirectory`、`ctx.tools`、`ctx.subprocess`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn 随包提供的 ripgrep 二进制文件（`@vscode/ripgrep`），并作为普通前台调用运行，绝不作为后台任务；无需在宿主机安装 `rg`，也不经过 shell 层。本目录使用 `sampleOverCapGlobResults: true`；部署必须显式选择该行为。结果超过上限时，会通过可选的 ctx.spillStore 后端保存完整的格式化列表；在共置部署中，如果后端公开本地路径，返回的定位信息可供后续读取／搜索。 |
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`、`terminal_list`、`terminal_open`、`terminal_read`、`terminal_send`、`terminal_signal` | `ctx.workingDirectory`、`ctx.tools`、`ctx.terminals`、`ctx.systemPrompt`、`ctx.jobs at call time for run_in_background` | `tool/call`、`tool/result` | - | 这 6 个终端工具需要选择启用，用于补充一次性 bash／文件系统工具。`terminal_send(run_in_background: true)` 会注册到 `ctx.jobs`；schema 不包含 TUI、具名按键序列、BEL、调整尺寸、自动启动和跨 agent 共享。 |
 | `@deepseek-ai/dsh-tool-goal` | `create_goal`、`get_goal`、`update_goal` | `ctx.tools`、`ctx.agents`、`ctx.goals`、`ctx.systemPrompt`、`a calling Agent in an authorized open turn` | `tool/call`、`goal/change for mutations`、`tool/result` | - | create、edit、pause 和 resume 要求直接来自人类的根权限；complete 和 blocked 也接受确切的当前 Goal Round。blocked 的默认下限是 3 个获准的 Round。 |
@@ -507,7 +507,7 @@
 
 ### `browser`
 
-操作真实的网页浏览器：打开网页、读取页面、点击、输入、填写表单、登录或注册，并截图。`commands` 是按顺序执行、在第一条失败处停止的浏览器命令列表；每条命令是由各自独立的字符串参数组成的列表，例如 [["open","https://example.com"],["snapshot","-i"]]。浏览器在调用之间保持打开，因此页面、标签页和登录状态得以保留。
+操作真实的网页浏览器：打开网页、读取页面、点击、输入、填写表单、登录或注册，并截图。`commands` 是按顺序执行、在第一条失败处停止的浏览器命令列表；每条命令是由各自独立的字符串参数组成的列表，例如 `[["open","https://example.com"],["snapshot","-i"]]`。浏览器在调用之间保持打开，因此页面、标签页和登录状态得以保留。
 
 ```json
 {
@@ -1097,6 +1097,57 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
     "file_path",
     "old_string",
     "new_string"
+  ]
+}
+```
+
+来源：[`packages/fs/tool-fs/src/index.ts`](../packages/fs/tool-fs/src/index.ts)
+
+### `notebook_edit`
+
+在 Jupyter v4 笔记本里编辑一个代码或 Markdown 单元格。先读取笔记本。替换代码会清空该单元格的输出和执行次数。编辑操作不会运行代码。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "file_path": {
+      "type": "string",
+      "description": "Path to the existing .ipynb file."
+    },
+    "edit_mode": {
+      "type": "string",
+      "description": "Operation on the selected cell or insertion position.",
+      "enum": [
+        "insert",
+        "replace",
+        "delete"
+      ]
+    },
+    "cell_id": {
+      "type": "string",
+      "description": "Existing cell id. Supply exactly one of cell_id or cell_index. Insert places the new cell before this id."
+    },
+    "cell_index": {
+      "type": "integer",
+      "description": "Zero-based cell index. Insert at index 0 to prepend or at the cell count to append."
+    },
+    "cell_type": {
+      "type": "string",
+      "description": "Required for insert. Replace defaults to the existing type. Omit for delete.",
+      "enum": [
+        "code",
+        "markdown"
+      ]
+    },
+    "new_source": {
+      "type": "string",
+      "description": "Full cell source for insert or replace, including any newlines. An empty string creates an empty source. Omit for delete."
+    }
+  },
+  "required": [
+    "file_path",
+    "edit_mode"
   ]
 }
 ```
@@ -1830,7 +1881,7 @@ preset 或 Agent scope 挂载本包；由 preset 决定哪些 agent 获得这四
 
 ### `lsp`
 
-查询语言服务器，以精确导航代码。operation 可取 goToDefinition、findReferences、goToImplementation、hover、documentSymbol 或 diagnostics。line 和 character 是从 1 开始的 UTF-16 光标坐标；documentSymbol 和 diagnostics 只接受 file_path，其余操作必须提供这两个坐标。findReferences 包含声明。
+查询语言服务器以精确导航代码。定义、引用、实现、悬停信息和双向调用查询使用从 1 开始的 UTF-16 光标坐标。`documentSymbol` 和 `diagnostics` 仅需 `file_path`。`workspaceSymbol` 按名称搜索该文件所在项目的符号。`findReferences` 包含声明。
 
 ```json
 {
@@ -1838,27 +1889,34 @@ preset 或 Agent scope 挂载本包；由 preset 决定哪些 agent 获得这四
   "properties": {
     "operation": {
       "type": "string",
-      "description": "goToDefinition, findReferences, goToImplementation, hover, documentSymbol (file outline), or diagnostics (errors and warnings in the file).",
+      "description": "Choose a code-navigation operation, documentSymbol for the file outline, diagnostics for errors and warnings, or workspaceSymbol for project symbols.",
       "enum": [
         "goToDefinition",
         "findReferences",
         "goToImplementation",
         "hover",
         "documentSymbol",
-        "diagnostics"
+        "diagnostics",
+        "workspaceSymbol",
+        "incomingCalls",
+        "outgoingCalls"
       ]
     },
     "file_path": {
       "type": "string",
       "description": "The source file to query, relative to the workspace or absolute."
     },
+    "query": {
+      "type": "string",
+      "description": "Symbol name or search text for workspaceSymbol. Omit or pass an empty string to list symbols."
+    },
     "line": {
       "type": "number",
-      "description": "One-based line of the cursor. Required except for documentSymbol and diagnostics."
+      "description": "One-based line of the cursor. Optional for documentSymbol, diagnostics and workspaceSymbol."
     },
     "character": {
       "type": "number",
-      "description": "One-based UTF-16 column of the cursor. Required except for documentSymbol and diagnostics."
+      "description": "One-based UTF-16 column of the cursor. Optional for documentSymbol, diagnostics and workspaceSymbol."
     }
   },
   "required": [

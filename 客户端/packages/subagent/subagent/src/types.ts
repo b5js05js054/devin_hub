@@ -71,6 +71,11 @@ export type SubagentInterruptAuthority =
 export interface SubagentSendMessageOptions {
   /** Caller cancellation, owning the operation only until inbox acceptance. */
   readonly signal: AbortSignal
+  /**
+   * Result recipient when this message cold-resumes a child. Defaults to `parent`.
+   * With `caller`, observe `subagent/end` for the result. A resident activation keeps its recipient.
+   */
+  readonly resumeDelivery?: SubagentActivationSpec['delivery']
 }
 
 /**

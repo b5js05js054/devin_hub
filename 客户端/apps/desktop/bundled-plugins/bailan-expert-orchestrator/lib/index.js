@@ -88,7 +88,7 @@ const PKG_ROOT = join(__dirname, '..')
 const PRESET_ID = 'expert-orchestrator'
 const VERSION = '2.9.8'
 /** Refresh the branded protocol once, including existing same-version installs. */
-const DEPLOY_REV = `${VERSION}+bailan2`
+const DEPLOY_REV = `${VERSION}+bailan8`
 const MARKER = '.deployed-version'
 
 const REGISTRY_REL = 'skills/expert-orchestration/source-registry.json'

@@ -15,7 +15,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { TeamAction, type TeamActionInjected, type TeamActionProps } from '../src/client/TeamAction.tsx'
-import { zh } from '../src/client/locales.ts'
+import { en, zh } from '../src/client/locales.ts'
 
 afterEach(() => {
   cleanup()
@@ -131,7 +131,7 @@ describe('TeamAction', () => {
     expect(screen.getByRole('button', { name: /智能体团队/u }).textContent).toBe(zh.trigger)
     openPanel()
     expect(await screen.findByText('Implement runtime')).toBeTruthy()
-    expect(screen.getByText('write scopes overlap with task-2')).toBeTruthy()
+    expect(screen.getByText('写入范围与 task-2 重叠')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /刷新|Refresh/u })).toBeNull()
 
     setProjection(b.sessions, SESSION, {
@@ -141,6 +141,32 @@ describe('TeamAction', () => {
     expect(screen.getByText('Pushed task')).toBeTruthy()
     expect(screen.getByRole('button', { name: /worker-b/u })).toHaveProperty('disabled', true)
     expect(screen.getByRole('heading', { name: '成员3' })).toBeTruthy()
+  })
+
+  it.each([
+    ['zh', zh, '写入范围与 task-23 重叠'],
+    ['en', en, 'Write scopes overlap with task-23'],
+  ] as const)('shows the conflicting task ID on a pending card in %s and preserves unknown warnings', (_language, locale, expected) => {
+    const b = bench()
+    const unknown = 'write scopes overlap with task-23 in generated files only'
+    const { ownerName: _ownerName, ...unowned } = task
+    setProjection(b.sessions, SESSION, { ...team, tasks: [
+      { ...unowned, status: 'pending', ready: true, writeScopeWarnings: ['write scopes overlap with task-23', unknown] },
+      { ...task, id: 'task-23' as TeamTaskId, subject: 'Active writer', writeScopeWarnings: [] },
+    ] })
+    render(<TeamAction {...b.props} t={makeTranslate(locale)} />)
+    fireEvent.click(screen.getByRole('button', { name: locale.trigger }))
+    expect(screen.getByText(unknown)).toBeTruthy()
+    expect(screen.getByText(expected)).toBeTruthy()
+  })
+
+  it.each(['completed', 'deleted'] as const)('hides stale write warnings for a %s task from a legacy projection', status => {
+    const b = bench()
+    render(<TeamAction {...b.props} />)
+    openPanel()
+    setProjection(b.sessions, SESSION, { ...team, tasks: [{ ...task, status }] })
+    expect(screen.getByText('写入范围: src')).toBeTruthy()
+    expect(screen.queryByText(/task-2/u)).toBeNull()
   })
 
   it('overlays live Session status and the durable model selection on roster rows', () => {

@@ -1,0 +1,12 @@
+version: 1
+scenario: desktop-expert-interruption
+profile: headless
+composition: default
+recording: authored
+environment:
+  CLAUDE_CONFIG_DIR: .dsh/isolated-claude
+  DSH_EXPERT_ORIGIN_CHAIN: '0'
+header:
+  class: desktop-expert-interruption
+  pin: true
+  childToolSchemas: [1]

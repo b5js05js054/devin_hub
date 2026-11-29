@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkPnpm } from './pnpm-smoke.mjs'
 
@@ -92,6 +92,18 @@ async function checkSearch() {
   assert.equal(run(['--files', '--glob', name, '.']), `./${name}`)
 }
 
+/** Use the standalone runtime, which must reach the language server and standard library outside ASAR. */
+function checkCodeNavigation() {
+  const archive = dirname(root)
+  const physical = basename(archive) === 'app.asar' ? join(archive + '.unpacked', basename(root)) : root
+  const modules = join(physical, 'node_modules')
+  const node = join(resourcesRuntime, 'primary-runtime', 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node')
+  const cli = join(modules, 'typescript-language-server', 'lib', 'cli.mjs')
+  const manifest = JSON.parse(readFileSync(join(modules, 'typescript-language-server', 'package.json'), 'utf8'))
+  assert.equal(execFileSync(node, [cli, '--version'], { encoding: 'utf8', timeout: 30_000, windowsHide: true }).trim(), manifest.version)
+  assert.match(readFileSync(join(modules, 'typescript', 'lib', 'lib.es5.d.ts'), 'utf8'), /interface Array<T>/u)
+}
+
 /** Resolve one system function through Koffi's packaged native module. */
 function checkKoffi() {
   const koffi = requireRuntime('koffi')
@@ -135,6 +147,8 @@ function checkHtml() {
 try {
   const builtin = requireRuntime('node-addon-require-builtin')
   assert.equal(typeof builtin.requireBuiltin('internal/modules/esm/loader').getOrInitializeCascadedLoader, 'function')
+  console.error('runtime payload: code navigation')
+  checkCodeNavigation()
   console.error('runtime payload: pnpm')
   await checkPnpm(resourcesRuntime)
   console.error('runtime payload: koffi')

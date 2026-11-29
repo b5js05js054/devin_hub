@@ -118,6 +118,26 @@ describe('scoped tool registration', () => {
 })
 
 describe('restrict()', () => {
+  it('applies explicit denials to related inherited capabilities while allow lists stay exact', async () => {
+    const ctx = await mount()
+    const { scope, key } = await mintAgentScope(ctx, 'restricted')
+    ctx.tools.register(tool('write'))
+    ctx.tools.register(tool('edit'))
+    const releaseDeny = scope.ctx.tools.restrict({ deny: ['write'] })
+    ctx.tools.register({ ...tool('cell_edit'), deniedWith: ['edit', 'write'] })
+    expect(ctx.tools.get('cell_edit', key)).toBeUndefined()
+    expect(ctx.tools.schemas(key).map(t => t.name)).toEqual(['edit'])
+    expect(await run(ctx, 'cell_edit', key)).toBe('Error: unknown tool "cell_edit"')
+    releaseDeny()
+    const onlyEdit = scope.ctx.tools.restrict({ allow: ['edit'] })
+    expect(ctx.tools.get('cell_edit', key)).toBeUndefined()
+    onlyEdit()
+    scope.ctx.tools.restrict({ allow: ['cell_edit'] })
+    expect(await run(ctx, 'cell_edit', key)).toBe('ran:cell_edit')
+    expect(ctx.tools.schemas(key)[0]).not.toHaveProperty('deniedWith')
+    await ctx.fiber.dispose()
+  })
+
   it('masks global tools, merges scope-local tools afterward, and keeps assembly with execution', async () => {
     const ctx = await mount()
     const { scope, key } = await mintAgentScope(ctx, 'a')

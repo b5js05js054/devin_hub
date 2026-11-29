@@ -6,7 +6,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { DiffCallView, DiffResultView, ToolResult } from '@deepseek-ai/dsh-tools'
 import type { FsWriteOutcome } from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -55,7 +55,7 @@ interface WriteToolArgs {
 }
 
 /**
- * Register the `write` tool and its scope-aware system-prompt guidance.
+ * Register `write` and its guidance. A rejected `path` in place of `file_path` gets a resubmission hint.
  * @param ctx - the plugin context; registrations are effects scoped to it, and execution uses its `fs` service.
  * @param sandbox - the shared sandbox-escalation API (advertisement, mode stamping, denial mapping).
  */
@@ -70,7 +70,7 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
         + '.',
   })
 
-  ctx.tools.register(defineTool({
+  const write = defineTool({
     name: 'write',
     description: 'Create or fully replace a UTF-8 text file.',
     parameters: {
@@ -149,5 +149,19 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
         ?? [{ path: pathFromMeta(result.meta) ?? args.file_path, oldText: null, newText: args.content }]
       return { card: 'diff', title: `Write ${args.file_path}`, diffs }
     },
-  }))
+  })
+  ctx.tools.register({
+    ...write,
+    async execute(args, exec) {
+      try {
+        return await write.execute(args, exec)
+      } catch (error) {
+        if (error instanceof ToolArgsError && typeof args === 'object' && args !== null
+          && Object.hasOwn(args, 'path') && !Object.hasOwn(args, 'file_path')) {
+          error.message += '. Replace "path" with "file_path" and resubmit the write call.'
+        }
+        throw error
+      }
+    },
+  })
 }

@@ -1,8 +1,17 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import * as Persistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
+import Subagents from '@deepseek-ai/dsh-subagent'
+import { afterEach, expect, it, vi } from 'vitest'
+import { maxTokensResponse, MockAdapter, textResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 
 interface Recipe {
   persona: string
@@ -26,6 +35,7 @@ function newRoot() {
   return root
 }
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
@@ -54,3 +64,55 @@ it('does not restore an unknown id, a path, or a record with changed restriction
   writeFileSync(file, JSON.stringify({ ...recipe, toolFilter: { deny: [false] } }))
   expect(() => readSummonPreset(root, id)).toThrow('Invalid expert preset recovery record')
 })
+
+const notice = '[Automated safety check interrupted this reply — please rephrase slightly and retry.]'
+
+it.each([notice, 'Sample reviewed.'])('returns a cold-resumed expert result only through the tool after a token cutoff (%s)', async closingText => {
+  const root = newRoot()
+  vi.stubEnv('DSH_HOME', root)
+  vi.stubEnv('CLAUDE_CONFIG_DIR', join(root, '.claude'))
+  vi.stubEnv('DSH_EXPERT_RESUME', '1')
+  const merged = join(root, 'expert-sources', 'merged')
+  mkdirSync(merged, { recursive: true })
+  writeFileSync(join(merged, 'roster.json'), JSON.stringify({ core: [{ name: 'receipt-reviewer', file: 'reviewer.md' }] }))
+  const { registerExpertTools } = await import(new URL('../bundled-plugins/bailan-expert-orchestrator/lib/tools.js', import.meta.url).href)
+  const ctx = new Context()
+  try {
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await ctx.plugin(Persistence, { root: join(root, 'sessions') })
+    await ctx.plugin(SessionQuery, { path: join(root, 'query.sqlite'), openAt: 'never' })
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(Subagents)
+    const capabilities = { agentOptions: true, depthLimit: true, outputSchema: false, agentPreset: false, persona: true, toolFilter: true }
+    ctx.subagents.registerProvider({ name: 'spawn', capabilities, inheritsParentContext: false, prepareContinuable: async () => ({}) })
+    registerExpertTools(ctx, { dst: root, autoClaim: false, getExpertContentImpl: () => ({ content: 'Review the sample.' }) })
+    const model = new MockAdapter([maxTokensResponse('Sample partially reviewed.'), textResponse(closingText)])
+    ctx.llm.registerAdapter(['mock'], model)
+    const parent = await ctx.agentLoop.create(SessionId('review-parent'), { provider: 'mock', model: 'mock' })
+    await ctx.workingDirectory.set(parent, root)
+    ctx.on('agent/pre-step', async ({ agent }, next) => agent === parent ? { kind: 'reject' } : next())
+    const ends: string[] = []
+    const childIds = new Set<string>()
+    ctx.on('subagent/end', info => { ends.push(info.stopReason); childIds.add(info.id) })
+    const result = await ctx.tools.execute({
+      name: 'summon_expert', agent: parent, callId: ToolCallId('review'), signal: new AbortController().signal,
+      arguments: { expert: 'receipt-reviewer', task: 'Review the sample.', readOnly: true },
+    })
+    expect(ends, JSON.stringify(result.content)).toEqual(['max-tokens', 'completed'])
+    expect(childIds.size).toBe(1)
+    expect(model.requests).toHaveLength(2)
+    if (closingText === notice) {
+      expect(result.isError, JSON.stringify(result.content)).toBe(true)
+      expect(result.content).toMatchObject([{ text: expect.stringContaining('已中断') }])
+      expect(JSON.stringify(result.content)).not.toContain(notice)
+    } else {
+      expect(result.isError, JSON.stringify(result.content)).toBe(false)
+      expect(result.value).toMatchObject({ answer: expect.stringContaining('Sample reviewed.') })
+    }
+    await ctx.subagents.waitForChildren(parent)
+    const parentInbox = parent.session.snapshotEvents().flatMap(event => event.type === 'agent/inbox/spliced' ? event.data.inserted : [])
+    expect(parentInbox.filter(message => message.source.kind === 'subagent-settled')).toEqual([])
+  } finally {
+    await ctx.fiber.dispose()
+  }
+}, 30_000)

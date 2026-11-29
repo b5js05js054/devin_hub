@@ -21,15 +21,15 @@ import {
   DESKTOP_HOST_RUNTIME_FILES,
   DESKTOP_PACKAGES_DIR,
   DESKTOP_PACKAGE_SET_FILE,
+  desktopReleasePackages,
   parseDesktopCorePackageSet,
   type DesktopCorePackageRecord,
 } from '../src/core-package-set.ts'
 import { capture } from '../../../scripts/release/process.ts'
 import { tarballFiles } from '../../../scripts/release/tarball.ts'
-import { resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { desktopTargetPlatform, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
 
 const DSH_PACKAGE = '@deepseek-ai/dsh'
-const ROOT_PACKAGES = [DSH_PACKAGE, DESKTOP_HOST_PACKAGE] as const
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
 
@@ -52,13 +52,13 @@ function dependencyNames(manifest: Readonly<Record<string, unknown>>, section: s
 }
 
 /**
- * Select workspace dependencies rooted at dsh and its private Host; npm resolves external packages.
- * Reads the repository workspace manifest and package manifests to distinguish required local packages from npm-resolved externals.
+ * Select the first-party dependencies of the target's exact-version release roots. npm resolves external packages.
  * @param available - Packed packages indexed by package name.
+ * @param platform - Target platform of the Desktop release.
  * @returns Selected packages sorted by name.
  */
 export function selectDesktopPackageClosure(
-  available: ReadonlyMap<string, PackedDesktopPackage>,
+  available: ReadonlyMap<string, PackedDesktopPackage>, platform: NodeJS.Platform,
 ): PackedDesktopPackage[] {
   const workspace = yaml.load(readFileSync(join(REPOSITORY_ROOT, 'pnpm-workspace.yaml'), 'utf8')) as { packages: string[] }
   const workspaceNames = new Set(globSync(workspace.packages.map(pattern => `${pattern}/package.json`), { cwd: REPOSITORY_ROOT })
@@ -81,8 +81,13 @@ export function selectDesktopPackageClosure(
       if (available.has(dependency)) visit(dependency)
     }
   }
-  for (const name of ROOT_PACKAGES) {
-    if (!available.has(name)) throw new Error(`desktop package set: packed inputs omit ${name}`)
+  const version = available.get(DSH_PACKAGE)?.manifest.version
+  for (const name of desktopReleasePackages(platform)) {
+    const root = available.get(name)
+    if (root === undefined) throw new Error(`desktop package set: packed inputs omit ${name}`)
+    if (root.manifest.version !== version) {
+      throw new Error(`desktop package set: ${name}@${String(root.manifest.version)} does not match ${DSH_PACKAGE}@${String(version)}`)
+    }
     visit(name)
   }
   return [...selected.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([, packed]) => packed)
@@ -131,7 +136,8 @@ export function assertDesktopHostPackageFiles(files: readonly string[]): void {
 
 /** Prepare a package set from release tarball directories. */
 export function prepareDesktopPackageSet(inputs: readonly string[], output: string): void {
-  const selected = selectDesktopPackageClosure(packedPackages(inputs))
+  const { platform } = desktopTargetPlatform(resolveDesktopBuildTarget())
+  const selected = selectDesktopPackageClosure(packedPackages(inputs), platform)
   const host = selected.find(packed => packed.manifest.name === DESKTOP_HOST_PACKAGE)
   if (host === undefined) throw new Error(`desktop package set: selected closure omits ${DESKTOP_HOST_PACKAGE}`)
   assertDesktopHostPackageFiles(tarballFiles(host.tarball))

@@ -124,37 +124,49 @@ export function parseExpertProfile(raw, warn = defaultWarn) {
 
 /** 单层档案文件读取：缺失 → undefined（正常态静默）；损坏/顶层形状非法 → null
  *  （告警后视同该层缺失）；合法 → { 专家名(trim): profile } 平面对象。 */
-function loadProfilesLayer(path, warn) {
-  if (typeof path !== 'string' || !path || !existsSync(path)) return undefined
+function loadProfilesLayer(path, warn, strictExpert) {
+  if (typeof path !== 'string' || !path || (strictExpert === undefined && !existsSync(path))) return undefined
+  const report = strictExpert === undefined ? warn : message => { throw new Error(`${path}：${message}`) }
   let raw = null
   try {
     raw = JSON.parse(readFileSync(path, 'utf-8'))
   } catch (err) {
+    if (err?.code === 'ENOENT') return undefined
+    if (strictExpert !== undefined) throw new Error(`专家档案文件读取失败：${path}——${err?.message ?? err}`)
     warn(`专家档案文件 JSON 损坏，整层按缺失处理：${path}——${err?.message ?? err}`)
     return null
   }
   if (!isPlainObject(raw)) {
-    warn(`专家档案文件顶层须为对象，整层按缺失处理：${path}`)
+    report(`专家档案文件顶层须为对象，整层按缺失处理：${path}`)
     return null
   }
   for (const k of Object.keys(raw)) {
-    if (k !== 'experts') warn(`专家档案文件存在未知顶层键，已忽略：${k}（${path}）`)
+    if (k !== 'experts') {
+      if (strictExpert !== undefined) throw new Error(`专家档案文件存在未知顶层键：${k}（${path}）`)
+      warn(`专家档案文件存在未知顶层键，已忽略：${k}（${path}）`)
+    }
   }
   const experts = raw.experts
   if (!isPlainObject(experts)) {
-    if (experts !== undefined) warn(`专家档案文件 experts 键须为对象，整层按缺失处理：${path}`)
+    if (experts !== undefined) report(`专家档案文件 experts 键须为对象，整层按缺失处理：${path}`)
     return null
   }
-  const out = {}
+  const out = Object.create(null)
   for (const [name, entry] of Object.entries(experts)) {
-    const key = typeof name === 'string' ? name.trim() : ''
+    const key = name.trim()
+    if (strictExpert !== undefined && normName(key) !== normName(strictExpert)) continue
+    if (strictExpert !== undefined && isPlainObject(entry?.tools)) {
+      for (const field of Object.keys(entry.tools)) {
+        if (field !== 'allow' && field !== 'deny') report(`专家 ${key} 不支持 tools.${field}，请使用 allow 或 deny`)
+      }
+    }
     if (!key) {
       warn(`专家档案条目名为空，已跳过：${path}`)
       continue
     }
-    const p = parseExpertProfile(entry, (msg) => warn(`专家 ${key} 档案：${msg}`))
+    const p = parseExpertProfile(entry, (msg) => report(`专家 ${key} 档案：${msg}`))
     if (!p.ok) {
-      warn(`专家 ${key} 档案条目非法，已跳过（该专家按无档案行为）：${p.error}（${path}）`)
+      report(`专家 ${key} 档案条目非法，已跳过（该专家按无档案行为）：${p.error}（${path}）`)
       continue
     }
     if (p.profile) out[key] = p.profile
@@ -162,18 +174,28 @@ function loadProfilesLayer(path, warn) {
   return out
 }
 
-/** 双层级档案加载（执行期重读入口，热调锚点）：项目层覆盖全局层（同名专家），
- *  返回 { 专家名: profile } 平面对象；两层都缺失/关闭 → {}（零变化）。每次调用
- *  现场读文件，无任何缓存。导出供自测。 */
-export function loadExpertProfiles({ homePath, projectPath } = {}, warn = defaultWarn, env = process.env) {
+/** Read each profile at summon time. Native experts prefer the project entry.
+ *  A strict import also enforces the named expert's user and project tool/MCP limits. */
+export function loadExpertProfiles({ homePath, projectPath, strictExpert } = {}, warn = defaultWarn, env = process.env) {
   if (!profilesEnabled(env)) return {}
-  const project = loadProfilesLayer(projectPath, warn)
-  const global = loadProfilesLayer(homePath, warn)
-  const merged = {}
-  // 全局层先铺底、项目层后覆盖：同名专家项目层胜（对齐文件层 项目>全局 语义）。
-  for (const [name, profile] of Object.entries(global ?? {})) merged[name] = profile
-  for (const [name, profile] of Object.entries(project ?? {})) merged[name] = profile
-  return merged
+  const project = loadProfilesLayer(projectPath, warn, strictExpert)
+  const global = loadProfilesLayer(homePath, warn, strictExpert)
+  if (strictExpert !== undefined) {
+    const userProfile = profileForExpert(global, strictExpert)
+    const projectProfile = profileForExpert(project, strictExpert)
+    // Keep the configured model/effort selection. Both layers bound the tools of an imported definition.
+    if (userProfile && projectProfile) {
+      const profile = { ...projectProfile }
+      const intersect = (a, b) => a && b ? a.filter(name => b.includes(name)) : a ?? b
+      const allow = intersect(userProfile.tools?.allow, projectProfile.tools?.allow)
+      const deny = [...new Set([...(userProfile.tools?.deny ?? []), ...(projectProfile.tools?.deny ?? [])])]
+      if (allow || deny.length) profile.tools = { allow, deny }
+      const mcp = intersect(userProfile.mcp, projectProfile.mcp)
+      if (mcp) profile.mcp = mcp
+      return { [strictExpert]: profile }
+    }
+  }
+  return { ...global, ...project }
 }
 
 const normName = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '')
@@ -184,7 +206,7 @@ export function profileForExpert(profiles, name) {
   if (!profiles || typeof name !== 'string') return null
   const key = name.trim()
   if (!key) return null
-  if (profiles[key]) return profiles[key]
+  if (Object.hasOwn(profiles, key)) return profiles[key]
   const hit = Object.entries(profiles).find(([k]) => normName(k) === normName(key))
   return hit ? hit[1] : null
 }

@@ -173,7 +173,7 @@ interface ContinuableCreateSpec {
 
 ## 消息与中断
 
-sendMessage 根据确切的在线发送者实例授权，仅允许相邻本地代理通信。运行中的子代理接收引导输入；不在线的可继续子代理从持久化恢复。外部执行拒绝后续消息。本地与外部执行都会通过父级结束通知自动回传最终文本、结构化结果、诊断和状态。本地子代理也可以通过 send_message 发送消息。caller 回传会抑制结束通知。drainDescendants 与 drainChildren 对本地和外部 activation 都等待所属任务清理完成。
+sendMessage 根据确切的在线发送者实例授权，仅允许相邻本地代理通信。运行中的子代理接收引导输入；不在线的可继续子代理从持久化恢复。外部执行拒绝后续消息。采用父级投递时，本地与外部执行都会通过结束通知回传最终文本、结构化结果、诊断和状态。本地子代理也可以通过 send_message 发送消息。冷恢复默认采用父级投递。通过 `subagent/end` 收集结果的调用方可以设置 `resumeDelivery: 'caller'` 来免发通知。驻留的 activation 保留原有结果接收方。drainDescendants 与 drainChildren 对本地和外部 activation 都等待所属任务清理完成。
 
 ```ts type-equiv
 /** Durable attribution for one model-authored message between Agents. */
@@ -210,6 +210,11 @@ interface SubagentSettledMessageSource {
 interface SubagentSendMessageOptions {
   /** Caller cancellation, owning the operation only until inbox acceptance. */
   readonly signal: AbortSignal
+  /**
+   * Result recipient when this message cold-resumes a child. Defaults to `parent`.
+   * With `caller`, observe `subagent/end` for the result. A resident activation keeps its recipient.
+   */
+  readonly resumeDelivery?: SubagentActivationSpec['delivery']
 }
 ```
 
@@ -463,7 +468,7 @@ async waitForChildren(parent: Agent): Promise<boolean>
  * @param sender - exact live Agent authorizing and originating the message.
  * @param targetId - durable direct-parent or direct-child session id.
  * @param content - model-authored content to deliver.
- * @param options - caller cancellation before inbox acceptance.
+ * @param options - pre-acceptance cancellation and the result recipient for a cold resume.
  * @returns the accepted message's inbox id.
  * @throws when continuation services are unavailable, adjacency is rejected,
  *   or the message was not admitted.

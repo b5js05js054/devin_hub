@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/lsp/tool-lsp/README.md
 /:
-  en: 9004a9a19d07ed3d
-  zh: 73bc717fc10e0f7c
+  en: a6f61cf53b9d8592
+  zh: c0e718c13e86655a
 /deepseek-ai-dsh-tool-lsp:
   en: 075c562851f13855
   zh: f996f9cffba1ad5e
 /deepseek-ai-dsh-tool-lsp/summary:
-  en: 61f5312c56bdafcf
-  zh: 1371bf41d5759adf
+  en: 473d1e71c3bf8ee6
+  zh: 8f2a1b89b295737f
 /deepseek-ai-dsh-tool-lsp/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -18,23 +18,23 @@
   en: 9cc52be87b57e19a
   zh: 9fa78b6fe3027c1f
 /deepseek-ai-dsh-tool-lsp/use-this-package/the-tool:
-  en: 46cbff3bda30f0bc
-  zh: 66e209ae78fb4683
+  en: 370cf4859bfe5c85
+  zh: 80e10f09ba456f00
 /deepseek-ai-dsh-tool-lsp/use-this-package/what-the-model-gets-back:
-  en: a99cb065502a29df
-  zh: 3224078413b11e56
+  en: 456f9c4786863f91
+  zh: 0bdf9220f5689b54
 /deepseek-ai-dsh-tool-lsp/use-this-package/configuration:
   en: c6ca5869a35edefa
   zh: 65378aff80dfc93c
 /deepseek-ai-dsh-tool-lsp/use-this-package/failures-and-recovery:
-  en: b1f8b3bb52434cc6
-  zh: a8c9643a754c4768
+  en: fa547640475aa394
+  zh: c4ac05b04545d085
 /deepseek-ai-dsh-tool-lsp/understand-the-implementation:
   en: 6574e484bce0e60b
   zh: 75688d1f9dde8f48
 /deepseek-ai-dsh-tool-lsp/understand-the-implementation/design-notes:
-  en: 9e9f50894b853946
-  zh: 7137a1894339ad5f
+  en: 42f9a76517f4b756
+  zh: 74ffac33b9cee6d6
 /deepseek-ai-dsh-tool-lsp/understand-the-implementation/source-map:
   en: ae801d20c57b1ffb
   zh: 65aa6d9c0e0488fb
@@ -75,8 +75,8 @@
   en: 8e1b2953471f22ba
   zh: 765a7c4655654c0a
 /deepseek-ai-dsh-tool-lsp/model-experience/results/what-the-model-sees:
-  en: bd542c34738f89ff
-  zh: ea5dfb355a69b77d
+  en: 5921dbb74b4e77f3
+  zh: d848aa286a48aae4
 /deepseek-ai-dsh-tool-lsp/model-experience/results/token-effect:
   en: aabdabfa49d5d9ae
   zh: e94db3156a4b89ba

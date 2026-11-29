@@ -281,7 +281,7 @@ describe('IdePage file interaction', () => {
     const { store } = mount()
     act(() => {
       store.actions.opened('C:/repo/a.ts', 'a.ts')
-      store.actions.fileRead({ path: 'C:/repo/a.ts', name: 'a.ts', status: 'ready', baseline: 'one', disk: 'one', draft: 'one', version: '1', diskVersion: '1', finalNewline: false, saving: false })
+      store.actions.fileRead({ path: 'C:/repo/a.ts', name: 'a.ts', status: 'ready', baseline: 'one', disk: 'one', draft: 'one', version: '1', diskVersion: '1', saving: false })
       store.actions.layout({ filesWidth: 280, terminalOpen: true })
     })
     const tab = screen.getByRole('tab', { name: /^a\.ts/ })
@@ -294,17 +294,98 @@ describe('IdePage file interaction', () => {
     expect(store.getSnapshot().terminalHeight).toBe(256)
   })
 
+  function openDirtyTab(store: ReturnType<typeof mount>['store'], path: string): void {
+    act(() => {
+      store.actions.opened(path, 'a.ts')
+      store.actions.fileRead({ path, name: 'a.ts', status: 'ready', baseline: 'one', disk: 'one', draft: 'one', version: '1', diskVersion: '1', saving: false })
+      store.actions.edited(path, 'mine')
+    })
+  }
+
+  it('closes a dirty tab only after the Host saves its draft', async () => {
+    const path = 'C:/repo/a.ts'
+    const save = Promise.withResolvers<boolean>()
+    const write = vi.fn(() => save.promise)
+    const { store } = mount({ write })
+    openDirtyTab(store, path)
+    fireEvent.click(screen.getByRole('button', { name: '关闭 a.ts' }))
+    const confirm = screen.getByRole('button', { name: '保存并关闭' })
+    expect(document.activeElement).toBe(confirm)
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    expect(write).toHaveBeenCalledExactlyOnceWith(path, 'mine', '1', 'one')
+    expect(store.getSnapshot().tabs).toEqual([path])
+    await act(async () => {
+      store.actions.saved(path, 'mine', '2', 'one')
+      save.resolve(true)
+    })
+    expect(store.getSnapshot().tabs).toEqual([])
+  })
+
+  it.each(['keep editing', 'refused', 'conflict'] as const)('keeps the tab when saving to close cannot settle its current draft (%s)', async (outcome) => {
+    const path = 'C:/repo/a.ts'
+    const save = Promise.withResolvers<boolean>()
+    const { store } = mount({ write: () => save.promise })
+    openDirtyTab(store, path)
+    fireEvent.click(screen.getByRole('button', { name: '关闭 a.ts' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存并关闭' }))
+    await act(async () => {
+      if (outcome === 'keep editing') {
+        store.actions.edited(path, 'another edit')
+        store.actions.saved(path, 'mine', '2', 'one')
+      } else if (outcome === 'refused') {
+        store.actions.saving(path, false, 'save')
+      } else {
+        store.actions.disk(path, 'changed on disk', '2')
+      }
+      save.resolve(outcome === 'keep editing')
+    })
+    expect(store.getSnapshot().tabs).toEqual([path])
+    expect(store.getSnapshot().files[path]?.draft).toBe(outcome === 'keep editing' ? 'another edit' : 'mine')
+    expect(screen.queryByRole('button', { name: '保存并关闭' })).toBeNull()
+    if (outcome !== 'keep editing') expect(screen.getByRole('alert').textContent).toBe(outcome === 'refused' ? zh.saveFailed : zh.staleConflict)
+  })
+
+  it('keeps the tab if Escape cancels the close while a save is pending', async () => {
+    const path = 'C:/repo/a.ts'
+    const save = Promise.withResolvers<boolean>()
+    const { store } = mount({ write: () => save.promise })
+    openDirtyTab(store, path)
+    fireEvent.click(screen.getByRole('button', { name: '关闭 a.ts' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存并关闭' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await act(async () => {
+      store.actions.saved(path, 'mine', '2', 'one')
+      save.resolve(true)
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(store.getSnapshot().tabs).toEqual([path])
+  })
+
+  it('cancels a dirty close or explicitly discards without writing', () => {
+    const path = 'C:/repo/a.ts'
+    const { store, props } = mount()
+    openDirtyTab(store, path)
+    fireEvent.click(screen.getByRole('button', { name: '关闭 a.ts' }))
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(store.getSnapshot().files[path]?.draft).toBe('mine')
+    fireEvent.click(screen.getByRole('button', { name: '关闭 a.ts' }))
+    fireEvent.click(screen.getByRole('button', { name: '放弃改动' }))
+    expect(store.getSnapshot().tabs).toEqual([])
+    expect(props.write).not.toHaveBeenCalled()
+  })
+
   it('saves against the version the draft derives from, and settles a disk conflict through its two choices', () => {
     const { store, props } = mount()
     act(() => {
       store.actions.opened('C:/repo/a.ts', 'a.ts')
-      store.actions.fileRead({ path: 'C:/repo/a.ts', name: 'a.ts', status: 'ready', baseline: 'one', disk: 'one', draft: 'one', version: '1', diskVersion: '1', finalNewline: false, saving: false })
+      store.actions.fileRead({ path: 'C:/repo/a.ts', name: 'a.ts', status: 'ready', baseline: 'one', disk: 'one', draft: 'one', version: '1', diskVersion: '1', saving: false })
       store.actions.edited('C:/repo/a.ts', 'mine')
     })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     expect(props.write).toHaveBeenLastCalledWith('C:/repo/a.ts', 'mine', '1', 'one')
 
-    act(() => { store.actions.disk('C:/repo/a.ts', 'theirs', '2', false) })
+    act(() => { store.actions.disk('C:/repo/a.ts', 'theirs', '2') })
     expect(screen.getByRole('alert').textContent).toBe('磁盘上的文件已被修改，而你有未保存的改动。')
     expect(screen.queryByRole('button', { name: '保存' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '保留我的改动并覆盖' }))
@@ -331,7 +412,7 @@ describe('IdePage file interaction', () => {
     const { store, props } = mount()
     act(() => {
       store.actions.opened('C:/repo/a.ts', 'a.ts')
-      store.actions.fileRead({ path: 'C:/repo/a.ts', name: 'a.ts', status: 'ready', baseline: 'one', disk: 'one', draft: 'one', version: '1', diskVersion: '1', finalNewline: false, saving: false })
+      store.actions.fileRead({ path: 'C:/repo/a.ts', name: 'a.ts', status: 'ready', baseline: 'one', disk: 'one', draft: 'one', version: '1', diskVersion: '1', saving: false })
       store.actions.fileFailed('C:/repo/a.ts')
     })
     expect(screen.getByRole('textbox', { name: 'editor C:/repo/a.ts' })).not.toBeNull()

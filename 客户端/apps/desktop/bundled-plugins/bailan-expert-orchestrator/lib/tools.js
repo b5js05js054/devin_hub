@@ -17,7 +17,8 @@ import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { getExpertContent } from './index.js'
 import { sessionIdOfAssembleContext, sessionSelectionContext } from './teams.js'
-import { FILE_LAYER_SOURCE_ID, globalExpertsDir, projectExpertsDir, loadFileExperts, readFileLayerPersona, resolveFileExpert } from './expert-files.js'
+import { FILE_LAYER_SOURCE_ID, expertFileDirs, loadFileExperts, readFileLayerPersona, resolveFileExpert } from './expert-files.js'
+import { claudeToolAllow } from './claude-agent-policy.js'
 import { globalProfilesPath, loadExpertProfiles, profileForExpert, projectProfilesPath } from './expert-profiles.js'
 import { checkOriginChain, originChainEnabled, renderOriginChainMarker } from './origin-chain.js'
 import { acquireCwdWriteLock } from './cwd-lock.js'
@@ -322,11 +323,10 @@ export function neutralizePromptTemplates(text) {
 /** persona 注入前净化：剥离 frontmatter（防 frontmatter 注入面）→ 清理控制
  *  字符（保留 \n \t）→ 模板括号中和（防宿主 interpolate 解析 persona 内
  *  `{{name}}` 片段）→ 长度上限截断。 */
-export function sanitizePersona(text) {
+export function sanitizePersona(text, { stripFrontmatter = true } = {}) {
   if (typeof text !== 'string') return ''
   let out = text
-  const fm = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(out)
-  if (fm) out = out.slice(fm[0].length)
+  if (stripFrontmatter) out = out.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
   out = out.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
   out = neutralizePromptTemplates(out)
   if (out.length > MAX_PERSONA_CHARS) out = out.slice(0, MAX_PERSONA_CHARS)
@@ -484,16 +484,18 @@ export function expandMcpWhitelistDeny(ctx, servers) {
  *  - isToolAvailable：#17 剪除判定的可见性谓词（deny 命中→不可见；allow 存在
  *    且不含→不可见；探测 API 缺失/异常→按可见处理，fail-safe 宁留勿删）。
  *  导出供自测。 */
-export function resolveProfileEffect(ctx, profile) {
+export function resolveProfileEffect(ctx, profile, { presetChannel = false } = {}) {
   if (!profile) return null
+  const allowNames = Array.isArray(profile.tools?.allow) ? profile.tools.allow : null
   const denyNames = [...EXPERT_TOOLS_DENY_LIST, ...(profile.tools?.deny ?? [])]
+  // A preset-local browser is optional. If the host also supplies a global browser, mask that inherited tool too.
+  if (presetChannel && allowNames && !allowNames.includes('browser')) denyNames.push('browser')
   const mcpDeny = expandMcpWhitelistDeny(ctx, profile.mcp)
   if (mcpDeny === null) {
     console.warn('[dsh-expert-orchestrator] 宿主未提供工具枚举面（tools.schemas），专家档案 mcp 白名单本次召唤未生效（降级可见）')
   } else {
     denyNames.push(...mcpDeny)
   }
-  const allowNames = Array.isArray(profile.tools?.allow) ? profile.tools.allow : null
   // dsh-expert-296 T1 回退：递归防护 allow（P1）已停用——档案未自带白名单时一律
   // deny-only（详见 buildRecursionAllowList 停用注），不做 allow 遮蔽。
   const dedup = (list) => [...new Set(list)]
@@ -514,7 +516,7 @@ export function resolveProfileEffect(ctx, profile) {
   const isToolAvailable = (name) => {
     if (denySet.has(name)) return false
     if (allowSet && !allowSet.has(name)) return false
-    return probe(name)
+    return (presetChannel && name === 'browser') || probe(name)
   }
   return { toolFilter, isToolAvailable }
 }
@@ -931,9 +933,9 @@ export function detectResumeSeam(ctx, provider, { onDegrade } = {}) {
   // drainChildren(parent, childIds) 同名直传；辅助面缺失降级语义与旧轨一致。
   return {
     track: 'activation',
-    // 由 summon 返回答案或发布作业通知，避免宿主就同一次启动再唤醒父会话。
+    // 首次执行和冷恢复的结果都由 summon 通过工具或作业交付。
     startContinuable: (spec) => s.startActivation({ ...spec, delivery: 'caller' }),
-    sendMessage: (sender, childId, content, options) => s.sendMessage(sender, childId, content, options),
+    sendMessage: (sender, childId, content, options) => s.sendMessage(sender, childId, content, { ...options, resumeDelivery: 'caller' }),
     interrupt: typeof s.interrupt === 'function'
       ? (childId, authority) => { try { s.interrupt(childId, authority) } catch { /* fire-and-forget，取消路径不因中断失败而阻断 */ } }
       : null,
@@ -1172,11 +1174,17 @@ export function buildResumePrompt({ progress = [], partialOutput = '', expertNam
   return lines.join('\n')
 }
 
-function textBlocks(blocks) {
-  return (blocks ?? [])
-    .filter((b) => b?.type === 'text')
-    .map((b) => b.text)
-    .join('')
+const RELAY_SAFETY_NOTICE = '[Automated safety check interrupted this reply — please rephrase slightly and retry.]'
+
+function expertReplyText(blocks, stopReason, signal) {
+  if (signal?.aborted || stopReason === 'aborted') throw new Error('专家任务已取消（stopReason=aborted）')
+  const text = (blocks ?? []).filter(block => block?.type === 'text').map(block => block.text).join('')
+  // The relay can end normally when the entire answer sent to the caller is this notice.
+  if (text.trim() === RELAY_SAFETY_NOTICE) {
+    throw new Error('专家回复已中断（上游安全检查），本次委派已停止。')
+  }
+  if (stopReason === 'refusal') throw new Error(`专家已拒绝本次任务（stopReason=refusal）${text ? '：' + text.slice(0, 500) : ''}`)
+  return text
 }
 
 async function mapPool(items, concurrency, mapper) {
@@ -1201,7 +1209,7 @@ function renderExpertList(value) {
     for (const e of g.experts ?? []) {
       const label = e.name ?? e.title ?? e.file
       const marks = `${e.disabled ? '（已停用）' : ''}${e.conflict ? '（跨源重名，召唤需消歧）' : ''}`
-      lines.push(`    · ${label}${marks}`)
+      lines.push(`    · ${label}${marks}${e.description ? ` — ${e.description}` : ''}${e.diagnostic ? `（${e.diagnostic}）` : ''}`)
     }
     for (const e of g.shadowed ?? []) {
       lines.push(`    · ${e.name ?? e.title ?? e.file}（shadowed：去重组非代表副本，不可召唤）`)
@@ -1215,7 +1223,7 @@ function renderExpertList(value) {
  *  autoClaimCwd 可显式覆盖发起会话的工作区，用于任务板、项目专家与档案。
  *  autoClaimTimeoutMs 控制任务板子进程超时。autoClaim 支持宿主设置的动态值。
  *  profilesPaths 可单独覆盖专家档案位置。 */
-export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExpertContentImpl, autoClaimCwd, autoClaimTimeoutMs = AUTOCLAIM_TIMEOUT_MS, autoClaim, profilesPaths } = {}) {
+export function registerExpertTools(ctx, { dst, providerName: configuredProvider = 'spawn', getExpertContentImpl, autoClaimCwd, autoClaimTimeoutMs = AUTOCLAIM_TIMEOUT_MS, autoClaim, profilesPaths } = {}) {
   // 注册守卫探测式双轨（dsh-expert-291 T1）：alpha.2 起 SubagentRuntime 无 start，
   // 新 API = startActivation + getProvider（宿主源码 lib/index.js:3032/:3268 实证）
   // 走新轨；旧宿主（start 为函数）保留回退轨（两代兼容不得回退——旧面行为逐字节
@@ -1250,7 +1258,7 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
       // 件立即生效、无需重启宿主。文件被删/不可读 → 显式失败：专家定义已消失，
       // 静默回退花名册会造成「同名换人」，拒绝比换人安全；读取侧 lstat 守卫
       // （回炉 M1）确保扫描→读取间隙被换成符号链接的内容同样不进信任面。
-      return { content: readFileLayerPersona(expert.path) }
+      return { content: expert.claude?.body ?? readFileLayerPersona(expert.path) }
     }
     return (getExpertContentImpl ?? ((ref) => getExpertContent(dst, ref)))({ sourceId: expert.source, file: expert.file })
   }
@@ -1262,7 +1270,6 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
     if (agent && typeof directory?.ensure === 'function') return directory.ensure(agent, exec.signal)
     return agent?.session?.header?.cwd ?? process.cwd()
   }
-  const fileLayerDirs = (cwd) => ({ homeDir: globalExpertsDir(), projectDir: projectExpertsDir(cwd) })
   const profilePaths = (cwd) => profilesPaths ?? { homePath: globalProfilesPath(), projectPath: projectProfilesPath(cwd) }
 
   const loadState = () => {
@@ -1295,7 +1302,7 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
     //    内部兜底解析（title→唯一），绝不劫持花名册（内置/来源包）的精确名或
     //    title 解析（含文件层 name 撞花名册 title 的情形，花名册 title 胜）；
     // ③ 未使用文件层（空文件层）→ 全部按既有解析链逐字走，用户行为零变化。
-    const fileLayer = loadFileExperts(fileLayerDirs(cwd))
+    const fileLayer = loadFileExperts(expertFileDirs(cwd))
     const fileByName = resolveFileExpert(fileLayer.all, query, { mode: 'name' })
     const q = norm(query)
     const rosterNameHit = !!q && state.candidates.some((e) => norm(e.name) === q)
@@ -1336,7 +1343,7 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
   // 新建路径 composition 只读 request.agentPreset，persona/toolFilter 直传键被
   // 静默丢弃，绝不发送）；null=既有直传通道（persona/toolFilter 原样，≤alpha.2
   // 逐字节不变）。
-  const runExpertOneShot = async ({ query, expert, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset }) => {
+  const runExpertOneShot = async ({ providerName, query, expert, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset }) => {
     const personaKeys = agentPreset ? { agentPreset } : { persona, toolFilter }
     // 发射双轨（T1）：alpha.2 无 start——新轨 startActivation(spec) 顶层带
     // provider/label/signal，request 内嵌 prompt 等（宿主 :3032 实证；返回
@@ -1383,7 +1390,7 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
     }
     try {
       const result = await run.result
-      const text = textBlocks(result?.output)
+      const text = expertReplyText(result?.output, result?.stopReason, signal)
       if (result?.stopReason !== 'completed') {
         throw new Error(`专家执行未正常完成（stopReason=${result?.stopReason ?? 'unknown'}）${text ? '：' + text.slice(0, 500) : ''}`)
       }
@@ -1400,7 +1407,7 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
   // 点数据（任务板最新检查点 + bus 汇报 + 中断前部分产出）。取消（aborted）与
   // 拒绝（refusal）不续跑；续跑后再中断按一次性纪律抛错交编排者处置。
   // 在途运行引用动态预设；运行结束后，宿主按会话里的 id 从存档配方恢复定义。
-  const runExpertContinuable = async (seam, { query, expert, promptText, resumeTaskText, persona, exec, cwd, toolFilter, agentOptions, agentPreset }) => {
+  const runExpertContinuable = async (seam, { providerName, query, expert, promptText, resumeTaskText, persona, exec, cwd, toolFilter, agentOptions, agentPreset }) => {
     const personaKeys = agentPreset ? { agentPreset } : { persona, toolFilter }
     const watcher = createSettlementWatcher(seam)
     let childId
@@ -1438,18 +1445,26 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
           if (drained && typeof drained.catch === 'function') drained.catch(() => { /* best-effort */ })
         } catch { /* 已尽力 */ }
       }
-      const answerText = (info) => textBlocks(info?.lastAssistantMessage ?? info?.output)
-      let settle = await watcher.next(childId, signal, interruptTurn)
-      if (settle.stopReason === 'completed') {
-        return { expert: expert.name ?? query, answer: answerText(settle) }
+      const nextSettlement = async () => {
+        const info = await watcher.next(childId, signal, interruptTurn)
+        try {
+          return { stopReason: info.stopReason, text: expertReplyText(info.lastAssistantMessage ?? info.output, info.stopReason, signal) }
+        } catch (error) {
+          if (!signal.aborted) reclaimChild()
+          throw error
+        }
       }
-      const firstReason = settle.stopReason
+      const first = await nextSettlement()
+      if (first.stopReason === 'completed') {
+        return { expert: expert.name ?? query, answer: first.text }
+      }
+      const firstReason = first.stopReason
       if (!RESUMABLE_STOP_REASONS.includes(firstReason) || exec.signal?.aborted) {
         reclaimChild()
-        throw new Error(`专家执行未正常完成（stopReason=${firstReason ?? 'unknown'}）${answerText(settle) ? '：' + answerText(settle).slice(0, 500) : ''}`)
+        throw new Error(`专家执行未正常完成（stopReason=${firstReason ?? 'unknown'}）${first.text ? '：' + first.text.slice(0, 500) : ''}`)
       }
       const progress = await collectResumeProgress({ taskText: resumeTaskText, owner: expert.name ?? query, cwd, timeoutMs: autoClaimTimeoutMs })
-      const resumePrompt = buildResumePrompt({ progress, partialOutput: answerText(settle), expertName: expert.name ?? query })
+      const resumePrompt = buildResumePrompt({ progress, partialOutput: first.text, expertName: expert.name ?? query })
       try {
         await seam.sendMessage(exec.agent, childId, [{ type: 'text', text: resumePrompt }], { signal })
       } catch (error) {
@@ -1458,15 +1473,15 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
         // childId 供编排者人工核查（错误信息不含 childId 无法定位）。
         throw new Error(`续跑消息投递失败（childId=${childId}）：${error?.message ?? error}`)
       }
-      settle = await watcher.next(childId, signal, interruptTurn)
-      if (settle.stopReason === 'completed') {
+      const resumed = await nextSettlement()
+      if (resumed.stopReason === 'completed') {
         return {
           expert: expert.name ?? query,
-          answer: `${answerText(settle)}\n【断点续跑】首轮中断（stopReason=${firstReason}），已按持久会话恢复并完成恰好 1 个续跑 turn`,
+          answer: `${resumed.text}\n【断点续跑】首轮中断（stopReason=${firstReason}），已按持久会话恢复并完成恰好 1 个续跑 turn`,
         }
       }
       reclaimChild()
-      throw new Error(`专家执行未正常完成（stopReason=${firstReason}），已自动续跑恰好 1 个 turn 后仍中断（stopReason=${settle.stopReason ?? 'unknown'}）——按一次性纪律以检查点+全新代理重跑`)
+      throw new Error(`专家执行未正常完成（stopReason=${firstReason}），已自动续跑恰好 1 个 turn 后仍中断（stopReason=${resumed.stopReason ?? 'unknown'}）——按一次性纪律以检查点+全新代理重跑`)
     } finally {
       watcher.dispose()
       if (exec.signal?.aborted && childId) await seam.drainChildren?.(exec.agent, [childId])
@@ -1481,6 +1496,9 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
       throw new Error(`task 超长（${[...taskText].length} > ${SUMMON_TASK_MAX_CHARS} 码点）——请精简任务书或拆分`)
     }
     if (exec?.agent === undefined) throw new Error('summon_expert 必须在有 agent 的会话中调用')
+    const expert = resolveOrThrow(loadState(), query, cwd)
+    if (expert.claude?.error) throw new Error(`无法召唤 ${expert.name}（${expert.file}）：${expert.claude.error}`)
+    const providerName = expert.claude ? 'spawn' : configuredProvider
     const provider = ctx.subagents.getProvider(providerName)
     if (!provider) throw new Error(`subagent provider "${providerName}" 不可用`)
     const caps = provider.capabilities ?? {}
@@ -1499,7 +1517,6 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
       if (!caps.persona) throw new Error(`provider "${providerName}" 不支持 persona 注入`)
       if (!caps.toolFilter) throw new Error(`provider "${providerName}" 不支持 toolFilter`)
     }
-    const expert = resolveOrThrow(loadState(), query, cwd)
     // ── #21 origin chain 递归防护（WP-7 ③，T26）：链上重复对拒绝，报错含链路本身 ──
     // 检查在 persona 组装与任何写面（auto-claim/写锁）之前 fail-fast；入站任务书解析
     // 出链后延伸当前跳 (专家名, cwd)；出站任务书 = 剥旧标记净文本 + 经验提示 + 新标记行
@@ -1514,7 +1531,7 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
     }
     const lesson = loadExpertLessons(dst, expertLessonSlug(expert.source, expert.file))
     const rawPersona = readPersona(expert).content
-    const method = extractPersonaMethod(rawPersona)
+    const method = expert.claude ? null : extractPersonaMethod(rawPersona)
     // ── #19 per-expert 档案 + #17 prompt 瘦身（T15，persona 组装处唯一实现点）──
     // 档案执行期重读：summon 入口现场读 expert-profiles.json（项目层 > 全局层，
     // profilesPaths 仅供自测注入）——热改文件后新 summon 即生效、恢复文件即回滚
@@ -1523,12 +1540,20 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
     // persona 与 start spec 走既有路径逐字节一致（向后兼容硬要求）。
     let profile = null
     try {
-      profile = profileForExpert(loadExpertProfiles(profilePaths(cwd)), expert.name ?? query)
+      const paths = profilePaths(cwd)
+      const profiles = loadExpertProfiles(expert.claude ? { ...paths, strictExpert: expert.name } : paths)
+      profile = profileForExpert(profiles, expert.name ?? query)
     } catch (error) {
+      if (expert.claude) throw new Error(`无法确认专家 ${expert.name} 的档案权限：${error.message}`)
       console.warn(`[dsh-expert-orchestrator] 专家档案读取失败（该专家按无档案行为）：${error?.message ?? error}`)
     }
-    const profileEffect = resolveProfileEffect(ctx, profile)
-    let persona = sanitizePersona(rawPersona)
+    const childAllow = expert.claude
+      ? claudeToolAllow(ctx, exec.agent, expert.claude, profile, EXPERT_TOOLS_DENY_LIST, presetChannel)
+      : null
+    const profileEffect = childAllow === null ? resolveProfileEffect(ctx, profile, { presetChannel }) : {
+      toolFilter: { allow: childAllow }, isToolAvailable: name => childAllow.includes(name),
+    }
+    let persona = sanitizePersona(rawPersona, { stripFrontmatter: !expert.claude })
     if (profile) {
       // #17（验收 (c)）：档案存在即按有效工具面（档案收窄 ∪ 递归防护 deny ∪ 注册
       // 探测）剪除「点名工具全部不可见」的 guidance 段；无档案=全量（零变化）。
@@ -1571,7 +1596,9 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
     // 判定与门禁同源（presetChannel），≤alpha.2 直传通道此段整体跳过。──
     const presetRecipe = presetChannel ? {
       persona,
-      toolFilter: buildPresetChannelToolFilter(profileEffect, toolFilter),
+      toolFilter: childAllow === null ? buildPresetChannelToolFilter(profileEffect, toolFilter) : null,
+      ...(childAllow === null ? {} : { childAllow }),
+      browser: profileEffect?.isToolAvailable('browser') ?? true,
       expertName: expert.name ?? query,
     } : null
     const agentPreset = presetRecipe === null
@@ -1663,8 +1690,8 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
           saveSummonPreset(dst, agentPreset, presetRecipe)
         }
         const r = seam
-          ? await runExpertContinuable(seam, { query, expert, promptText, resumeTaskText: baseTask, persona, exec, cwd, toolFilter, agentOptions, agentPreset })
-          : await runExpertOneShot({ query, expert, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset })
+          ? await runExpertContinuable(seam, { providerName, query, expert, promptText, resumeTaskText: baseTask, persona, exec, cwd, toolFilter, agentOptions, agentPreset })
+          : await runExpertOneShot({ providerName, query, expert, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset })
         // ── #20 idle-edge 自动续领（T28）：成功收尾=空闲边沿（开关开启且无其他在途
         // 执行时做一次续领扫描）；续领提示行与既有提示行同通道附 answer 尾（在既有
         // hint 之后，reclaimHint 为空串时输出与既有行为逐字节一致）。
@@ -1727,7 +1754,7 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
         // （零变化）；使用后 file 组与既有来源并列，bySource='file' 可展开。
         // crossSourceNames 保持只算花名册候选：文件层是覆盖方而非冲突方，同名
         // roster 条目已被文件层覆盖，再标 conflict 反而误导。
-        const fileLayer = loadFileExperts(fileLayerDirs(cwd))
+        const fileLayer = loadFileExperts(expertFileDirs(cwd))
         const experts = bySource
           ? (bySource === FILE_LAYER_SOURCE_ID ? fileLayer.all : state.candidates.filter((e) => e.source === bySource))
           : [...state.candidates, ...fileLayer.all]
@@ -1742,6 +1769,9 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
                   title: e.title,
                   file: e.file,
                   layer: e.layer,
+                  ...(e.claude ? { description: e.description } : {}),
+                  ...(e.claude?.notice ? { diagnostic: e.claude.notice } : {}),
+                  ...(e.claude?.error ? { disabled: true, diagnostic: e.claude.error } : {}),
                   ...(crossSourceNames.has(norm(e.name)) ? { conflict: true } : {}),
                 }
               : {
@@ -1778,7 +1808,7 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
     defineTool({
       name: 'summon_expert',
       description:
-        "Summon a domain expert from the merged expert roster to complete a task: a specialist subagent runs with that expert's full persona and returns its result. Use for tasks that clearly belong to a specialist domain. Inside run_code, this returns a background jobId. Collect the answer with job_output after the completion notice, or stop the job with job_kill. A direct call waits for the answer. Call list_experts first if you do not know the expert name.",
+        'Delegate one task with { expert, task }. Look up the expert name with list_experts if needed. Use a returned answer directly. If the receipt contains jobId, collect job_output after notification or use job_kill to cancel that job. Report a safety interruption or refusal and stop that delegation.',
       parameters: {
         expert: { type: 'string', required: true, description: 'Expert name to summon (roster native name, or a legacy alias listed in roster-aliases.json).' },
         task: { type: 'string', required: true, description: 'The complete, self-contained task for the expert (max 8000 chars).' },
@@ -1799,7 +1829,7 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
     defineTool({
       name: 'summon_experts',
       description:
-        'Summon multiple experts in parallel, each with its own task, running as specialist subagents with their own personas. At most 8 experts run with concurrency 4; if some fail, successful answers are still returned. Inside run_code, this returns one background jobId for the team. Collect the results with job_output after the completion notice, or stop the team with job_kill.',
+        'Delegate distinct tasks with { experts: [{ expert, task }] }. Up to 8 experts run with concurrency 4. Read each returned result, including failures alongside successful answers. If the receipt contains jobId, collect job_output after notification or use job_kill to cancel the team job. Report a safety interruption or refusal for the affected expert and stop its delegation.',
       parameters: {
         experts: {
           type: 'array',
@@ -1867,12 +1897,12 @@ export function registerExpertTools(ctx, { dst, providerName = 'spawn', getExper
         return [
           '## 专家召唤模式（expert-orchestrator）',
           '父会话拥有合并花名册（bundled core + 已启用来源包 + 自定义专家）。',
-          '需要领域专家时：先调用 `list_experts()` 看来源与数量，必要时 `list_experts(bySource)` 展开名单，',
-          '再用 `summon_expert(expert, task)` 召唤或 `summon_experts` 组建小队（≤8，并发 4）。通过 run_code 召唤会返回 jobId，收到完成通知后用 job_output 领取答案，需要停止时用 job_kill。',
+          '已知专家名，直接调用 `summon_expert({ expert, task })`。查找专家用 `list_experts({})` 和 `list_experts({ bySource })`。多项独立任务可用 `summon_experts({ experts: [{ expert, task }] })`（≤8，并发 4）。',
+          '按召唤工具的实际回执交付：直接使用 answer，批量 results 逐项看 ok、answer 或 error。只有拿到 jobId 才等待作业通知，然后用 `job_output({ job_id: jobId })` 领取结果。需要取消该作业时用 job_kill。',
           'summon 是默认委派通道；`subagent`/`subagent_fork` 仅限：召唤通道异常回退、联调/续作/长任务后台、自带库短 persona 的轻量委派——其余场景一律 summon。',
-          '长任务一律后台委派并依赖完成通知回交，回合自然结束等待；编排场景不使用 goal 工具（create_goal/get_goal/update_goal），也不做定时轮询等待。',
+          '收到后台作业回执时，派工后在当前回合继续做可独立完成的工作，例如先核对已有基线、准备验收。用工具完成这些步骤。其余工作都依赖专家时，简短说明所等的交付物。桌面会保留当前回合，收到通知后继续。不重复专家的工作，不轮询作业。编排场景不使用 goal 工具（create_goal/get_goal/update_goal）。',
           '子代理一次性使用：一份任务书一次委派，完成后不 send_message 续派；下一任务=全新子代理。',
-          '断点续跑（新一代宿主）：summon 通道的专家 run 中断后由工具自动按持久会话恢复恰好一个续跑 turn（折入任务板检查点与 bus 汇报进度）；旧宿主或续跑再失败按检查点+全新代理重跑。',
+          '普通模型或传输错误、输出长度截断由支持恢复的宿主最多续跑一次。若召唤或作业结果报告安全中断、拒绝或取消，向用户说明并停止这项委派，不重试或改派。',
           '被停用（disabled）或去重 shadowed 的专家不可召唤。被召唤的专家无法再派生子代理。',
         ].join('\n')
       },

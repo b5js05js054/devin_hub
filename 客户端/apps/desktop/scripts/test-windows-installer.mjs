@@ -54,8 +54,8 @@ try {
   })
   const { createElectronBuilderConfig } = await import('../electron-builder.config.mjs')
   const childOptions = { env: scrubWindowsSigningEnvironment(process.env), windowsHide: true, maxBuffer: 8 * 1024 * 1024 }
-  await execute('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-    join(appRoot, 'scripts', 'prepare-windows-installer.ps1'), '-OutputDirectory', join(output, 'ui'), '-CompileProgressOnly'], childOptions)
+  await execute(process.execPath, [join(appRoot, 'scripts', 'prepare-windows-installer.mjs'),
+    '--output', join(output, 'ui'), '--compile-progress-only'], childOptions)
   const progressTest = join(output, 'ui', 'progress-test.exe')
   const presentationTest = join(output, 'ui', 'presentation-test.exe')
   const cleanupTest = join(output, 'ui', 'data-cleanup-test.exe')

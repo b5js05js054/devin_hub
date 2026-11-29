@@ -43,6 +43,8 @@ export interface DesktopElectronBuilderConfig {
     }
   }
   readonly nsis: {
+    readonly installerSidebar: string
+    readonly uninstallerSidebar: string
     readonly include: string
     readonly oneClick: false
     readonly perMachine: false

@@ -34,8 +34,6 @@ export interface RelayAccountInjected {
   startSignIn: () => Promise<RelayCommandResult>
   cancelSignIn: () => Promise<void>
   logout: () => Promise<void>
-  /** @param cardKey - card key to activate. @returns outcome with the backend message. */
-  activate: (cardKey: string) => Promise<RelayLicenseOutcome>
   /** @param code - top-up code. @returns outcome with the backend message. */
   redeem: (code: string) => Promise<RelayLicenseOutcome>
   refreshBalance: () => Promise<void>
@@ -100,20 +98,19 @@ function SignedOut({ t, view, startSignIn, cancelSignIn }: RelayAccountSectionPr
 }
 
 function SignedIn(props: RelayAccountSectionProps & { view: RelayView }) {
-  const { t, view, logout, activate, redeem, refreshBalance } = props
-  const [cardKey, setCardKey] = useState('')
+  const { t, view, logout, redeem, refreshBalance } = props
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | undefined>(undefined)
   const license = view.license
   const [shopOpen, setShopOpen] = useState(false)
-  const run = async (action: () => Promise<RelayLicenseOutcome>, success: RelayAccountKey, clear: () => void) => {
+  const redeemTopUp = async () => {
     setBusy(true)
     setNotice(undefined)
     try {
-      const outcome = await action()
-      setNotice({ ok: outcome.ok, text: outcome.ok ? t(success) : outcome.message })
-      if (outcome.ok) clear()
+      const outcome = await redeem(code)
+      setNotice({ ok: outcome.ok, text: outcome.ok ? t('redeemed') : outcome.message })
+      if (outcome.ok) setCode('')
     } catch { setNotice({ ok: false, text: t('errorGeneric') }) } finally { setBusy(false) }
   }
   return (
@@ -149,10 +146,6 @@ function SignedIn(props: RelayAccountSectionProps & { view: RelayView }) {
             <dd>{license.cardKey}</dd>
           </dl>
         ) : <p className={css.description}>{t('planNone')}</p>}
-        <form className={css.inline} onSubmit={(event) => { event.preventDefault(); void run(() => activate(cardKey), 'activated', () => { setCardKey('') }) }}>
-          <Input placeholder={t('planCodePlaceholder')} value={cardKey} onChange={(event) => { setCardKey(event.target.value) }} />
-          <Button type="submit" variant="primary" disabled={busy || cardKey.trim() === ''}>{t('activate')}</Button>
-        </form>
         <p className={css.secondary}>{t('planHint')}</p>
       </div>
 
@@ -164,7 +157,7 @@ function SignedIn(props: RelayAccountSectionProps & { view: RelayView }) {
         </div>
         {license?.activated === true ? (
           <form className={css.inline}
-            onSubmit={(event) => { event.preventDefault(); void run(() => redeem(code), 'redeemed', () => { setCode('') }) }}>
+            onSubmit={(event) => { event.preventDefault(); void redeemTopUp() }}>
             <Input placeholder={t('topupPlaceholder')} value={code} onChange={(event) => { setCode(event.target.value) }} />
             <Button type="submit" variant="outline" disabled={busy || code.trim() === ''}>{t('redeem')}</Button>
             <Button type="button" variant="outline" disabled={busy} onClick={() => { void refreshBalance() }}>{t('refreshBalance')}</Button>

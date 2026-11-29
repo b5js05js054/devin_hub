@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Adds a Relay account section to Settings. Signed out, it offers sign-in and registration (email, password, optional avatar). Signed in, it shows the benefit pack (free-model entitlement) and the balance (premium-model wallet) as separate cards, supports activation codes and top-up redemption, and embeds a shop that sells benefit packs for balance or activation codes. The account menu and the usage section open the website’s user center for personal usage, model prices and the opt-in leaderboard. While an account is signed in, the plugin also shows the announcement the operator publishes as a banner at the top of the window.
+Adds a Relay account section to Settings. Signed out, it offers sign-in and registration (email, password, optional avatar). Signed in, the benefit pack card shows the free-model entitlement and its expiry. The balance card accepts top-up codes for the premium-model wallet. The shop sells benefit packs for balance or product activation codes. The account menu and the usage section open the website’s user center for personal usage, model prices and the opt-in leaderboard. While an account is signed in, the plugin also shows the announcement the operator publishes as a banner at the top of the window.
 
 ## Table of Contents
 
@@ -28,7 +28,7 @@ The announcement banner needs no configuration. It shows the title, text, and le
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-The component takes plain props and callbacks and never sees `ctx`. The plugin owns the stream subscription and publishes one snapshot to the component. Changing accounts discards card-code drafts and shop results. The signed-in view supplies the user-center link. The browser uses its own website session to read usage.
+The component takes plain props and callbacks and never sees `ctx`. The plugin owns the stream subscription and publishes one snapshot to the component. Changing accounts clears the top-up code, shop code drafts and shop results. The signed-in view supplies the user-center link. The browser uses its own website session to read usage.
 
 The announcement watcher asks the Remote `relay.announcement` as soon as a signed-in session appears and again five seconds after each answer, so checks never overlap. It pauses while the page is hidden and asks at once when the page is shown again. A failed check leaves the banner as it is; a `signed-out` or `unauthorized` answer hides it and stops the checks until another session arrives. The banner registers into `shell.overlay`, and the closed announcement is remembered in the browser's `localStorage`.
 

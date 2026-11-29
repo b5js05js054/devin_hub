@@ -12,7 +12,7 @@ beforeEach(() => {
 function opened(path = '/w/a.ts', text = 'one') {
   const store = createIdeStore().create()
   store.actions.opened(path, 'a.ts')
-  store.actions.fileRead({ path, name: 'a.ts', status: 'ready', baseline: text, disk: text, draft: text, version: 'v1', diskVersion: 'v1', finalNewline: true, saving: false })
+  store.actions.fileRead({ path, name: 'a.ts', status: 'ready', baseline: text, disk: text, draft: text, version: 'v1', diskVersion: 'v1', saving: false })
   return store
 }
 
@@ -49,17 +49,17 @@ describe('createIdeStore', () => {
 
   it('follows disk changes into an untouched draft', () => {
     const store = opened()
-    store.actions.disk('/w/a.ts', 'two', 'v2', true)
+    store.actions.disk('/w/a.ts', 'two', 'v2')
     expect(store.store.getSnapshot().files['/w/a.ts']).toMatchObject({ disk: 'two', draft: 'two', version: 'v2', diskVersion: 'v2', baseline: 'one' })
   })
 
   it('flags a conflict and keeps the save version behind when the disk changes under unsaved edits', () => {
     const store = opened()
     store.actions.edited('/w/a.ts', 'mine')
-    store.actions.disk('/w/a.ts', 'theirs', 'v2', true)
+    store.actions.disk('/w/a.ts', 'theirs', 'v2')
     expect(store.store.getSnapshot().files['/w/a.ts']).toMatchObject({ disk: 'theirs', draft: 'mine', version: 'v1', diskVersion: 'v2', error: 'stale' })
     // Another reread of the same text does not make the draft current.
-    store.actions.disk('/w/a.ts', 'theirs', 'v3', true)
+    store.actions.disk('/w/a.ts', 'theirs', 'v3')
     expect(store.store.getSnapshot().files['/w/a.ts']).toMatchObject({ version: 'v1', diskVersion: 'v3', error: 'stale' })
   })
 
@@ -67,7 +67,7 @@ describe('createIdeStore', () => {
     const store = opened()
     store.actions.edited('/w/a.ts', 'mine')
     store.actions.saving('/w/a.ts', false, 'save')
-    store.actions.disk('/w/a.ts', 'one', 'v2', true)
+    store.actions.disk('/w/a.ts', 'one', 'v2')
     const file = store.store.getSnapshot().files['/w/a.ts']
     expect(file).toMatchObject({ draft: 'mine', version: 'v2', diskVersion: 'v2' })
     expect(file?.error).toBeUndefined()
@@ -77,7 +77,7 @@ describe('createIdeStore', () => {
     const conflicted = () => {
       const store = opened()
       store.actions.edited('/w/a.ts', 'mine')
-      store.actions.disk('/w/a.ts', 'theirs', 'v2', true)
+      store.actions.disk('/w/a.ts', 'theirs', 'v2')
       return store
     }
     const taken = conflicted()
@@ -89,7 +89,7 @@ describe('createIdeStore', () => {
     expect(typed.store.getSnapshot().files['/w/a.ts']).toMatchObject({ version: 'v2' })
     expect(typed.store.getSnapshot().files['/w/a.ts']?.error).toBeUndefined()
     const caughtUp = conflicted()
-    caughtUp.actions.disk('/w/a.ts', 'mine', 'v3', true)
+    caughtUp.actions.disk('/w/a.ts', 'mine', 'v3')
     expect(caughtUp.store.getSnapshot().files['/w/a.ts']).toMatchObject({ draft: 'mine', version: 'v3' })
     expect(caughtUp.store.getSnapshot().files['/w/a.ts']?.error).toBeUndefined()
   })
@@ -97,7 +97,7 @@ describe('createIdeStore', () => {
   it('takes the user\'s own save into the baseline and leaves a later draft unsaved', () => {
     const store = opened()
     store.actions.edited('/w/a.ts', 'mine')
-    store.actions.saving('/w/a.ts', true)
+    store.actions.saving('/w/a.ts', 'draft')
     store.actions.edited('/w/a.ts', 'mine and more')
     store.actions.saved('/w/a.ts', 'mine', 'v2', 'one')
     expect(store.store.getSnapshot().files['/w/a.ts']).toMatchObject({
@@ -105,12 +105,23 @@ describe('createIdeStore', () => {
     })
   })
 
+  it.each([false, true])('keeps a draft edited back to the old disk text during a save (watch first: %s)', (watchFirst) => {
+    const path = '/w/a.ts'
+    const store = opened(path, 'one')
+    store.actions.edited(path, 'two')
+    store.actions.saving(path, 'draft')
+    store.actions.edited(path, 'one')
+    if (watchFirst) store.actions.disk(path, 'two', 'v2')
+    store.actions.saved(path, 'two', 'v2', 'one')
+    expect(store.getSnapshot().files[path]).toMatchObject({ disk: 'two', draft: 'one', version: 'v2', saving: false })
+  })
+
   it('reaches the same state when the reread of a save arrives before the save result', () => {
     const store = opened()
     store.actions.edited('/w/a.ts', 'mine')
-    store.actions.saving('/w/a.ts', true)
+    store.actions.saving('/w/a.ts', 'draft')
     store.actions.edited('/w/a.ts', 'mine and more')
-    store.actions.disk('/w/a.ts', 'mine', 'v2', true)
+    store.actions.disk('/w/a.ts', 'mine', 'v2')
     expect(store.store.getSnapshot().files['/w/a.ts']?.error).toBeUndefined()
     store.actions.saved('/w/a.ts', 'mine', 'v2', 'one')
     const file = store.store.getSnapshot().files['/w/a.ts']
@@ -123,7 +134,7 @@ describe('createIdeStore', () => {
     const baseline = lines.join('\n')
     const agent = baseline.replace('line 3', 'AGENT 3')
     const store = opened('/w/a.ts', baseline)
-    store.actions.disk('/w/a.ts', agent, 'v2', true)
+    store.actions.disk('/w/a.ts', agent, 'v2')
     const mine = agent.replace('line 25', 'MINE 25')
     store.actions.edited('/w/a.ts', mine)
     store.actions.saved('/w/a.ts', mine, 'v3', agent)
@@ -132,7 +143,7 @@ describe('createIdeStore', () => {
 
   it('lets a clean draft follow a review write and keeps the baseline', () => {
     const store = opened()
-    store.actions.disk('/w/a.ts', 'agent', 'v2', true)
+    store.actions.disk('/w/a.ts', 'agent', 'v2')
     store.actions.saved('/w/a.ts', 'one', 'v3', undefined)
     expect(store.store.getSnapshot().files['/w/a.ts']).toMatchObject({ baseline: 'one', disk: 'one', draft: 'one', version: 'v3' })
   })
@@ -149,7 +160,7 @@ describe('createIdeStore', () => {
 
   it('ignores a file read that arrives after its tab closed', () => {
     const store = createIdeStore().create()
-    store.actions.fileRead({ path: '/w/gone.ts', name: 'gone.ts', status: 'ready', baseline: '', disk: '', draft: '', version: 'v1', diskVersion: 'v1', finalNewline: false, saving: false })
+    store.actions.fileRead({ path: '/w/gone.ts', name: 'gone.ts', status: 'ready', baseline: '', disk: '', draft: '', version: 'v1', diskVersion: 'v1', saving: false })
     expect(store.store.getSnapshot().files).toEqual({})
   })
 })

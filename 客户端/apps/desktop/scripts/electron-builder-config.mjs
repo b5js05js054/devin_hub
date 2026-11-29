@@ -77,6 +77,8 @@ export function createElectronBuilderConfig(
   const unpack = ['**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@vscode/ripgrep-*/bin/rg',
     // The browser tool's CLI binary has no extension on macOS and Linux; Windows uses the general executable rule.
     '**/@agent-browser/cli-*/bin/agent-browser',
+    // The language server and its tsserver subprocess execute with the standalone Node runtime.
+    '**/node_modules/typescript-language-server/**/*', '**/node_modules/typescript/**/*',
     '**/node_modules/bailan-expert-orchestrator/skills/expert-orchestration/tools/*.py',
     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`]
   const windowsSigner = packagesWindows && !unsigned
@@ -125,9 +127,8 @@ export function createElectronBuilderConfig(
     electronFuses: { runAsNode: true },
     beforeBuild: async () => {
       if (resolvedPlatform !== 'win32') return true
-      await promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-        fileURLToPath(new URL('./prepare-windows-installer.ps1', import.meta.url)),
-        '-OutputDirectory', join(buildPaths.root, 'installer-ui')], {
+      await promisify(execFile)(process.execPath, [fileURLToPath(new URL('./prepare-windows-installer.mjs', import.meta.url)),
+        '--output', join(buildPaths.root, 'installer-ui')], {
         env: scrubWindowsSigningEnvironment(env), windowsHide: true,
       })
       if (windowsSigner !== undefined) {

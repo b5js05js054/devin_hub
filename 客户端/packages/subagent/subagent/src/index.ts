@@ -302,7 +302,7 @@ export class SubagentRuntime extends TypertRemoteService {
    * @param sender - exact live Agent authorizing and originating the message.
    * @param targetId - durable direct-parent or direct-child session id.
    * @param content - model-authored content to deliver.
-   * @param options - caller cancellation before inbox acceptance.
+   * @param options - pre-acceptance cancellation and the result recipient for a cold resume.
    * @returns the accepted message's inbox id.
    * @throws when continuation services are unavailable, adjacency is rejected,
    *   or the message was not admitted.

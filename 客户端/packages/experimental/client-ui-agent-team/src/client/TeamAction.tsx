@@ -214,6 +214,11 @@ function TeamSubagentRow({
   )
 }
 
+function formatWriteScopeWarning(warning: string, t: TranslateNS<typeof NS>): string {
+  const taskId = /^write scopes overlap with (task-\d+)$/u.exec(warning)?.[1]
+  return taskId === undefined ? warning : t('writeScopeOverlap', { taskId })
+}
+
 /** Task card with a two-line description clamp expanded from a toggle in the meta row. */
 function TaskCard({ task, t }: { task: TeamTask; t: TranslateNS<typeof NS> }) {
   const [expanded, setExpanded] = useState(false)
@@ -258,7 +263,9 @@ function TaskCard({ task, t }: { task: TeamTask; t: TranslateNS<typeof NS> }) {
         {task.status === 'pending' && <span>{task.ready ? t('ready') : t('blocked')}</span>}
         {task.blockedBy.length > 0 && <span>{t('blockedBy')}: {task.blockedBy.join(', ')}</span>}
         {task.writeScopes.length > 0 && <span>{t('writeScopes')}: {task.writeScopes.join(', ')}</span>}
-        {task.writeScopeWarnings.map(warning => <span key={warning} className={css.warning}>{warning}</span>)}
+        {(task.status === 'pending' || task.status === 'in_progress') && task.writeScopeWarnings.map(warning => (
+          <span key={warning} className={css.warning}>{formatWriteScopeWarning(warning, t)}</span>
+        ))}
       </div>
     </article>
   )

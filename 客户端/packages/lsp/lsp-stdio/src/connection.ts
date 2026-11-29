@@ -11,6 +11,7 @@
  */
 
 import type { Writable } from 'node:stream'
+import { LspError } from '@deepseek-ai/dsh-lsp'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { encodeMessage, MessageDecoder } from './framing.ts'
 
@@ -39,6 +40,7 @@ export interface ConnectionSpec {
 }
 
 interface Pending {
+  method: string
   resolve: (value: unknown) => void
   reject: (error: Error) => void
 }
@@ -164,7 +166,7 @@ export class LspConnection {
         reject(this.closeReason)
         return
       }
-      this.pending.set(id, { resolve, reject })
+      this.pending.set(id, { method, resolve, reject })
       // `write()` records either synchronous or callback-delivered failures on the connection and
       // rejects every pending request. This handler only consumes the write promise itself.
       void this.write({ jsonrpc: '2.0', id, method, params }).catch(() => {})
@@ -267,7 +269,10 @@ export class LspConnection {
     const error = frame.error
     if (error !== null && typeof error === 'object') {
       const record = error as Record<string, unknown>
-      pending.reject(new Error(typeof record.message === 'string' ? record.message : 'LSP error response'))
+      const detail = typeof record.message === 'string' ? record.message : 'LSP error response'
+      const code = typeof record.code === 'number' ? ` (${record.code})` : ''
+      const message = `${pending.method}${code}: ${detail}`
+      pending.reject(record.code === -32601 ? new LspError(message, 'LSP_UNSUPPORTED_OPERATION') : new Error(message))
       return
     }
     pending.resolve(frame.result)

@@ -38,8 +38,8 @@
 // 普通定义仅在召唤期间可选；可续跑子会话的 persona 与工具限制按内容键持久化。
 // 冷恢复单独挂载该定义，不把历史专家组合重新加入会话预设列表。
 //
-// 允许降级面（如实声明，不静默）：档案 tools.allow 白名单在 preset 通道暂不
-// 执法（见 buildPresetChannelToolFilter）——allow 名单出自插件 ctx 全局枚举视域，
+// 浏览器行按档案 tools.allow/deny 单独挂载；其他工具的 tools.allow 白名单
+// 在 preset 通道暂不执法（见 buildPresetChannelToolFilter）——allow 名单出自插件 ctx 全局枚举视域，
 // 遮蔽不到本 generation 副本层工具，强行 restrict 会重蹈 2.9.5「allow 白名单
 // 遮蔽核心工具全通道」缺陷；提示级剪除（isToolAvailable）仍生效。
 import { createHash, randomUUID } from 'node:crypto'
@@ -92,6 +92,7 @@ export function summonPresetBasePlugins(env = process.env) {
     { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', disabled: process.platform === 'win32' },
     { id: 'tool-pwsh', name: '@deepseek-ai/dsh-tool-pwsh', disabled: process.platform !== 'win32' },
     { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs' },
+    { id: 'tool-lsp', name: '@deepseek-ai/dsh-tool-lsp/when-available' },
     { id: 'tool-fs-search', name: '@deepseek-ai/dsh-tool-fs-search', config: { sampleOverCapGlobResults: false } },
     { id: 'tool-jobs', name: '@deepseek-ai/dsh-tool-jobs' },
     {
@@ -131,6 +132,7 @@ export function summonPresetBasePlugins(env = process.env) {
     { id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user' },
     { id: 'tool-todo', name: '@deepseek-ai/dsh-tool-todo', config: { allowParallelInProgress: true } },
     { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true, searchTimeoutMs: 60000 } },
+    { id: 'tool-browser', name: '@deepseek-ai/dsh-tool-browser', config: { headed: process.platform === 'win32' } },
   ]
 }
 
@@ -141,11 +143,11 @@ export function summonPresetBasePlugins(env = process.env) {
  *  展示名（name）可区分化（T11）：每位专家一条 per-summon 定义，运行结束可注销，
  *  固定名「dsh-expert-orchestrator 专家召唤组合」在 UI preset 列表不可区分、形似
  *  重复——name 改为「dsh-expert-orchestrator · 召唤：<专家名> · <内容键前 8 位>」。
- *  name **不参与** summonPresetKey 内容键（键只覆盖 {persona, toolFilter}）：id 与
+ *  name **不参与** summonPresetKey 内容键（键覆盖 persona、工具收窄与浏览器授权）：id 与
  *  幂等语义不变，name 变化不会导致同内容键定义重注册（Duplicate 复用路径不受
  *  展示名影响）。expertName/contentKey 缺省（旧调用形态/自测直调）降级为占位
  *  展示名，行为向后兼容。 */
-export function buildSummonPresetDefinition({ id, persona, toolFilter, env = process.env, expertName, contentKey }) {
+export function buildSummonPresetDefinition({ id, persona, toolFilter, childAllow, browser = false, env = process.env, expertName, contentKey }) {
   if (typeof id !== 'string' || !id) throw new Error('per-summon preset id 必填')
   const displayExpert = typeof expertName === 'string' && expertName ? expertName : '未知专家'
   const shortKey = typeof contentKey === 'string' && contentKey ? contentKey.slice(0, 8) : 'nokey'
@@ -155,16 +157,16 @@ export function buildSummonPresetDefinition({ id, persona, toolFilter, env = pro
     description: `per-summon Agent Preset（专家「${displayExpert}」）：专家 persona（dsh-persona 行）+ 工具组合静态副本（delegation 组合级省略）+ 全局层工具收窄（summon-restrict 行）。展示名含内容键短哈希（${shortKey}）供 UI 区分同内容键定义；name 不参与内容键，id 与注册幂等语义不受影响。由 dsh-expert-orchestrator 召唤期动态注册。`,
     plugins: [
       { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: persona ?? '' } },
-      ...summonPresetBasePlugins(env),
+      ...summonPresetBasePlugins(env).filter(row => browser || row.id !== 'tool-browser'),
       ...(toolFilter ? [{ id: 'summon-restrict', name: SUMMON_RESTRICT_ROW_URL, config: toolFilter }] : []),
+      ...(childAllow === undefined ? [] : [{ id: 'child-tools', name: new URL('./claude-agent-policy.js', import.meta.url).href, config: { allow: childAllow } }]),
     ],
   }
 }
 
-/** per-summon preset 内容键：{persona, toolFilter} 稳定序列化 sha256 前 16 hex
- *  （同一 persona+收窄组合跨 summon 复用同一定义——冷恢复 id 稳定的前提）。 */
-export function summonPresetKey({ persona, toolFilter }) {
-  const canonical = JSON.stringify({ v: 1, persona: persona ?? '', toolFilter: toolFilter ?? null })
+/** 浏览器授权也参与内容键。无授权时保留旧键，升级前的专家存档按原权限恢复。 */
+export function summonPresetKey({ persona, toolFilter, browser, childAllow }) {
+  const canonical = JSON.stringify({ v: 1, persona: persona ?? '', toolFilter: toolFilter ?? null, ...(browser === true ? { browser } : {}), childAllow })
   return createHash('sha256').update(canonical).digest('hex').slice(0, 16)
 }
 
@@ -172,14 +174,17 @@ const SUMMON_PRESET_RECORD_LIMIT = 1024 * 1024
 const SUMMON_PRESET_ID = /^expert-orchestrator-summon-[0-9a-f]{16}$/
 
 function summonPresetRecord(record) {
-  const { persona, toolFilter, expertName } = record ?? {}
-  if (typeof persona !== 'string' || typeof expertName !== 'string' || (
+  const { persona, toolFilter, expertName, browser, childAllow } = record ?? {}
+  if (childAllow !== undefined && (!Array.isArray(childAllow) || !childAllow.every(name => typeof name === 'string' && name && name !== 'run_code'))) {
+    throw new Error('Invalid expert preset recovery record: childAllow')
+  }
+  if ((browser !== undefined && typeof browser !== 'boolean') || typeof persona !== 'string' || typeof expertName !== 'string' || (
     toolFilter !== null && (!Array.isArray(toolFilter?.deny) || toolFilter.deny.length === 0 ||
       !toolFilter.deny.every(name => typeof name === 'string' && name.length > 0) || Object.keys(toolFilter).length !== 1)
   )) {
     throw new Error('Invalid expert preset recovery record')
   }
-  return { persona, toolFilter, expertName }
+  return { persona, toolFilter, expertName, ...(browser === true ? { browser } : {}), ...(childAllow !== undefined ? { childAllow } : {}) }
 }
 
 /**
@@ -220,7 +225,7 @@ export function readSummonPreset(dst, id) {
  * Save the persona and restrictions before a continuable expert child can be published.
  * @param {string} dst Expert runtime data root.
  * @param {string} id Per-summon preset id derived from the recipe.
- * @param {{persona: string, toolFilter: {deny: string[]}|null, expertName: string}} input Exact summon recipe.
+ * @param {{persona: string, toolFilter: {deny: string[]}|null, expertName: string, browser?: boolean}} input Exact summon recipe.
  * @returns {void}
  */
 export function saveSummonPreset(dst, id, input) {
@@ -251,7 +256,7 @@ export function saveSummonPreset(dst, id, input) {
  *    结果；allow 名单仅直传通道消费）——本函数只取其 deny 分量，绝不复用 allow。 */
 export function buildPresetChannelToolFilter(profileEffect, legacyToolFilter) {
   if (profileEffect?.toolFilter?.allow) {
-    console.warn('[dsh-expert-orchestrator] 专家档案 tools.allow 白名单在 agentPreset（preset 组合）通道暂不执法：allow 名单出自全局枚举视域，遮蔽不到 preset 组合层工具，强行 restrict 会重蹈 2.9.5 全遮蔽缺陷——本次派发按 deny-only 执法，提示级剪除（persona 段）仍生效')
+    console.warn('[dsh-expert-orchestrator] 浏览器按专家档案 tools.allow/deny 挂载。其他工具的 tools.allow 白名单在 agentPreset 通道暂不执法，全局工具仍按 deny 收窄。')
   }
   const deny = profileEffect?.toolFilter?.deny ?? legacyToolFilter?.deny
   return Array.isArray(deny) && deny.length > 0 ? { deny } : null
@@ -354,18 +359,19 @@ export function agentPresetsService(ctx) {
  *
  * @param ctx 插件服务 ctx（取 agentPresets 服务 + 卸载面 effect）
  * @param cache createSummonPresetCache() 的 Map
- * @param param {{persona: string, toolFilter: {deny?: string[], allow?: string[]}|null, expertName: string}}
+ * @param {{persona: string, toolFilter: {deny?: string[], allow?: string[]}|null, expertName: string, browser?: boolean}} recipe
  * @param refs 可选 createSummonPresetRefs() 的 Map（T12 用完即注引用计数；缺省
  *   不计数，行为与旧版一致）。成功返回路径计数 +1：缓存命中 / 新注册 / Duplicate
  *   复用三路皆算——每一路都对应一次真实 summon run 在途窗口（含续跑）。
  * @returns {Promise<string>} preset id（request.agentPreset 直接可用）
  */
-export async function ensureSummonPreset(ctx, cache, { persona, toolFilter, expertName }, refs) {
+export async function ensureSummonPreset(ctx, cache, recipe, refs) {
+  const { expertName } = recipe
   const registry = agentPresetsService(ctx)
   if (!registry || typeof registry.register !== 'function') {
     throw new Error(`专家 "${expertName}" 派发失败：provider 声明 agentPreset 能力但 agent-presets 服务不可用（preset 通道无 persona 替代交付缝）`)
   }
-  const key = summonPresetKey({ persona, toolFilter })
+  const key = summonPresetKey(recipe)
   const hit = cache.get(key)
   if (typeof hit === 'string') {
     // T12：缓存命中也是一次真实在途召唤，引用 +1（entry 缺失只可能出自测试直调
@@ -378,7 +384,7 @@ export async function ensureSummonPreset(ctx, cache, { persona, toolFilter, expe
     return hit
   }
   const id = SUMMON_PRESET_ID_PREFIX + key
-  const definition = buildSummonPresetDefinition({ id, persona, toolFilter, expertName, contentKey: key })
+  const definition = buildSummonPresetDefinition({ ...recipe, id, contentKey: key })
   let disposer = null
   try {
     disposer = await registry.register(definition)

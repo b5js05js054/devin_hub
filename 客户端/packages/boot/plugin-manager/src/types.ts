@@ -59,7 +59,7 @@ export interface BundleInfo {
   official: boolean
   /** Readable package location; on-demand catalog entries exclude undeclared transitive copies, and declared files may be missing. */
   availability: 'installation' | 'profile' | 'missing'
-  /** Exact released Host version or same-checkout development link offered for an on-demand catalog entry. */
+  /** Exact released Host version or same-checkout development link for a catalog bundle supplied outside the installation. */
   installTarget?: { spec: string; version: string }
   version?: string
   /** Local display text with available translations or literal fallbacks, or a metadata diagnostic. */
@@ -75,10 +75,7 @@ export interface BundleInfo {
    * paths made absolute and the user information of an http(s) URL removed.
    */
   source?: string
-  /**
-   * Whether the installation ships the bundle for the person to switch on: named by the launcher's `OPTIONAL_BUNDLES`,
-   * held by the installation's dependencies, selected by no shipped template, and never removable.
-   */
+  /** Default-off bundle supplied by the launcher or declared by the installation from the Official catalog. */
   optional: boolean
   removable: boolean
   readOnlyReason?: ReadOnlyReason

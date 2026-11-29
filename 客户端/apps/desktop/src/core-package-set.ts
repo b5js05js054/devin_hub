@@ -28,7 +28,7 @@ export interface DesktopCorePackageRecord {
   readonly integrity: string
 }
 
-/** Complete union of the first-party package closures rooted at dsh and its private Desktop Host. */
+/** Complete first-party package closure for the selected Desktop release. */
 export interface DesktopCorePackageSet {
   readonly schemaVersion: 1
   readonly packages: readonly DesktopCorePackageRecord[]
@@ -40,6 +40,15 @@ const FILE_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tgz$/u
 const INTEGRITY_PATTERN = /^sha512-[A-Za-z0-9+/]+={0,2}$/u
 const DSH_PACKAGE = '@deepseek-ai/dsh'
 const RELEASE_PACKAGES = [DSH_PACKAGE, DESKTOP_HOST_PACKAGE] as const
+
+/**
+ * List the exact-version roots supplied directly by this Desktop installation.
+ * @param platform - Target platform of the Desktop release.
+ * @returns Package names to include in the local closure and the Host installation manifest.
+ */
+export function desktopReleasePackages(platform: NodeJS.Platform): readonly string[] {
+  return platform === 'win32' ? [...RELEASE_PACKAGES, '@deepseek-ai/dsh-subagent-claude-code'] : RELEASE_PACKAGES
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

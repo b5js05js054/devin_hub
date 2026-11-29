@@ -1,5 +1,7 @@
 import { tmpdir } from 'node:os'
 import { readFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Arch, Platform } from 'electron-builder'
 import { Packager } from 'app-builder-lib'
 import { describe, expect, it, vi } from 'vitest'
@@ -64,6 +66,20 @@ describe('installer preparation preserves application dependencies', () => {
     }
   })
 
+  it('uses the build Node to prepare Windows resources in the NSIS input directory', async () => {
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    const env = { DSH_DESKTOP_APP_ID: 'com.example.installer', DSH_DESKTOP_UNSIGNED: '1',
+      DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+      DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+    }
+    const config = createElectronBuilderConfig({ ...env, DSH_DESKTOP_WINDOWS_TOKEN_PIN: 'test-only' }, 'win32', 'x64')
+    execute.mockClear()
+    await config.beforeBuild()
+    expect(execute).toHaveBeenCalledExactlyOnceWith(process.execPath, [
+      fileURLToPath(new URL('../scripts/prepare-windows-installer.mjs', import.meta.url)), '--output', dirname(config.nsis.installerSidebar),
+    ], { env, windowsHide: true })
+  })
+
   it('names unsigned Windows artifacts so they cannot pass for release builds', async () => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
     const config = createElectronBuilderConfig({
@@ -75,6 +91,9 @@ describe('installer preparation preserves application dependencies', () => {
       DSH_DESKTOP_UNSIGNED: '1',
     }, 'win32', 'x64')
     expect(config.artifactName).toBe('bailan-${version}-${os}-${arch}-unsigned.${ext}')
+    expect(config.asarUnpack).toEqual(expect.arrayContaining([
+      '**/node_modules/typescript-language-server/**/*', '**/node_modules/typescript/**/*',
+    ]))
   })
 
   it('packages every preload entry point the shell loads', async () => {

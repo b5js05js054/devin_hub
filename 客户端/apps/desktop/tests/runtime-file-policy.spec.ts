@@ -39,6 +39,8 @@ it('omits development artifacts while preserving executable modules, assets and 
     'example/locale.json', 'example/data.map', 'example/module.wasm',
     'example/package.json', 'example/LICENSE', 'example/NOTICE', 'example/README.md',
     'example/native.lib', 'example/native.obj', 'example/symbols.pdb',
+    'typescript/lib/lib.d.ts', 'typescript/lib/lib.es5.d.ts', 'typescript/lib/lib.dom.d.ts',
+    'typescript/lib/tsserver.js', 'nested/node_modules/typescript/lib/lib.esnext.d.ts',
     'fs-ext/build/Release/fs_ext.node', 'fs-ext/build/Release/runtime.dll',
     'node-pty/prebuilds/win32-x64/conpty.node',
     'node-pty/prebuilds/win32-x64/conpty_console_list.node',

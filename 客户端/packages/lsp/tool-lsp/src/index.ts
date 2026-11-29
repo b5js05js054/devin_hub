@@ -1,10 +1,8 @@
 /**
- * Model-facing `lsp` tool over `ctx.lsp`. One read-only tool with four operations
- * (`goToDefinition`/`findReferences`/`goToImplementation`/`hover`); it converts one-based UTF-16
+ * Model-facing `lsp` tool over `ctx.lsp`. This read-only tool converts one-based UTF-16
  * cursor coordinates to the seam's zero-based positions, requires the session workspace with no
  * fallback, caps and renders results, and attaches a configurable timeout budget for
- * `dsh-tool-call-timeout-policy` to enforce. It runtime-injects only `tools`, `lsp`, and `systemPrompt` and
- * imports no provider.
+ * `dsh-tool-call-timeout-policy` to enforce.
  *
  * Namespace plugin (named exports, no default export).
  * @module @deepseek-ai/dsh-tool-lsp
@@ -21,10 +19,12 @@ import { assertNever } from '@deepseek-ai/dsh-util-values'
 import {
   DEFAULT_MAX_LOCATIONS,
   DEFAULT_MAX_RESULT_CHARS,
+  formatCalls,
   formatDiagnostics,
   formatHover,
   formatLocations,
   formatSymbols,
+  formatWorkspaceSymbols,
   LSP_OPERATIONS,
   parseLspArgs,
   presentLspCall,
@@ -33,10 +33,12 @@ import {
 export {
   DEFAULT_MAX_LOCATIONS,
   DEFAULT_MAX_RESULT_CHARS,
+  formatCalls,
   formatDiagnostics,
   formatHover,
   formatLocations,
   formatSymbols,
+  formatWorkspaceSymbols,
   LSP_OPERATIONS,
   parseLspArgs,
   presentLspCall,
@@ -54,7 +56,7 @@ export const DEFAULT_LSP_TOOL_TIMEOUT_MS = 60_000
 
 /** The stable system-prompt guidance positioning LSP as a precision aid. */
 export const LSP_PROMPT_TEXT =
-  'Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16) at the cursor; an off-symbol position may return no results. findReferences always includes the declaration. documentSymbol (file outline) and diagnostics (compiler errors and warnings after an edit) take only file_path.'
+  'Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16) at the cursor; an off-symbol position may return no results. findReferences always includes the declaration. documentSymbol (file outline) and diagnostics (compiler errors and warnings after an edit) take only file_path. workspaceSymbol searches the project containing file_path by query without a cursor. Use incomingCalls for callers and outgoingCalls for callees at a cursor.'
 
 /** Plugin configuration: result caps and the timeout budget. */
 export interface Config {
@@ -92,6 +94,17 @@ const LSP_RANGE_OUTPUT_SCHEMA = {
   },
 } as const
 
+const LOCATED_SYMBOL_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    name: { type: 'string', required: true },
+    kind: { type: 'string', required: true },
+    uri: { type: 'string', required: true },
+    range: { ...LSP_RANGE_OUTPUT_SCHEMA, required: true },
+  },
+} as const
+
 /**
  * Register the `lsp` tool and its system-prompt guidance.
  * @param ctx - the plugin context (must inject `tools`, `lsp`, `systemPrompt`).
@@ -112,21 +125,50 @@ export function apply(ctx: Context, config: Config): void {
   ctx.tools.register(defineTool({
     name: 'lsp',
     description:
-      'Query a language server for precise code navigation. operation is one of goToDefinition, findReferences, goToImplementation, hover, documentSymbol, diagnostics. line and character are one-based UTF-16 cursor coordinates, required except for documentSymbol and diagnostics, which take only file_path. findReferences includes the declaration.',
+      'Query a language server for precise code navigation. Use one-based UTF-16 cursor positions for definitions, references, implementations, hover, callers (incomingCalls) and callees (outgoingCalls). documentSymbol and diagnostics take only file_path. workspaceSymbol searches the project containing file_path for a symbol name. findReferences includes the declaration.',
     parameters: {
       operation: {
         type: 'string',
         required: true,
         enum: [...LSP_OPERATIONS],
-        description: 'goToDefinition, findReferences, goToImplementation, hover, documentSymbol (file outline), or diagnostics (errors and warnings in the file).',
+        description: 'Choose a code-navigation operation, documentSymbol for the file outline, diagnostics for errors and warnings, or workspaceSymbol for project symbols.',
       },
       file_path: { type: 'string', required: true, description: 'The source file to query, relative to the workspace or absolute.' },
-      line: { type: 'number', description: 'One-based line of the cursor. Required except for documentSymbol and diagnostics.' },
-      character: { type: 'number', description: 'One-based UTF-16 column of the cursor. Required except for documentSymbol and diagnostics.' },
+      query: { type: 'string', description: 'Symbol name or search text for workspaceSymbol. Omit or pass an empty string to list symbols.' },
+      line: { type: 'number', description: 'One-based line of the cursor. Optional for documentSymbol, diagnostics and workspaceSymbol.' },
+      character: { type: 'number', description: 'One-based UTF-16 column of the cursor. Optional for documentSymbol, diagnostics and workspaceSymbol.' },
     },
     output: {
       schema: {
         oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { type: 'string', required: true, const: 'calls' },
+              calls: {
+                type: 'array', required: true,
+                items: {
+                  type: 'object', additionalProperties: false,
+                  properties: {
+                    from: { ...LOCATED_SYMBOL_SCHEMA, required: true },
+                    to: { ...LOCATED_SYMBOL_SCHEMA, required: true },
+                    fromRanges: { type: 'array', required: true, items: LSP_RANGE_OUTPUT_SCHEMA },
+                  },
+                },
+              },
+              resolvedWorkspaceUri: { type: 'string', required: true },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { type: 'string', required: true, const: 'workspaceSymbols' },
+              symbols: { type: 'array', required: true, items: LOCATED_SYMBOL_SCHEMA },
+              resolvedWorkspaceUri: { type: 'string', required: true },
+            },
+          },
           {
             type: 'object',
             additionalProperties: false,
@@ -216,6 +258,10 @@ export function apply(ctx: Context, config: Config): void {
       },
       render: (_args, value) => {
         switch (value.kind) {
+          case 'calls':
+            return [{ type: 'text', text: formatCalls(value.calls, value.resolvedWorkspaceUri, resolved.maxLocations, resolved.maxResultChars) }]
+          case 'workspaceSymbols':
+            return [{ type: 'text', text: formatWorkspaceSymbols(value.symbols, value.resolvedWorkspaceUri, resolved.maxLocations, resolved.maxResultChars) }]
           case 'locations':
             return [{ type: 'text', text: formatLocations(value.locations, value.resolvedWorkspaceUri, resolved.maxLocations, resolved.maxResultChars) }]
           case 'hover':
@@ -238,12 +284,14 @@ export function apply(ctx: Context, config: Config): void {
         throw new LspError('the lsp tool requires a session workspace cwd', 'LSP_WORKSPACE_REQUIRED')
       }
       const result = await ctx.lsp.query({
-        operation: input.operation,
-        filePath: input.filePath,
-        position: input.position,
+        ...input,
         workspaceRoot,
       }, exec.signal)
       switch (result.kind) {
+        case 'calls':
+          return { ...result, calls: result.calls.map(call => ({ ...call, fromRanges: [...call.fromRanges] })) }
+        case 'workspaceSymbols':
+          return { ...result, symbols: [...result.symbols] }
         case 'locations':
           return {
             kind: 'locations' as const,

@@ -22,7 +22,7 @@ const t: Parameters<typeof RelayAccountSection>[0]['t'] = (key, params) =>
 function mount(view: RelaySnapshot['view'], overrides: Partial<Omit<RelayAccountInjected, 'hooks'>> = {}, menu = false) {
   const actions = {
     startSignIn: vi.fn(async () => ({ ok: true as const })), cancelSignIn: vi.fn(async () => {}), logout: vi.fn(async () => {}),
-    activate: vi.fn(async () => ({ ok: true, message: 'ok' })), redeem: vi.fn(async () => ({ ok: false, message: 'bad code' })),
+    redeem: vi.fn(async () => ({ ok: false, message: 'bad code' })),
     refreshBalance: vi.fn(async () => {}),
     shopCatalog: vi.fn(async () => ({ ok: true as const, catalog: { currency: 'USD', items: [] } })),
     shopBuyWithBalance: vi.fn(async () => ({ ok: true as const, message: 'purchased', order: null })),
@@ -54,16 +54,31 @@ it('offers the sign-in link and cancel while waiting for the browser', async () 
   expect(actions.cancelSignIn).toHaveBeenCalledOnce()
 })
 
-it('shows the license and balance, activates a card key, and reports a refused top-up', async () => {
+it.each([
+  { state: 'active', license, detail: en.planActive },
+  {
+    state: 'expired', detail: en.planExpired,
+    license: { ...license, valid: false, planActive: false, cardExpiresAt: '2020-01-01T00:00:00Z', planExpiresAt: '2020-01-01T00:00:00Z' },
+  },
+  {
+    state: 'not activated', detail: en.planNone,
+    license: { ...license, activated: false, valid: false, cardKey: '', durationDays: 0, planActive: false },
+  },
+  { state: 'unavailable', license: null, detail: en.planNone },
+])('omits the inline activation controls when the benefit pack is $state', ({ license, detail }) => {
+  mount({ ...signedIn, license })
+  expect(screen.getByRole('heading', { name: en.planTitle })).toBeTruthy()
+  expect(screen.getByText(detail)).toBeTruthy()
+  expect.soft(screen.queryByPlaceholderText('Enter an activation code')).toBeNull()
+  expect.soft(screen.queryByRole('button', { name: 'Activate' })).toBeNull()
+})
+
+it('shows the license and balance and reports a refused top-up', async () => {
   const actions = mount(signedIn)
   expect(screen.getByText('a@b.co')).toBeTruthy()
   expect(screen.getByText('ABCD****WXYZ')).toBeTruthy()
   expect(screen.getByText(en.planActive)).toBeTruthy()
   expect(screen.getByText('12.50 USD')).toBeTruthy()
-  fireEvent.change(screen.getByPlaceholderText(en.planCodePlaceholder), { target: { value: ' KEY-1 ' } })
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.activate })) })
-  expect(actions.activate).toHaveBeenCalledWith(' KEY-1 ')
-  expect(screen.getByRole('status').textContent).toBe(en.activated)
   fireEvent.change(screen.getByPlaceholderText(en.topupPlaceholder), { target: { value: 'TOP' } })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.redeem })) })
   expect(screen.getByRole('alert').textContent).toBe('bad code')
@@ -71,12 +86,13 @@ it('shows the license and balance, activates a card key, and reports a refused t
   expect(actions.logout).toHaveBeenCalledOnce()
 })
 
-it('clears entered activation and top-up codes when the signed-in account changes', () => {
+it('clears the entered top-up code when the signed-in account changes', () => {
   const page = mount(signedIn)
-  fireEvent.change(screen.getByPlaceholderText(en.planCodePlaceholder), { target: { value: 'PRIVATE-PLAN-A' } })
-  fireEvent.change(screen.getByPlaceholderText(en.topupPlaceholder), { target: { value: 'PRIVATE-TOPUP-A' } })
+  const topup = screen.getByPlaceholderText(en.topupPlaceholder)
+  fireEvent.change(topup, { target: { value: 'PRIVATE-TOPUP-A' } })
+  expect(topup).toHaveProperty('value', 'PRIVATE-TOPUP-A')
   page.changeAccount({ ...signedIn, account: { ...signedIn.account, status: 'signed-in', profile: { id: 2, email: 'b@b.co', avatarUrl: null } } })
-  expect(screen.getByPlaceholderText(en.planCodePlaceholder)).toHaveProperty('value', '')
+  expect(screen.getByText('b@b.co')).toBeTruthy()
   expect(screen.getByPlaceholderText(en.topupPlaceholder)).toHaveProperty('value', '')
 })
 

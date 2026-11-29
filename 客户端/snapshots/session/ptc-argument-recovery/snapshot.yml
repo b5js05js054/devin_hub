@@ -1,0 +1,11 @@
+version: 1
+scenario: ptc-argument-recovery
+profile: headless
+composition: ptc
+recording: authored
+header:
+  class: ptc-argument-recovery
+  pin: true
+  toolSchemasSource: ptc-turn
+workspace:
+  final: true

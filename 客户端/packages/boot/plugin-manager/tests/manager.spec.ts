@@ -1533,6 +1533,31 @@ it('lists absent Official entries offline without resolving their packages or co
   expect(registry).not.toHaveBeenCalled()
 })
 
+it('toggles the installation-provided Claude Code bundle without installing a profile dependency', async () => {
+  const { ctx, dir, manager, bundle, profile } = await fixture()
+  const name = '@deepseek-ai/dsh-subagent-claude-code'
+  const version = getDshRuntimeVersion()
+  bundle(name, [{ id: 'claude-probe', name: './plugin.mjs', config: { service: 'claudeProbe' } }], profile.home)
+  const path = join(profile.home, 'node_modules', name, 'package.json')
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), version }))
+  writeFileSync(profile.installAnchor, JSON.stringify({ name: 'installation', dependencies: { [name]: version } }))
+  const pnpm = vi.spyOn(operations, 'runProfilePnpm')
+  onTestFinished(() => { pnpm.mockRestore() })
+  const entries = (await manager.listBundles()).filter(entry => entry.name === name)
+  expect(entries).toHaveLength(1)
+  expect(entries[0]).toMatchObject({ version, official: true, availability: 'installation', enabled: false, installed: false, optional: true, removable: false })
+  expect(entries[0]?.installTarget).toBeUndefined()
+  expect(ctx.get('claudeProbe')).toBeUndefined()
+  expect(await manager.setBundleEnabled(name, true)).toMatchObject({ application: 'applied' })
+  expect(ctx.get('claudeProbe')).toBe(true)
+  expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toContain(name)
+  expect(readProfileManifest('test', dir).dependencies?.[name]).toBeUndefined()
+  expect(await manager.setBundleEnabled(name, false)).toMatchObject({ application: 'applied' })
+  expect(ctx.get('claudeProbe')).toBeUndefined()
+  expect(readProfileManifest('test', dir).dsh?.profile?.bundles).not.toContain(name)
+  expect(pnpm).not.toHaveBeenCalled()
+})
+
 it('distinguishes an unreadable profile dependency from an absent catalog selection', async () => {
   const { manager, dir, profile } = await fixture()
   const name = OFFICIAL_ON_DEMAND_CATALOG[0]!.packageName
@@ -1636,10 +1661,12 @@ it('keeps a broken installation-carried catalog entry visible with offline metad
   const broken = join(profile.home, 'node_modules', entry.packageName)
   mkdirSync(broken, { recursive: true })
   writeFileSync(join(broken, 'package.json'), '{')
-  expect((await manager.listBundles()).find(bundle => bundle.name === entry.packageName)).toMatchObject({
-    official: true, availability: 'missing', enabled: false, installed: false, optional: false, removable: false,
-    meta: entry.meta, installTarget: { version: getDshRuntimeVersion() }, error: { code: 'operation-error' },
+  const listed = (await manager.listBundles()).find(bundle => bundle.name === entry.packageName)
+  expect(listed).toMatchObject({
+    official: true, availability: 'missing', enabled: false, installed: false, optional: true, removable: false,
+    meta: entry.meta, error: { code: 'operation-error' },
   })
+  expect(listed?.installTarget).toBeUndefined()
 })
 
 

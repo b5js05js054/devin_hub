@@ -81,7 +81,7 @@ async function run(instance: LspInstance, operation: LspProviderQuery['operation
 }
 
 /** Build an instance whose "server" is an inline node script (for teardown-escalation control). */
-function scriptInstance(script: string, overrides: Partial<InstanceSpec> = {}): LspInstance {
+function scriptInstance(script: string, overrides: Partial<InstanceSpec> = {}, writer?: ConnectionWriter): LspInstance {
   const instance = new LspInstance({
     command: process.execPath,
     args: ['-e', script],
@@ -95,7 +95,7 @@ function scriptInstance(script: string, overrides: Partial<InstanceSpec> = {}): 
     shutdownTimeoutMs: 150,
     killGraceMs: 150,
     ...overrides,
-  }, spawnSubprocess)
+  }, spawnSubprocess, writer)
   live.push(instance)
   return instance
 }
@@ -135,6 +135,57 @@ describe('LspInstance server-request handling', () => {
   })
 })
 
+describe('LspInstance workspace navigation', () => {
+  const range = { start: { line: 1, character: 2 }, end: { line: 1, character: 3 } }
+  const item = { name: 'one', kind: 12, uri: 'file:///a.ts', range, selectionRange: range, data: { key: 'first' } }
+  const second = { ...item, name: 'two', data: { key: 'second' } }
+  const caps = JSON.stringify({ callHierarchyProvider: {} })
+
+  it('follows every original prepared item before closing the source document', async () => {
+    const frames: { method: string; params: unknown }[] = []
+    const instance = makeInstance({
+      LSP_FAKE_CAPS: caps, LSP_FAKE_PREPARED: JSON.stringify([item, second]),
+      LSP_FAKE_OUTGOING: JSON.stringify([{ to: item, fromRanges: [] }]),
+    }, {}, (stdin, frame, done) => {
+      frames.push(frame as { method: string; params: unknown })
+      stdin.write(encodeMessage(frame), done)
+    })
+    await expect(run(instance, 'outgoingCalls')).resolves.toMatchObject({ calls: [{ from: { name: 'one' } }, { from: { name: 'two' } }] })
+    expect(frames.map(frame => frame.method)).toEqual([
+      'initialize', 'initialized', 'textDocument/didOpen', 'textDocument/prepareCallHierarchy',
+      'callHierarchy/outgoingCalls', 'callHierarchy/outgoingCalls', 'textDocument/didClose',
+    ])
+    expect(frames.slice(4, 6).map(frame => frame.params)).toEqual([{ item }, { item: second }])
+  })
+
+  it('cancels the pending follow-up request by its own id', async () => {
+    const controller = new AbortController()
+    const followup = Promise.withResolvers<number>()
+    const canceledIds: number[] = []
+    const instance = makeInstance({ LSP_FAKE_CAPS: caps, LSP_FAKE_PREPARED: JSON.stringify([item]), LSP_FAKE_HANG_METHOD: 'callHierarchy/incomingCalls' }, {}, (stdin, frame, done) => {
+      const sent = frame as { method: string; id: number; params: { id: number } }
+      stdin.write(encodeMessage(frame), done)
+      if (sent.method === 'callHierarchy/incomingCalls') followup.resolve(sent.id)
+      if (sent.method === '$/cancelRequest') canceledIds.push(sent.params.id)
+    })
+    const pending = run(instance, 'incomingCalls', controller.signal)
+    const followupId = await followup.promise
+    controller.abort(new Error('stop checking callers'))
+    await expect(pending).rejects.toThrow('stop checking callers')
+    expect(canceledIds).toEqual([followupId])
+    expect(instance.dead).toBe(true)
+  })
+
+  it('names each unsupported workspace operation', async () => {
+    const instance = makeInstance()
+    for (const operation of ['workspaceSymbol', 'incomingCalls', 'outgoingCalls'] as const) {
+      await expect(run(instance, operation)).rejects.toMatchObject({
+        code: 'LSP_UNSUPPORTED_OPERATION', message: `server does not support ${operation}`,
+      })
+    }
+  })
+})
+
 describe('LspInstance query and abort', () => {
   it('sends includeDeclaration for references', async () => {
     const instance = makeInstance({ LSP_FAKE_REFS: JSON.stringify([JSON.parse(locJson())]) })
@@ -149,11 +200,11 @@ describe('LspInstance query and abort', () => {
   })
 
   it('cancels an in-flight request on abort and rejects', async () => {
-    const instance = makeInstance({ LSP_FAKE_HANG: '1' })
+    const { writer, written } = observeRequest('textDocument/definition')
+    const instance = makeInstance({ LSP_FAKE_HANG: '1' }, {}, writer)
     const controller = new AbortController()
-    // Warm the instance first so the abort lands during the hanging request, not during startup.
     const pending = run(instance, 'goToDefinition', controller.signal)
-    await new Promise<void>(resolve => setTimeout(resolve, 300))
+    await Promise.race([written, pending])
     controller.abort(new Error('mid-flight'))
     await expect(pending).rejects.toThrow(/mid-flight/)
   })
@@ -161,10 +212,11 @@ describe('LspInstance query and abort', () => {
   it('terminates the instance when the server ignores $/cancelRequest past the grace', async () => {
     // The hang server never honors cancellation, so after the bounded grace the instance must be torn
     // down (its process closed) rather than left with an active request.
-    const instance = makeInstance({ LSP_FAKE_HANG: '1' }, { killGraceMs: 100 })
+    const { writer, written } = observeRequest('textDocument/definition')
+    const instance = makeInstance({ LSP_FAKE_HANG: '1' }, { killGraceMs: 100 }, writer)
     const controller = new AbortController()
     const pending = run(instance, 'goToDefinition', controller.signal)
-    await new Promise<void>(resolve => setTimeout(resolve, 300))
+    await Promise.race([written, pending])
     controller.abort(new Error('mid-flight'))
     await expect(pending).rejects.toThrow(/mid-flight/)
     expect(instance.dead).toBe(true)
@@ -182,10 +234,11 @@ describe('LspInstance query and abort', () => {
       + 'else if(m.method==="shutdown")process.stdout.write(fr({id:m.id,result:null}));'
       + 'else if(m.method==="exit")process.exit(0);'
       + '}});'
-    const instance = scriptInstance(script, { killGraceMs: 2_000 })
+    const { writer, written } = observeRequest('textDocument/definition')
+    const instance = scriptInstance(script, { killGraceMs: 2_000 }, writer)
     const controller = new AbortController()
     const pending = run(instance, 'goToDefinition', controller.signal)
-    await new Promise<void>(resolve => setTimeout(resolve, 300))
+    await Promise.race([written, pending])
     controller.abort(new Error('mid-flight'))
     await expect(pending).rejects.toThrow(/mid-flight/)
     // The server acknowledged cancellation within grace, so the instance was not force-killed.
@@ -394,6 +447,18 @@ async function waitForProcessExit(pid: number, timeoutMs = 3_000): Promise<void>
     if (Date.now() - started > timeoutMs) throw new Error(`process ${pid} did not exit`)
     await new Promise<void>(resolve => setTimeout(resolve, 10))
   }
+}
+
+/** Signal after the selected request was written so cancellation exercises the pending RPC. */
+function observeRequest(method: string): { writer: ConnectionWriter; written: Promise<undefined> } {
+  const written = Promise.withResolvers<undefined>()
+  const writer: ConnectionWriter = (stdin, message, done) => {
+    stdin.write(encodeMessage(message), (error) => {
+      done(error)
+      if (!error && (message as { method?: string }).method === method) written.resolve(undefined)
+    })
+  }
+  return { writer, written: written.promise }
 }
 
 /** Write normally except for one method whose callback receives a deterministic transport error. */

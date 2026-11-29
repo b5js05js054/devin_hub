@@ -6,10 +6,12 @@
  */
 
 import type {
+  LspCall,
   LspDiagnostic,
   LspSymbol,
   LspHover,
   LspLocation,
+  LspLocatedSymbol,
   LspOperation,
   LspRange,
 } from '@deepseek-ai/dsh-lsp'
@@ -27,7 +29,7 @@ import type {
 } from './protocol.ts'
 
 /**
- * The `textDocument/*` request method for each LSP operation.
+ * The LSP request method for each operation.
  * @param operation - the LSP operation to map.
  * @returns the LSP request method name.
  */
@@ -37,6 +39,9 @@ export function requestMethod(operation: LspOperation): string {
     case 'findReferences': return 'textDocument/references'
     case 'goToImplementation': return 'textDocument/implementation'
     case 'hover': return 'textDocument/hover'
+    case 'incomingCalls': return 'callHierarchy/incomingCalls'
+    case 'outgoingCalls': return 'callHierarchy/outgoingCalls'
+    case 'workspaceSymbol': return 'workspace/symbol'
     case 'documentSymbol': return 'textDocument/documentSymbol'
     case 'diagnostics': return 'textDocument/diagnostic'
     /* v8 ignore next -- exhaustive over the closed LspOperation union; unreachable. */
@@ -51,6 +56,9 @@ function capabilityValue(capabilities: WireServerCapabilities, operation: LspOpe
     case 'findReferences': return capabilities.referencesProvider
     case 'goToImplementation': return capabilities.implementationProvider
     case 'hover': return capabilities.hoverProvider
+    case 'incomingCalls':
+    case 'outgoingCalls': return capabilities.callHierarchyProvider
+    case 'workspaceSymbol': return capabilities.workspaceSymbolProvider
     case 'documentSymbol': return capabilities.documentSymbolProvider
     case 'diagnostics': return capabilities.diagnosticProvider
     /* v8 ignore next -- exhaustive over the closed LspOperation union; unreachable. */
@@ -204,6 +212,68 @@ const SYMBOL_KINDS = [
   'Interface', 'Function', 'Variable', 'Constant', 'String', 'Number', 'Boolean', 'Array', 'Object', 'Key',
   'Null', 'EnumMember', 'Struct', 'Event', 'Operator', 'TypeParameter',
 ] as const
+
+/**
+ * Extract named locations from a workspace symbol response with resolved ranges.
+ * @param payload - the `workspace/symbol` result from a server advertising this capability.
+ * @returns named locations, empty for `null` or an empty array.
+ */
+export function normalizeWorkspaceSymbols(payload: unknown): LspLocatedSymbol[] {
+  if (payload === null) return []
+  if (!Array.isArray(payload)) throw malformedResponse('workspace/symbol result was not an array')
+  return payload.map((item: unknown) => {
+    const symbol = item as Record<string, unknown> | null
+    const location = symbol?.location as Partial<WireLocation> | undefined
+    if (typeof symbol?.name !== 'string' || typeof symbol.kind !== 'number' ||
+        typeof location?.uri !== 'string' || !isRange(location.range)) {
+      throw malformedResponse('workspace/symbol entry requires a name, kind, URI and range')
+    }
+    return { name: symbol.name, kind: SYMBOL_KINDS[symbol.kind - 1] ?? 'Unknown', uri: location.uri, range: toRange(location.range) }
+  })
+}
+
+function hierarchySymbol(item: unknown, method: string): LspLocatedSymbol {
+  const record = item as Record<string, unknown> | null
+  if (typeof record?.name !== 'string' || typeof record.kind !== 'number' || typeof record.uri !== 'string' ||
+      !isRange(record.range) || !isRange(record.selectionRange)) {
+    throw malformedResponse(`${method} requires call hierarchy items with a name, kind, URI, range and selectionRange`)
+  }
+  return { name: record.name, kind: SYMBOL_KINDS[record.kind - 1] ?? 'Unknown', uri: record.uri, range: toRange(record.selectionRange) }
+}
+
+/**
+ * Validate each selected symbol and retain the complete item for server follow-up requests.
+ * @param payload - the server's `textDocument/prepareCallHierarchy` result.
+ * @returns the selected symbols and their original items, including opaque server data needed for follow-up requests.
+ */
+export function preparedHierarchyItems(payload: unknown): { item: unknown; symbol: LspLocatedSymbol }[] {
+  if (payload === null) return []
+  if (!Array.isArray(payload)) throw malformedResponse('textDocument/prepareCallHierarchy result was not an array')
+  return payload.map((item: unknown) => ({ item, symbol: hierarchySymbol(item, 'textDocument/prepareCallHierarchy') }))
+}
+
+/**
+ * Normalize both hierarchy directions to caller-to-callee edges in server order.
+ * @param operation - which side of the selected symbol the server was asked for.
+ * @param selected - the symbol returned by preparation.
+ * @param payload - the server's incoming or outgoing calls for that symbol.
+ * @returns direct caller-to-callee relationships with call sites in the caller document.
+ */
+export function normalizeCalls(operation: 'incomingCalls' | 'outgoingCalls', selected: LspLocatedSymbol, payload: unknown): LspCall[] {
+  if (payload === null) return []
+  const method = requestMethod(operation)
+  if (!Array.isArray(payload)) throw malformedResponse(`${method} result was not an array`)
+  return payload.map((item: unknown) => {
+    const call = item as Record<string, unknown> | null
+    if (!Array.isArray(call?.fromRanges) || !call.fromRanges.every(isRange)) {
+      throw malformedResponse(`${method} requires valid call site ranges in fromRanges`)
+    }
+    const fromRanges = call.fromRanges.map(toRange)
+    return operation === 'incomingCalls'
+      ? { from: hierarchySymbol(call.from, method), to: selected, fromRanges }
+      : { from: selected, to: hierarchySymbol(call.to, method), fromRanges }
+  })
+}
 
 /** Normalize a `textDocument/documentSymbol` result (`DocumentSymbol[]` or `SymbolInformation[]`) to a flat, depth-annotated outline. */
 export function normalizeDocumentSymbols(payload: unknown): LspSymbol[] {

@@ -30,7 +30,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-bash-persistent` | `bash` | `ctx.workingDirectory`, `ctx.tools`, `ctx.terminals`, `an owning Agent at execution time` | `tool/call`, `PTY shell state`, `tool/result` | - | One owner-isolated persistent bash tool; deployment composition supplies the PTY backend and may override the model-facing environment description. |
 | `@deepseek-ai/dsh-tool-pwsh-persistent` | `pwsh` | `ctx.workingDirectory`, `ctx.tools`, `ctx.terminals`, `an owning Agent at execution time` | `tool/call`, `PTY shell state`, `tool/result` | - | One owner-isolated persistent pwsh tool, the Windows counterpart of the persistent bash tool; deployment composition supplies a pwsh-dialect PTY backend and may override the model-facing environment description. |
 | `@deepseek-ai/dsh-tool-str-replace-editor` | `str_replace_editor` | `ctx.tools`, `ctx.fs` | `tool/call`, `fs/observed after view presence/absence, edit absence, or successful mutation`, `tool/result` | - | Standalone view/create/unique literal replace/line insert tool over the filesystem seam; it composes with any shell or terminal API. |
-| `@deepseek-ai/dsh-tool-fs` | `edit`, `read`, `read_image`, `write` | `ctx.workingDirectory`, `ctx.tools`, `ctx.fs`, `ctx.systemPrompt`, `ctx.attachments (image-tool registration)`, `ctx.llm + an image-capable route (image-tool execution)` | `tool/call`, `fs/write-intent or fs/edit-intent for mutations`, `fs/observed after read presence/absence or successful file operation`, `durable attachment (read_image)`, `tool/result` | - | The read-before-write/edit policy is added by `@deepseek-ai/dsh-fs-observation-policy` (an `fs/*` event-gate plugin, no schema change); a deployment that loads these tools is expected to also load it. The image tool is not registered without `ctx.attachments`; its schema is route-independent, and execution refuses unless the exact routed model declares image input. |
+| `@deepseek-ai/dsh-tool-fs` | `edit`, `notebook_edit`, `read`, `read_image`, `write` | `ctx.workingDirectory`, `ctx.tools`, `ctx.fs`, `ctx.systemPrompt`, `ctx.attachments (image-tool registration)`, `ctx.llm + an image-capable route (image-tool execution)` | `tool/call`, `fs/write-intent or fs/edit-intent for mutations`, `fs/observed after read presence/absence or successful file operation`, `durable attachment (read_image)`, `tool/result` | - | The read-before-write/edit policy is added by `@deepseek-ai/dsh-fs-observation-policy` (an `fs/*` event-gate plugin, no schema change); a deployment that loads these tools is expected to also load it. The image tool is not registered without `ctx.attachments`; its schema is route-independent, and execution refuses unless the exact routed model declares image input. |
 | `@deepseek-ai/dsh-tool-fs-search` | `glob`, `grep` | `ctx.workingDirectory`, `ctx.tools`, `ctx.subprocess`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | glob and grep are unconditional discovery tools that spawn the packaged ripgrep binary (`@vscode/ripgrep`) through ctx.subprocess as ordinary foreground calls (never background jobs) — no host `rg` install and no shell layer. The catalog uses `sampleOverCapGlobResults: true`; deployments must choose that behavior explicitly. Capped results save the complete formatted list through the optional ctx.spillStore backend; returned locators are follow-up-readable/searchable when the backend exposes local paths in co-located deployments. |
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`, `terminal_list`, `terminal_open`, `terminal_read`, `terminal_send`, `terminal_signal` | `ctx.workingDirectory`, `ctx.tools`, `ctx.terminals`, `ctx.systemPrompt`, `ctx.jobs at call time for run_in_background` | `tool/call`, `tool/result` | - | The six terminal tools are opt-in and complement one-shot shell/filesystem tools. `terminal_send(run_in_background: true)` registers with `ctx.jobs`; TUI, named key sequences, BEL, resize, auto-start, and cross-agent sharing are absent from the schema. |
 | `@deepseek-ai/dsh-tool-goal` | `create_goal`, `get_goal`, `update_goal` | `ctx.tools`, `ctx.agents`, `ctx.goals`, `ctx.systemPrompt`, `a calling Agent in an authorized open turn` | `tool/call`, `goal/change for mutations`, `tool/result` | - | create, edit, pause, and resume require direct-human root authority; complete and blocked also accept the exact current goal round. The default blocked lower bound is three admitted rounds. |
@@ -1097,6 +1097,57 @@ Edit an existing UTF-8 text file by replacing literal text.
 
 Source: [`packages/fs/tool-fs/src/index.ts`](../packages/fs/tool-fs/src/index.ts)
 
+### `notebook_edit`
+
+Edit one code or Markdown cell in a Jupyter v4 .ipynb file. Read the notebook first. Replacing code clears its outputs and execution count. Cells are never executed.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "file_path": {
+      "type": "string",
+      "description": "Path to the existing .ipynb file."
+    },
+    "edit_mode": {
+      "type": "string",
+      "description": "Operation on the selected cell or insertion position.",
+      "enum": [
+        "insert",
+        "replace",
+        "delete"
+      ]
+    },
+    "cell_id": {
+      "type": "string",
+      "description": "Existing cell id. Supply exactly one of cell_id or cell_index. Insert places the new cell before this id."
+    },
+    "cell_index": {
+      "type": "integer",
+      "description": "Zero-based cell index. Insert at index 0 to prepend or at the cell count to append."
+    },
+    "cell_type": {
+      "type": "string",
+      "description": "Required for insert. Replace defaults to the existing type. Omit for delete.",
+      "enum": [
+        "code",
+        "markdown"
+      ]
+    },
+    "new_source": {
+      "type": "string",
+      "description": "Full cell source for insert or replace, including any newlines. An empty string creates an empty source. Omit for delete."
+    }
+  },
+  "required": [
+    "file_path",
+    "edit_mode"
+  ]
+}
+```
+
+Source: [`packages/fs/tool-fs/src/index.ts`](../packages/fs/tool-fs/src/index.ts)
+
 ### `read`
 
 Read a UTF-8 text file and return line-numbered content.
@@ -1824,7 +1875,7 @@ A preset or Agent scope mounts this package; the preset decides which agents rec
 
 ### `lsp`
 
-Query a language server for precise code navigation. operation is one of goToDefinition, findReferences, goToImplementation, hover, documentSymbol, diagnostics. line and character are one-based UTF-16 cursor coordinates, required except for documentSymbol and diagnostics, which take only file_path. findReferences includes the declaration.
+Query a language server for precise code navigation. Use one-based UTF-16 cursor positions for definitions, references, implementations, hover, callers (incomingCalls) and callees (outgoingCalls). documentSymbol and diagnostics take only file_path. workspaceSymbol searches the project containing file_path for a symbol name. findReferences includes the declaration.
 
 ```json
 {
@@ -1832,27 +1883,34 @@ Query a language server for precise code navigation. operation is one of goToDef
   "properties": {
     "operation": {
       "type": "string",
-      "description": "goToDefinition, findReferences, goToImplementation, hover, documentSymbol (file outline), or diagnostics (errors and warnings in the file).",
+      "description": "Choose a code-navigation operation, documentSymbol for the file outline, diagnostics for errors and warnings, or workspaceSymbol for project symbols.",
       "enum": [
         "goToDefinition",
         "findReferences",
         "goToImplementation",
         "hover",
         "documentSymbol",
-        "diagnostics"
+        "diagnostics",
+        "workspaceSymbol",
+        "incomingCalls",
+        "outgoingCalls"
       ]
     },
     "file_path": {
       "type": "string",
       "description": "The source file to query, relative to the workspace or absolute."
     },
+    "query": {
+      "type": "string",
+      "description": "Symbol name or search text for workspaceSymbol. Omit or pass an empty string to list symbols."
+    },
     "line": {
       "type": "number",
-      "description": "One-based line of the cursor. Required except for documentSymbol and diagnostics."
+      "description": "One-based line of the cursor. Optional for documentSymbol, diagnostics and workspaceSymbol."
     },
     "character": {
       "type": "number",
-      "description": "One-based UTF-16 column of the cursor. Required except for documentSymbol and diagnostics."
+      "description": "One-based UTF-16 column of the cursor. Optional for documentSymbol, diagnostics and workspaceSymbol."
     }
   },
   "required": [

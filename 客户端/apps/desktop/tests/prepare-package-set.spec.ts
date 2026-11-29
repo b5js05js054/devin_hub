@@ -37,13 +37,32 @@ describe('desktop package-set selection', () => {
       ['@deepseek-ai/platform-package', packed('@deepseek-ai/platform-package')],
       ['@deepseek-ai/unused', packed('@deepseek-ai/unused')],
     ])
-    expect(selectDesktopPackageClosure(available).map(entry => entry.manifest.name)).toEqual([
+    expect(selectDesktopPackageClosure(available, 'darwin').map(entry => entry.manifest.name)).toEqual([
       '@deepseek-ai/cordis',
       '@deepseek-ai/dsh',
       '@deepseek-ai/dsh-base',
       '@deepseek-ai/dsh-desktop-host',
       '@deepseek-ai/platform-package',
     ])
+  })
+
+  it('ships the local Claude Code bundle and its internal dependencies only on Windows', () => {
+    const name = '@deepseek-ai/dsh-subagent-claude-code'
+    const tool = '@deepseek-ai/dsh-tool-subagent'
+    const available = new Map([
+      ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh')],
+      ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host')],
+      [name, packed(name, { dependencies: { [tool]: '1.0.0', '@anthropic-ai/claude-agent-sdk': '0.3.263' } })],
+      [tool, packed(tool)],
+    ])
+    const selected = (platform: NodeJS.Platform) => selectDesktopPackageClosure(available, platform).map(pkg => pkg.manifest.name)
+    expect(selected('win32')).toContain(name)
+    expect(selected('win32')).toContain(tool)
+    expect(selected('darwin')).not.toContain(name)
+    available.delete(name)
+    expect(() => selected('win32')).toThrow(name)
+    available.set(name, packed(name, { version: '0.9.0' }))
+    expect(() => selected('win32')).toThrow(/0\.9\.0.*1\.0\.0/u)
   })
 
   it.each([
@@ -57,10 +76,10 @@ describe('desktop package-set selection', () => {
         dependencies: { '@deepseek-ai/dsh': '^1.0.0' },
       })],
     ])
-    expect(() => selectDesktopPackageClosure(available)).toThrow(/unpacked package/u)
+    expect(() => selectDesktopPackageClosure(available, 'darwin')).toThrow(/unpacked package/u)
     expect(() => selectDesktopPackageClosure(new Map([
       ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh')],
-    ]))).toThrow(/omit @deepseek-ai\/dsh-desktop-host/u)
+    ]), 'darwin')).toThrow(/omit @deepseek-ai\/dsh-desktop-host/u)
   })
 
   it('leaves independently published Office packages to npm resolution', () => {
@@ -73,7 +92,7 @@ describe('desktop package-set selection', () => {
       })],
       ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host')],
     ])
-    expect(selectDesktopPackageClosure(available).map(entry => entry.manifest.name)).toEqual([
+    expect(selectDesktopPackageClosure(available, 'darwin').map(entry => entry.manifest.name)).toEqual([
       '@deepseek-ai/dsh', '@deepseek-ai/dsh-desktop-host',
     ])
   })

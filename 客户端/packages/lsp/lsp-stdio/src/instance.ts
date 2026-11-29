@@ -9,22 +9,26 @@
 
 import { LspError } from '@deepseek-ai/dsh-lsp'
 import type {
-  LspOperation,
+  LspCall,
   LspProviderQuery,
   LspQueryResult,
 } from '@deepseek-ai/dsh-lsp'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { deadline } from '@deepseek-ai/dsh-timeout'
-import { abortable, abortError } from './abort.ts'
+import { abortable, abortError, throwIfAborted } from './abort.ts'
 import { LspConnection } from './connection.ts'
 import type { ConnectionSpawner, ConnectionSpec, ConnectionWriter } from './connection.ts'
 import type { HostSource } from './host.ts'
 import type { WireInitializeResult, WireServerCapabilities } from './protocol.ts'
 import {
   negotiatePositionEncoding,
+  normalizeCalls,
   normalizeDiagnostics,
   normalizeDocumentSymbols,
   normalizeHover,
   normalizeLocations,
+  normalizeWorkspaceSymbols,
+  preparedHierarchyItems,
   requestMethod,
   supportsOperation,
   supportsTransientOpen,
@@ -168,8 +172,7 @@ export class LspInstance {
         throw error
       }
       opened = true
-      const payload = await this.sendRequest(request.operation, uri, request.position, signal)
-      return this.normalize(request.operation, payload)
+      return await this.queryOpenDocument(request, uri, signal)
     } finally {
       // A disposed or closed instance (e.g. an aborted request whose server ignored
       // `$/cancelRequest`) is already tearing down; sending didClose would race that teardown and let
@@ -186,23 +189,47 @@ export class LspInstance {
     }
   }
 
-  private async sendRequest(
-    operation: LspOperation,
-    uri: string,
-    position: LspProviderQuery['position'],
-    signal?: AbortSignal,
-  ): Promise<unknown> {
-    const params = operation === 'documentSymbol' || operation === 'diagnostics'
-      ? { textDocument: { uri } }
-      : {
-        textDocument: { uri },
-        position: { line: position.line, character: position.character },
-        // findReferences always includes declarations: the caller gets no flag and impact analysis
-        // never omits the defining site.
-        ...(operation === 'findReferences' ? { context: { includeDeclaration: true } } : {}),
+  private async queryOpenDocument(request: LspProviderQuery, uri: string, signal?: AbortSignal): Promise<LspQueryResult> {
+    const { operation, position } = request
+    const textDocument = { uri }
+    const method = requestMethod(operation)
+    const resolvedWorkspaceUri = this.spec.workspaceUri
+    switch (operation) {
+      case 'incomingCalls':
+      case 'outgoingCalls': {
+        const prepared = await this.sendRequest('textDocument/prepareCallHierarchy', { textDocument, position }, signal)
+        const calls: LspCall[] = []
+        for (const { item, symbol } of preparedHierarchyItems(prepared)) {
+          const payload = await this.sendRequest(method, { item }, signal)
+          for (const call of normalizeCalls(operation, symbol, payload)) calls.push(call)
+        }
+        return { kind: 'calls', calls, resolvedWorkspaceUri }
       }
+      case 'workspaceSymbol': {
+        const payload = await this.sendRequest(method, { query: request.query ?? '' }, signal)
+        return { kind: 'workspaceSymbols', symbols: normalizeWorkspaceSymbols(payload), resolvedWorkspaceUri }
+      }
+      case 'documentSymbol':
+        return { kind: 'symbols', symbols: normalizeDocumentSymbols(await this.sendRequest(method, { textDocument }, signal)) }
+      case 'diagnostics':
+        return { kind: 'diagnostics', diagnostics: normalizeDiagnostics(await this.sendRequest(method, { textDocument }, signal)) }
+      case 'hover':
+        return { kind: 'hover', hover: normalizeHover(await this.sendRequest(method, { textDocument, position }, signal)) }
+      case 'goToDefinition':
+      case 'goToImplementation':
+      case 'findReferences': {
+        const params = { textDocument, position, ...operation === 'findReferences' ? { context: { includeDeclaration: true } } : {} }
+        return { kind: 'locations', locations: normalizeLocations(await this.sendRequest(method, params, signal)), resolvedWorkspaceUri }
+      }
+      /* v8 ignore next -- exhaustive over LspOperation. */
+      default: return assertNever(operation, 'queryOpenDocument')
+    }
+  }
+
+  private async sendRequest(method: string, params: object, signal?: AbortSignal): Promise<unknown> {
+    throwIfAborted(signal)
     const requestId = this.connection.peekNextId()
-    const send = this.connection.request(requestMethod(operation), params)
+    const send = this.connection.request(method, params)
     if (signal === undefined) return send
     return this.raceAbort(send, requestId, signal)
   }
@@ -237,17 +264,6 @@ export class LspInstance {
       }
       throw error
     }
-  }
-
-  private normalize(operation: LspOperation, payload: unknown): LspQueryResult {
-    if (operation === 'hover') {
-      return { kind: 'hover', hover: normalizeHover(payload) }
-    }
-    if (operation === 'documentSymbol') return { kind: 'symbols', symbols: normalizeDocumentSymbols(payload) }
-    if (operation === 'diagnostics') return { kind: 'diagnostics', diagnostics: normalizeDiagnostics(payload) }
-    // The filesystem provider owns URI syntax for the execution platform, which may differ from the
-    // harness host. Preserve that coordinate through rendering instead of reparsing `spec.cwd` there.
-    return { kind: 'locations', locations: normalizeLocations(payload), resolvedWorkspaceUri: this.spec.workspaceUri }
   }
 
   private answerServerRequest(method: string, params: unknown): Promise<unknown> {
@@ -345,7 +361,7 @@ function markSettled(): boolean {
  */
 const CLIENT_CAPABILITIES = {
   general: { positionEncodings: ['utf-16'] },
-  workspace: { workspaceFolders: true, configuration: true },
+  workspace: { workspaceFolders: true, configuration: true, symbol: { dynamicRegistration: false } },
   textDocument: {
     synchronization: { dynamicRegistration: false },
     hover: { contentFormat: ['markdown', 'plaintext'] },
@@ -354,5 +370,6 @@ const CLIENT_CAPABILITIES = {
     references: {},
     documentSymbol: { hierarchicalDocumentSymbolSupport: true },
     diagnostic: { dynamicRegistration: false },
+    callHierarchy: { dynamicRegistration: false },
   },
 } as const

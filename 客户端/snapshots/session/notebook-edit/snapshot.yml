@@ -1,0 +1,10 @@
+version: 1
+scenario: notebook-edit
+profile: headless
+composition: default
+recording: authored
+header:
+  class: notebook-edit
+  pin: true
+workspace:
+  final: true

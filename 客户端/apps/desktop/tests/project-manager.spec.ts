@@ -4,8 +4,10 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveDesktopPaths } from '../src/paths.ts'
 import { DesktopProjectManager } from '../src/project-manager.ts'
-import { readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
-import { runtimeFixture } from './runtime-fixture.ts'
+import { loadProfileDirectory, readProfileManifest, readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
+import { runtimeFixture, writePackage } from './runtime-fixture.ts'
+import { desktopReleasePackages } from '../src/core-package-set.ts'
+import { writeDesktopRuntime } from '../src/runtime-tree.ts'
 
 const roots: string[] = []
 function temporaryRoot(): string {
@@ -225,6 +227,33 @@ describe('desktop external plugin profile', () => {
     expect(plugins(next)).toEqual(plugins(manager))
     expect(readFileSync(join(manager.paths.profile, 'cordis.patch.yml'), 'utf8')).toBe('[]\n')
     expect(readFileSync(join(manager.paths.profile, 'node_modules/plugin/bundle.yml'), 'utf8')).toBe('[]\n')
+  })
+
+  it.each([false, true])('keeps the existing Claude Code selection (%s) when Windows begins supplying the bundle', async (enabled) => {
+    const { root, manager } = setup()
+    await manager.applyRelease()
+    const name = '@deepseek-ai/dsh-subagent-claude-code'
+    const dir = manager.paths.profile
+    const manifest = readProfileManifest('dsh', dir)
+    if (enabled) {
+      manifest.dsh!.profile!.bundles!.push(name)
+      manifest.dependencies = { ...manifest.dependencies, [name]: '1.0.0' }
+      const previous = writePackage(join(dir, 'node_modules'), name, { dsh: { bundle: { patch: 'bundle.yml' } } })
+      writeFileSync(join(previous, 'bundle.yml'), '[]\n')
+      writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+    }
+    const before = readFileSync(join(dir, 'package.json'), 'utf8')
+    const dsh = join(root, 'upgraded', 'dsh')
+    const { release, sharedPackages } = runtimeFixture(dsh, '1.1.0')
+    const supplied = writePackage(join(dsh, 'node_modules'), name, { version: release.version, dsh: { bundle: { patch: 'bundle.yml' } } })
+    writeFileSync(join(supplied, 'bundle.yml'), '[]\n')
+    const anchor = join(dsh, 'package.json')
+    writeFileSync(anchor, JSON.stringify({ dependencies: Object.fromEntries(desktopReleasePackages('win32').map(pkg => [pkg, release.version])) }))
+    writeDesktopRuntime(dsh, release, [...sharedPackages.map(pkg => pkg.name), name])
+    await new DesktopProjectManager(manager.paths, { dsh }).applyRelease()
+    expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(before)
+    const selected = loadProfileDirectory('dsh', dir, anchor).layers.find(layer => layer.packageName === name)
+    expect(selected?.packageDir).toBe(enabled ? supplied : undefined)
   })
 
   it('preserves plugin files without running pnpm when bundled Node changes', async () => {

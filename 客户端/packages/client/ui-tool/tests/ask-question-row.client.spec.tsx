@@ -412,10 +412,14 @@ describe('AskQuestionRow', () => {
       header: 'Goal',
       detail: 'Pick the closest match.',
       multi_select: false,
+      multiSelect: true,
       options: [{ label: 'Develop a feature', description: 'New behavior' }, { label: 'Fix a bug' }],
+    }, {
+      id: 'targets', question: 'Which targets?', multiSelect: true,
+      options: [{ label: 'Tests' }, { label: 'Docs' }],
     }] })
     const reviewPanel = vi.fn(() => true)
-    const batch = [{ id: 'goal', selected: ['Fix a bug'] }]
+    const batch = [{ id: 'goal', selected: ['Fix a bug'] }, { id: 'targets', selected: ['Tests', 'Docs'] }]
     render(<AskQuestionRow {...rowProps(
       resultNode(args, answers(batch)),
       { settled: { c1: batch }, reviewPanel },
@@ -430,6 +434,9 @@ describe('AskQuestionRow', () => {
         detail: 'Pick the closest match.',
         multiSelect: false,
         options: [{ label: 'Develop a feature', description: 'New behavior' }, { label: 'Fix a bug' }],
+      }, {
+        id: 'targets', question: 'Which targets?', multiSelect: true,
+        options: [{ label: 'Tests' }, { label: 'Docs' }],
       }],
       answers: batch,
     })
@@ -551,6 +558,8 @@ describe('AskQuestionRow', () => {
     { label: 'non-string question id', args: '{"questions":[{"id":1,"question":"Q"}]}' },
     { label: 'non-string question text', args: '{"questions":[{"id":"a","question":1}]}' },
     { label: 'duplicate question ids', args: '{"questions":[{"id":"a","question":"Q1"},{"id":"a","question":"Q2"}]}' },
+    { label: 'a non-boolean selection flag', args: '{"questions":[{"id":"a","question":"Select all that apply","multiSelect":"true"}]}' },
+    { label: 'a malformed canonical selection flag', args: '{"questions":[{"id":"a","question":"Q","multi_select":null,"multiSelect":true}]}' },
     { label: 'different question count', args: '{"questions":[]}' },
   ])('keeps raw details when answer pairing sees $label', ({ args }) => {
     const view = render(<AskQuestionRow {...rowProps(resultNode(args, answers([

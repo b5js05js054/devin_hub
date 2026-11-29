@@ -3,7 +3,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { TIMED_WAIT_PARAMETER } from '@deepseek-ai/dsh-user-questions'
 import type {
   AskUserQuestionAnswer, AskUserQuestionRequestEvent,
@@ -47,6 +47,7 @@ interface ToolQuestion {
   readonly header?: string
   readonly options?: { readonly label: string; readonly description?: string }[]
   readonly multi_select?: boolean
+  readonly multiSelect?: unknown
 }
 
 interface ToolAnswerResult {
@@ -62,19 +63,26 @@ interface ToolAnswerResult {
  * @param questions - Model-supplied questions in tool-schema form.
  * @param exec - Execution context that owns the agent and cancellation signal.
  * @returns The corresponding user-question service request.
+ * @throws {ToolArgsError} If a question supplies a non-boolean alias without a canonical flag.
  */
-function questionRequest(
+export function questionRequest(
   questions: readonly ToolQuestion[],
   exec: Pick<ToolExecution, 'agent' | 'signal'>,
 ): AskUserQuestionRequestEvent {
   return {
-    questions: questions.map(question => ({
-      id: question.id,
-      question: question.question,
-      ...question.header !== undefined ? { header: question.header } : {},
-      ...question.options !== undefined ? { options: question.options.map(option => ({ ...option })) } : {},
-      ...question.multi_select !== undefined ? { multiSelect: question.multi_select } : {},
-    })),
+    questions: questions.map((question, index) => {
+      const multiSelect = question.multi_select ?? question.multiSelect
+      if (multiSelect !== undefined && typeof multiSelect !== 'boolean') {
+        throw new ToolArgsError([`questions[${String(index)}].multiSelect must be a boolean. Use multi_select: true or false.`])
+      }
+      return {
+        id: question.id,
+        question: question.question,
+        ...question.header !== undefined ? { header: question.header } : {},
+        ...question.options !== undefined ? { options: question.options.map(option => ({ ...option })) } : {},
+        ...multiSelect !== undefined ? { multiSelect } : {},
+      }
+    }),
     ...exec.agent !== undefined ? { agent: exec.agent } : {},
     signal: exec.signal,
   }

@@ -84,10 +84,10 @@ describe('tool-lsp registration', () => {
     expect(ctx.tools.get('lsp')?.timeoutMs).toBe(5000)
   })
 
-  it('exposes the six operations in the schema enum', async () => {
+  it('exposes the supported operations in the schema enum', async () => {
     const { ctx } = await mount(stubProvider(() => okLocations))
     const schema = ctx.tools.get('lsp')?.parameters as { properties: { operation: { enum: string[] } } }
-    expect(schema.properties.operation.enum).toEqual(['goToDefinition', 'findReferences', 'goToImplementation', 'hover', 'documentSymbol', 'diagnostics'])
+    expect(schema.properties.operation.enum).toEqual(['goToDefinition', 'findReferences', 'goToImplementation', 'hover', 'documentSymbol', 'diagnostics', 'workspaceSymbol', 'incomingCalls', 'outgoingCalls'])
   })
 
   it('has no default export (namespace plugin shape)', () => {
@@ -166,6 +166,35 @@ describe('tool-lsp execution', () => {
     const result = await call(ctx, { operation: 'goToDefinition', file_path: 'a.ts', line: 1, character: 1 }, workspaceAlias)
     expect(provider.seen[0]).toMatchObject({ workspaceRoot: workspaceAlias })
     expect(result.content[0]).toEqual({ type: 'text', text: 'a.ts:1:1' })
+  })
+
+  it('searches the selected project without a cursor and renders matches in other files', async () => {
+    const provider = stubProvider(request => ({
+      kind: 'workspaceSymbols',
+      symbols: request.query === 'needle' ? [{
+        name: 'needle', kind: 'Function', uri: 'file:///repo/src/helper.ts',
+        range: { start: { line: 3, character: 7 }, end: { line: 3, character: 13 } },
+      }] : [],
+      resolvedWorkspaceUri: 'file:///repo',
+    }))
+    const { ctx } = await mount(provider)
+    const result = await call(ctx, { operation: 'workspaceSymbol', file_path: 'entry.ts', query: 'needle' })
+    expect(result.isError).toBe(false)
+    expect(result.content[0]).toEqual({ type: 'text', text: 'Function needle (src/helper.ts:4:8)' })
+    expect(result.value).toMatchObject({ kind: 'workspaceSymbols', symbols: [{ name: 'needle' }] })
+  })
+
+  it.each(['incomingCalls', 'outgoingCalls'])('renders %s from caller to callee and preserves all call sites', async (operation) => {
+    const range = { start: { line: 0, character: 1 }, end: { line: 0, character: 2 } }
+    const edge = {
+      from: { uri: 'file:///repo/app.ts', name: 'main', kind: 'Function', range },
+      to: { uri: 'file:///repo/lib.ts', name: 'greet', kind: 'Function', range },
+      fromRanges: [range, range],
+    }
+    const { ctx } = await mount(stubProvider(() => ({ kind: 'calls', calls: [edge, edge], resolvedWorkspaceUri: 'file:///repo' })), { maxLocations: 1 })
+    const result = await call(ctx, { operation, file_path: 'app.ts', line: 1, character: 2 })
+    expect(result.content[0]).toEqual({ type: 'text', text: 'main (app.ts:1:2) → greet (lib.ts:1:2), first call at app.ts:1:2 (2 sites)\n… 1 more omitted (limit 1).' })
+    expect(result.value).toMatchObject({ kind: 'calls', calls: [edge, edge] })
   })
 
   it('renders hover content', async () => {

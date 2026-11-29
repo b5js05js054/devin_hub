@@ -1,5 +1,5 @@
 ---
-description: "面向模型的 lsp 工具：四种只读代码导航操作、从 1 开始的 UTF-16 光标坐标、有边界的结果与悬停文本，供组合模型代码导航的用户与维护者阅读。"
+description: "面向模型的 lsp 工具：只读代码导航、从 1 开始的 UTF-16 光标坐标、有边界的结果与悬停文本，供组合模型代码导航的用户与维护者阅读。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-tool-lsp` 让模型通过单个只读 `lsp` 工具导航代码：打开符号定义、查找引用与实现，或阅读悬停文档。请求使用从 1 开始的 UTF-16 行列位置。导航结果数量有上限、按文件分组，并在省略位置或截断文本时显示标记；悬停结果经过规范化，且会区分信息缺失与错误。该包要求配置 LSP 提供方，并要求会话具有工作区根目录。当文本搜索有歧义，或修改需要精确的符号关系时选择它；普通导航应继续使用 `search` 与 `read`。
+`dsh-tool-lsp` 让模型通过单个只读 `lsp` 工具导航代码：打开符号定义、查找引用与实现、阅读悬停文档、搜索项目符号或查看直接调用关系。请求使用从 1 开始的 UTF-16 行列位置。导航结果数量有上限、按文件分组，并在省略位置或截断文本时显示标记；悬停结果经过规范化，且会区分信息缺失与错误。该包要求配置 LSP 提供方，并要求会话具有工作区根目录。当文本搜索有歧义，或修改需要精确的符号关系时选择它；普通导航应继续使用 `search` 与 `read`。
 
 ## 目录
 
@@ -31,11 +31,21 @@ kind: "package-reference"
 
 ### 工具
 
-`lsp` 接受 `operation`（`goToDefinition`、`findReferences`、`goToImplementation`、`hover`、`documentSymbol` 或 `diagnostics`）与 `file_path`；除覆盖整个文件的 `documentSymbol` 和 `diagnostics` 外，其余操作还需要 `line` 与 `character`。`line` 与 `character` 是正的、从 1 开始的 UTF-16 光标坐标；未落在符号上的位置可能返回空结果。`diagnostics` 使用服务器的拉取式诊断（`textDocument/diagnostic`），不具备该能力的服务器会报告不支持该操作。`findReferences` 始终包含声明，因此影响分析绝不会遗漏定义位置。提供方、language id、工作区根目录、限制、超时与可执行文件均不进入模型输入。
+每个操作都需要源文件 `file_path`。`workspaceSymbol` 在该文件所在项目中搜索可选的 `query`。查询为空时，请求服务器列出符号。`documentSymbol` 和 `diagnostics` 检查整个源文件。`goToDefinition`、`findReferences`、`goToImplementation`、`hover`、`incomingCalls`（直接调用者）和 `outgoingCalls`（直接被调用者）需要从 1 开始的 UTF-16 正整数坐标 `line` 和 `character`。光标偏离符号时可以返回空结果。`findReferences` 包含声明。
+
+```json
+{"operation":"workspaceSymbol","file_path":"src/app.ts","query":"greet"}
+```
+
+工作区符号的位置可以指向声明行的开头。读取该行，将光标放在函数名上即可查询直接调用者。例如 `export function greet()` 中的 `greet` 从第 17 列开始。
+
+```json
+{"operation":"incomingCalls","file_path":"src/lib.ts","line":1,"character":17}
+```
 
 ### 模型得到什么
 
-导航返回按文件分组的 `path:line:character` 位置行（从 1 开始）；悬停返回规范化文本或无可悬停提示；`documentSymbol` 返回缩进的 `Kind name (line N)` 大纲；`diagnostics` 返回 `line:character severity [source code] message` 行。空位置、无悬停、无符号与无诊断都是成功的无结果响应。结果先由 `maxLocations` 限制，再由 `maxResultChars` 限制，省略与截断标记计入完整上限；这些上限只影响呈现，不影响规范结果值。
+导航返回按文件分组的 `path:line:character` 位置行（从 1 开始）；悬停返回规范化文本或无可悬停提示；`documentSymbol` 返回缩进的 `Kind name (line N)` 大纲；`diagnostics` 返回 `line:character severity [source code] message` 行。`workspaceSymbol` 返回符号名称和从 1 开始的位置。两个调用查询都显示 `调用者 → 被调用者`、两端声明位置和服务器返回的首个调用点。`No calls.` 和其他空结果均表示查询成功。`maxLocations` 限制显示的位置、工作区符号和调用关系数量。`maxResultChars` 限制完整显示文本的长度，包括省略和截断标记。服务结果保留全部条目。
 
 ### 配置
 
@@ -49,7 +59,7 @@ kind: "package-reference"
 
 ### 失败与恢复
 
-该工具要求 Agent Session；非 Agent 调用会在任何查询前以 `LSP_WORKSPACE_REQUIRED` 失败。工作目录服务提供并校验当前根目录。当没有提供方处理该文件扩展名时，查询以 `LSP_UNAVAILABLE` 失败；格式错误的提供方载荷仍保持为结构化 `LSP_MALFORMED_RESPONSE` 错误。这些会呈现为模型可读、可路由的错误工具结果。
+该工具要求 Agent Session；非 Agent 调用会在任何查询前以 `LSP_WORKSPACE_REQUIRED` 失败。工作目录服务提供并校验当前根目录。当没有提供方处理该文件扩展名时，查询以 `LSP_UNAVAILABLE` 失败；服务器缺少该操作要求的能力时返回 `LSP_UNSUPPORTED_OPERATION`。响应格式错误时返回 `LSP_MALFORMED_RESPONSE`。这些会呈现为模型可读、可路由的错误工具结果。
 
 -----
 
@@ -63,9 +73,9 @@ kind: "package-reference"
 
 ### 设计说明
 
-- **只做消费方。** 工具运行时只注入 `tools`、`lsp` 与 `systemPrompt`，不导入任何提供方，并且只把 `exec.signal` 传给 seam。
+- **只做消费方。** 工具使用 `tools`、`lsp`、`systemPrompt` 和 `workingDirectory`，并将执行时的取消信号转交给提供方。
 - **坐标转换。** `parseLspArgs` 验证 `line` 与 `character` 是正整数，并转换为 seam 从零开始的位置；渲染出的位置再转回从 1 开始的形式。
-- **规范结果透传。** 工具返回 seam 的封闭联合（`{ kind: 'locations', locations, resolvedWorkspaceUri }`、`{ kind: 'hover', hover }`、`{ kind: 'symbols', symbols }` 或 `{ kind: 'diagnostics', diagnostics }`），原生渲染器可以直接检查每个已取得的位置与从零开始的范围。
+- **规范结果透传。** 工具保留服务返回的完整结果。即使显示列表达到上限，`calls` 仍包含所有调用者、被调用者及调用点范围。
 - **执行世界 URI 渲染。** `renderUri` 以提供方的规范工作区 URI 为基准解析 `file:` URI——在其内为工作区相对路径，在其外为从 URI 派生的绝对路径，格式错误或非 `file:` 时原样保留——绝不把宿主平台路径规则应用到会话 cwd。
 - **渲染后再设限。** `maxLocations` 先限制条目数量，`maxResultChars` 再限制包含省略或截断标记在内的完整渲染文本。
 - **通用搜索卡片呈现。** `presentLspCall` 渲染 `{ card: 'generic', kind: 'search', title, locations: [{ path, line }] }` 视图；从 args 派生的标题携带操作与从 1 开始的光标，跟随焦点对准查询行，标题则保留列号。
@@ -105,7 +115,7 @@ kind: "package-reference"
 ##### 逐字指引
 
 ```markdown
-Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16) at the cursor; an off-symbol position may return no results. findReferences always includes the declaration. documentSymbol (file outline) and diagnostics (compiler errors and warnings after an edit) take only file_path.
+Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16) at the cursor; an off-symbol position may return no results. findReferences always includes the declaration. documentSymbol (file outline) and diagnostics (compiler errors and warnings after an edit) take only file_path. workspaceSymbol searches the project containing file_path by query without a cursor. Use incomingCalls for callers and outgoingCalls for callees at a cursor.
 ```
 
 #### Token 影响
@@ -134,7 +144,7 @@ Use search/read for ordinary navigation. Use lsp when textual matches are ambigu
 
 #### 模型看到什么
 
-按文件分组的 `path:line:character` 位置行或规范化悬停文本，先由 `maxLocations` 限制，再由 `maxResultChars` 限制；省略与截断标记计入完整字符上限。这些上限只影响原生／模型呈现，不影响规范值。空结果使用不同的 `No results.`／`No hover information.`／`No symbols.`／`No diagnostics.` 行。
+位置、工作区符号和调用关系列表显示从 1 开始的 `path:line:character` 位置。其他操作返回大纲、诊断或悬停文本。空结果使用不同的 `No results.`／`No hover information.`／`No symbols.`／`No calls.`／`No diagnostics.` 行。
 
 #### Token 影响
 

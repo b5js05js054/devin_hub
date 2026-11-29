@@ -86,6 +86,31 @@ describe('default deployment (with dsh-fs-observation-policy)', () => {
       expect(ctx.tools.get('read')).toBeUndefined()
     })
 
+    it('rejects path in place of file_path and explains how to resubmit the write', async () => {
+      const file = 'private-target.txt'
+      const content = 'private file body'
+      const result = await call('write', { path: file, content })
+      await expect(readFile(join(dir, file))).rejects.toMatchObject({ code: 'ENOENT' })
+      const message = 'invalid arguments: missing required property "file_path". Replace "path" with "file_path" and resubmit the write call.'
+      expect(result).toMatchObject({ isError: true, error: { message, info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } } })
+      expect(text(result)).toBe(`Error: ${message}`)
+
+      expect((await call('write', { file_path: file, content })).isError).toBe(false)
+      expect(await readFile(join(dir, file), 'utf8')).toBe(content)
+    })
+
+    it.each([
+      { name: 'write', args: { content: 'body' }, violation: 'missing required property "file_path"' },
+      { name: 'write', args: { file_path: null, path: 'ignored', content: 'body' }, violation: '"file_path" must be a string' },
+      { name: 'write', args: { file_path: 'target', path: 'ignored' }, violation: 'missing required property "content"' },
+      { name: 'read', args: { path: 'ignored' }, violation: 'missing required property "file_path"' },
+    ])('preserves the $name validation error for $violation', async ({ name, args, violation }) => {
+      const result = await call(name, args)
+      const message = `invalid arguments: ${violation}`
+      expect(result.error).toMatchObject({ message, info: { code: 'INVALID_ARGS' } })
+      expect(text(result)).toBe(`Error: ${message}`)
+    })
+
     it('creates a file with exactly the requested bytes', async () => {
       const result = await call('write', { file_path: 'new.txt', content: 'line one\nline two\n' })
       expect(result.isError).toBe(false)

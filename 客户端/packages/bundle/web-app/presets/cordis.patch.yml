@@ -41,6 +41,8 @@
             disabled: !!js process.platform !== 'win32'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-lsp
+            name: '@deepseek-ai/dsh-tool-lsp/when-available'
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
@@ -131,6 +133,8 @@
               searchTimeoutMs: 60000
           - id: tool-browser
             name: '@deepseek-ai/dsh-tool-browser'
+            config:
+              headed: !!js "process.platform === 'win32' && ctx.get('profileContext')?.name === 'desktop'"
           - id: tool-cordis
             name: '@deepseek-ai/dsh-tool-cordis'
           - id: skill-filesystem

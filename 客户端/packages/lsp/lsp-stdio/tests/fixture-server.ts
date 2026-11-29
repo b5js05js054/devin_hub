@@ -56,6 +56,9 @@ function resultFor(method: string): unknown {
     case 'textDocument/definition': return envJson('LSP_FAKE_DEF', null)
     case 'textDocument/references': return envJson('LSP_FAKE_REFS', null)
     case 'textDocument/implementation': return envJson('LSP_FAKE_IMPL', null)
+    case 'textDocument/prepareCallHierarchy': return envJson('LSP_FAKE_PREPARED', null)
+    case 'callHierarchy/incomingCalls': return envJson('LSP_FAKE_INCOMING', null)
+    case 'callHierarchy/outgoingCalls': return envJson('LSP_FAKE_OUTGOING', null)
     case 'textDocument/hover': {
       // LSP_FAKE_ECHO_ENV names a variable whose VALUE becomes the hover
       // contents — a test can assert exactly what env reached this process.
@@ -149,10 +152,10 @@ function handle(message: { id?: number; method?: string; params?: unknown; resul
     return
   }
   if (method === 'textDocument/didClose') return
-  if (method?.startsWith('textDocument/')) {
-    if (hang) return
+  if (method?.startsWith('textDocument/') || method?.startsWith('callHierarchy/') || method === 'workspace/symbol') {
+    if (hang || method === process.env.LSP_FAKE_HANG_METHOD) return
     if (errorReply) {
-      send({ id, error: { code: -32000, message: 'server refused the request' } })
+      send({ id, error: { code: Number(process.env.LSP_FAKE_ERROR_CODE ?? -32000), message: 'server refused the request' } })
     } else {
       send({ id, result: resultFor(method) })
     }

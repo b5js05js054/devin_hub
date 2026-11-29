@@ -62,7 +62,15 @@ describe('LspConnection', () => {
   it('rejects a request when the server replies with an error', async () => {
     const conn = connect({ LSP_FAKE_ERROR: '1' })
     await conn.request('initialize', { capabilities: {} })
-    await expect(conn.request('textDocument/hover', {})).rejects.toThrow(/server refused the request/)
+    await expect(conn.request('textDocument/hover', {})).rejects.toThrow(/textDocument\/hover.*-32000.*server refused the request/)
+  })
+
+  it('reports the missing call-hierarchy method even if the server advertised support', async () => {
+    const conn = connect({ LSP_FAKE_ERROR: '1', LSP_FAKE_ERROR_CODE: '-32601' })
+    await conn.request('initialize', { capabilities: {} })
+    await expect(conn.request('callHierarchy/outgoingCalls', {})).rejects.toMatchObject({
+      code: 'LSP_UNSUPPORTED_OPERATION', message: 'callHierarchy/outgoingCalls (-32601): server refused the request',
+    })
   })
 
   it('treats terminating an already-closed child as a teardown race', async () => {

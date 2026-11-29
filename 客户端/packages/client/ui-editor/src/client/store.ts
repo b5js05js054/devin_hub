@@ -34,9 +34,8 @@ export interface OpenFile {
   readonly version: string
   /** Opaque Host freshness token of `disk`. */
   readonly diskVersion: string
-  /** Whether the file ended with a line terminator, restored on save. */
-  readonly finalNewline: boolean
-  readonly saving: boolean
+  /** A draft save preserves subsequent typing. A review write can update an untouched draft. */
+  readonly saving: false | 'draft' | 'review'
   /** Blob URL of an image file; such a file is previewed, never edited or watched. */
   readonly image?: string
   /**
@@ -89,13 +88,13 @@ type IdeActions = {
   closed: (d: Draft, path: string) => void
   fileRead: (d: Draft, file: OpenFile) => void
   fileFailed: (d: Draft, path: string, failure?: OpenFile['readFailure']) => void
-  disk: (d: Draft, path: string, disk: string, version: string, finalNewline: boolean) => void
+  disk: (d: Draft, path: string, disk: string, version: string) => void
   saved: (d: Draft, path: string, text: string, version: string, replaces: string | undefined) => void
   draftReset: (d: Draft, path: string) => void
   edited: (d: Draft, path: string, draft: string) => void
   baselineSet: (d: Draft, path: string, baseline: string) => void
   baselineFromDisk: (d: Draft, path: string) => void
-  saving: (d: Draft, path: string, saving: boolean, error?: 'save' | 'stale') => void
+  saving: (d: Draft, path: string, saving: OpenFile['saving'], error?: 'save' | 'stale') => void
   layout: (d: Draft, patch: Partial<Pick<IdeState, 'filesCollapsed' | 'agentCollapsed' | 'filesWidth' | 'agentWidth' | 'terminalOpen' | 'terminalHeight'>>) => void
   selection: (d: Draft, paths: string[], anchor: string | undefined) => void
   agentAdded: (d: Draft, id: string) => void
@@ -182,7 +181,7 @@ export function createIdeStore(): EngineStoreHandle<IdeState, IdeActions> {
         if (!d.tabs.includes(path)) d.tabs.push(path)
         d.active = path
         d.files[path] ??= {
-          path, name, status: 'loading', baseline: '', disk: '', draft: '', version: '', diskVersion: '', finalNewline: false, saving: false,
+          path, name, status: 'loading', baseline: '', disk: '', draft: '', version: '', diskVersion: '', saving: false,
         }
       },
       activated: (d, path: string) => { if (d.tabs.includes(path)) d.active = path },
@@ -202,16 +201,15 @@ export function createIdeStore(): EngineStoreHandle<IdeState, IdeActions> {
         file.error = 'read'
         file.readFailure = failure === undefined ? undefined : { code: failure.code, message: failure.message }
       },
-      disk: (d, path: string, disk: string, version: string, finalNewline: boolean) => {
+      disk: (d, path: string, disk: string, version: string) => {
         const file = fileOf(d, path)
         if (file === undefined) return
         const current = file.version === file.diskVersion
-        const followed = current && file.draft === file.disk
+        const followed = file.saving !== 'draft' && current && file.draft === file.disk
         const changed = disk !== file.disk
         file.disk = disk
         file.diskVersion = version
         file.readFailure = undefined
-        file.finalNewline = finalNewline
         if (followed || file.draft === disk || (current && !changed)) {
           if (followed) file.draft = disk
           file.version = version
@@ -227,7 +225,7 @@ export function createIdeStore(): EngineStoreHandle<IdeState, IdeActions> {
         if (file === undefined) return
         // `replaces` comes from the caller because a reread of this very write can reach `disk` first.
         if (replaces !== undefined) file.baseline = rebaseOwnEdit(file.baseline, replaces, text)
-        const followed = file.draft === file.disk
+        const followed = replaces === undefined && file.draft === file.disk
         file.disk = text
         file.diskVersion = version
         file.version = version
@@ -260,7 +258,7 @@ export function createIdeStore(): EngineStoreHandle<IdeState, IdeActions> {
         const file = fileOf(d, path)
         if (file !== undefined) file.baseline = baseline
       },
-      saving: (d, path: string, saving: boolean, error?: 'save' | 'stale') => {
+      saving: (d, path: string, saving: OpenFile['saving'], error?: 'save' | 'stale') => {
         const file = fileOf(d, path)
         if (file === undefined) return
         file.saving = saving

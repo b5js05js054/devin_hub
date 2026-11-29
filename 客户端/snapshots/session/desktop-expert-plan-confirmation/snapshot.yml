@@ -1,0 +1,8 @@
+version: 1
+scenario: desktop-expert-plan-confirmation
+profile: headless
+composition: default
+recording: authored
+header:
+  class: desktop-expert-plan-confirmation
+  pin: true

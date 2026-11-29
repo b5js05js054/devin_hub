@@ -25,6 +25,8 @@ interface ToolOutputDefinition {
 ```ts type-equiv
 /** A registered tool: its schema plus the execution function. */
 interface ToolDefinition extends ToolSchema {
+  /** An explicit deny of any listed name also denies this inherited tool. Allow lists still match its own name. */
+  readonly deniedWith?: readonly string[]
   /** Mandatory canonical output declaration. */
   readonly output: ToolOutputDefinition
   /**

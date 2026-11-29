@@ -8,7 +8,7 @@
 - 设置页:账号密码表单 → 浏览器登录按钮
 - 桌面欢迎页:登录(浏览器)→ 卡密激活页;删 API Key/稍后配置/官方 OAuth
 - 启动判定 `needsWelcome({relayReady})`:中继已登录且卡密有效才跳过欢迎页
-- `cordis.patch.yml`:relay-account 配 `apiOrigin: http://devinhub.08879.cn` + `allowHttp: true`
+- `cordis.patch.yml`:relay-account 配 `apiOrigin: http://devin.ainu.eu.cc` + `allowHttp: true`
 
 ## 待办
 - 用户自己部署:重启 8002、重新构建网站前端 dist
@@ -65,3 +65,10 @@
 - 修复：.center 不再 composes column（产物里 display:flex 丢失导致编辑器高度 5px）。
 - 修复：diff 审阅不再在顶部工具条里逐块铺按钮。hunks.ts 增加 mergeContext（相隔 <=6 行未变代码的改动并为一个块）；CodeEditor 用 Monaco view zone + createPortal 把「接受/拒绝」贴在每个块上方，并把 .view-zones 提到代码层之上（z-index 5 + pointer-events none，strip 设回 auto），否则按钮被 .view-lines 吞掉点击。顶部只留「全部接受/全部拒绝」+ 块数。
 - 验证：探针文件 E:\devinhub官网\__ide-hunk-probe.py 造 2 块 diff -> blocks=2（L3/L15），点第一块接受后 -> 1 块；接受不改磁盘。探针已删除。
+
+## 2026-11-25 IDE 日常编辑
+- 普通编辑器支持代码折叠。首次打开其他文件后仍可回到原标签撤销。文件名、扩展名和脚本首行共同决定 Monaco 的语法与注释规则。
+- 有未保存改动的标签提供保存并关闭、放弃和取消。覆盖版本冲突、连接失败、写入期间继续编辑、同路径重开、末尾换行与整轮审阅还原。调用关系见 [IDE 文件编辑、审阅与关闭](call-chains.md#ide-文件编辑审阅与关闭)。
+- 已验证 IDE 包内 113 项测试、Chromium 上 8 项真实工作区回归、插件构建和 Host/Client 聚合类型检查。浏览器验证通过实际文件修改触发行内审阅，并通过逐块接受和拒绝返回普通编辑器。
+- 全局 GUI 套件在测试装配解析 `@deepseek-ai/dsh-web-app` 和账号设置页快照处失败。
+- 另有一项已复现的独立问题。Host 处理重命名期间若继续输入，旧路径标签可能在重命名成功后关闭，导致这段新输入丢失。

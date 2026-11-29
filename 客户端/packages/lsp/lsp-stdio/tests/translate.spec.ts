@@ -9,6 +9,7 @@ import {
   supportsOperation,
   supportsTransientOpen,
 } from '@deepseek-ai/dsh-lsp-stdio'
+import { normalizeCalls, normalizeWorkspaceSymbols, preparedHierarchyItems } from '@deepseek-ai/dsh-lsp-stdio/src/translate.ts'
 import type { WireServerCapabilities } from '@deepseek-ai/dsh-lsp-stdio/src/protocol.ts'
 
 const RANGE = { start: { line: 1, character: 2 }, end: { line: 1, character: 5 } }
@@ -127,6 +128,35 @@ describe('normalizeDocumentSymbols', () => {
     expect(normalizeDocumentSymbols(null)).toEqual([])
     expect(() => normalizeDocumentSymbols({})).toThrow(expect.objectContaining({ code: 'LSP_MALFORMED_RESPONSE' }))
     expect(() => normalizeDocumentSymbols([{ kind: 5 }])).toThrow(expect.objectContaining({ code: 'LSP_MALFORMED_RESPONSE' }))
+  })
+})
+
+describe('workspace navigation payloads', () => {
+  const location = { uri: 'file:///repo/a.ts', range: RANGE }
+  const symbol = { ...location, name: 'f', kind: 'Function' }
+  const item = { ...location, name: 'f', kind: 12, selectionRange: RANGE }
+  const malformed = { code: 'LSP_MALFORMED_RESPONSE' }
+
+  it('preserves unknown symbol kinds and accepts explicit empty results', () => {
+    expect(normalizeWorkspaceSymbols([{ name: 'f', kind: 99, location }])).toEqual([{ ...symbol, kind: 'Unknown' }])
+    expect(preparedHierarchyItems([{ ...item, kind: 99 }])[0]?.symbol.kind).toBe('Unknown')
+    for (const empty of [null, []]) {
+      expect(normalizeWorkspaceSymbols(empty)).toEqual([])
+      expect(preparedHierarchyItems(empty)).toEqual([])
+      expect(normalizeCalls('incomingCalls', symbol, empty)).toEqual([])
+    }
+  })
+
+  it('identifies incomplete symbols, missing preparation and malformed call sites', () => {
+    for (const invalid of [undefined, {}, [null], [{ ...item, location: { uri: location.uri } }]]) {
+      expect(() => normalizeWorkspaceSymbols(invalid)).toThrow(expect.objectContaining(malformed))
+    }
+    for (const invalid of [undefined, {}, [null], [{ ...item, selectionRange: null }]]) {
+      expect(() => preparedHierarchyItems(invalid)).toThrow(expect.objectContaining(malformed))
+    }
+    for (const invalid of [undefined, {}, [{ from: item }], [{ from: item, fromRanges: [false] }], [{ fromRanges: [] }]]) {
+      expect(() => normalizeCalls('incomingCalls', symbol, invalid)).toThrow(expect.objectContaining(malformed))
+    }
   })
 })
 

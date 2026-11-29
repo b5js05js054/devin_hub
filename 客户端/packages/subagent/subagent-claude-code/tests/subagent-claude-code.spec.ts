@@ -759,6 +759,16 @@ describe('official spawn projection', () => {
     )).toThrow('SDK spawn request omitted its workspace')
   })
 
+  it('launches the physical CLI when Electron resolves the SDK binary inside the Desktop archive', () => {
+    const command = String.raw`C:\Program Files\Harness\resources\app.asar\dsh\node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe`
+    const options = sdkSpawnOptions({ command, args: ['--version'] })
+    expect(claudeSpawnSpec(options, 7).argv).toEqual([command, '--version'])
+    vi.stubGlobal('process', { ...process, versions: { ...process.versions, electron: '44.0.0' } })
+    try {
+      expect(claudeSpawnSpec(options, 7).argv).toEqual([command.replace('app.asar', 'app.asar.unpacked'), '--version'])
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('forwards the SDK-selected Windows native executable without a batch shim', () => {
     const command = String.raw`C:\Program Files\Claude\claude.exe`
     const spec = claudeSpawnSpec(sdkSpawnOptions({

@@ -150,8 +150,8 @@ describe('current directory resolution', () => {
 
 describe('registration', () => {
   it.each([
-    { config: { read: false }, tools: ['edit', 'write'], sections: ['tool:edit', 'tool:write'] },
-    { config: { write: false }, tools: ['edit', 'read'], sections: ['tool:edit', 'tool:read'] },
+    { config: { read: false }, tools: ['edit', 'notebook_edit', 'write'], sections: ['tool:edit', 'tool:write'] },
+    { config: { write: false }, tools: ['edit', 'notebook_edit', 'read'], sections: ['tool:edit', 'tool:read'] },
     { config: { edit: false }, tools: ['read', 'write'], sections: ['tool:read', 'tool:write'] },
     { config: { read: false, readImage: false, write: false, edit: false }, tools: [], sections: [] },
   ])('omits disabled tools and their guidance: $config', async ({ config, tools, sections }) => {
@@ -171,9 +171,9 @@ describe('registration', () => {
     expect((await ToolFs.Config['~standard'].validate(config)).issues).toBeDefined()
   })
 
-  it('registers read, write, and edit', async () => {
+  it('registers text reads, writes, and both edit tools', async () => {
     const { ctx } = await setup()
-    expect(ctx.tools.schemas().map(s => s.name).sort()).toEqual(['edit', 'read', 'write'])
+    expect(ctx.tools.schemas().map(s => s.name).sort()).toEqual(['edit', 'notebook_edit', 'read', 'write'])
   })
 
   it.each([
@@ -192,6 +192,22 @@ describe('registration', () => {
     }
   })
 
+  it.each([{ allow: ['read'] }, { deny: ['edit'] }, { deny: ['write'] }])('applies the agent’s file restriction to notebook edits: %j', async (restriction) => {
+    const { ctx, fs } = await setup()
+    const { key, scope } = await guidanceScope(ctx)
+    const target = vi.spyOn(fs, 'resolve')
+    try {
+      scope.ctx.tools.restrict(restriction)
+      expect(ctx.tools.get('notebook_edit', key)).toBeUndefined()
+      expect((await ctx.systemPrompt.assemble({ scope: key })).tools.map(tool => tool.name)).not.toContain('notebook_edit')
+      const denied = await call(ctx, 'notebook_edit', { file_path: 'analysis.ipynb', edit_mode: 'delete', cell_index: 0 }, key)
+      expect(denied.isError && denied.error.message).toContain('unknown tool "notebook_edit"')
+      expect(target).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('declares read parallel-safe while write/edit remain exclusive', async () => {
     const { ctx } = await setup()
     expect(ctx.tools.executionMode({ signal: testToolSignal, callId: ToolCallId('read-safe'), name: 'read', arguments: { file_path: 'a.txt' } }))
@@ -199,6 +215,8 @@ describe('registration', () => {
     expect(ctx.tools.executionMode({ signal: testToolSignal, callId: ToolCallId('write-exclusive'), name: 'write', arguments: { file_path: 'a.txt', content: 'x' } }))
       .toEqual({ kind: 'exclusive' })
     expect(ctx.tools.executionMode({ signal: testToolSignal, callId: ToolCallId('edit-exclusive'), name: 'edit', arguments: { file_path: 'a.txt', old_string: 'x', new_string: 'y' } }))
+      .toEqual({ kind: 'exclusive' })
+    expect(ctx.tools.executionMode({ signal: testToolSignal, callId: ToolCallId('notebook-exclusive'), name: 'notebook_edit', arguments: { file_path: 'a.ipynb', edit_mode: 'delete', cell_index: 0 } }))
       .toEqual({ kind: 'exclusive' })
   })
 
@@ -227,9 +245,8 @@ describe('registration', () => {
     await ctx.plugin(FakeFs)
     await ctx.plugin(FsPolicy)
     const fiber = await ctx.plugin(ToolFs)
-    // Each tool contributes BOTH a schema and a prompt section; disposal must
-    // withdraw both, not just the schemas.
-    expect(ctx.tools.schemas()).toHaveLength(3)
+    // Disposal withdraws all schemas and the read/write/edit guidance.
+    expect(ctx.tools.schemas()).toHaveLength(4)
     const sectionNames = (a: { sections: { name: string }[] }) => a.sections.map(s => s.name).sort()
     expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual(['deployment:persona-prefix', 'deployment:persona-suffix', 'harness:identity', 'tool:edit', 'tool:read', 'tool:write'])
     await fiber.dispose()
@@ -557,6 +574,12 @@ describe('tool-owned presentation (pure presentCall)', () => {
     const { ctx } = await setup()
     return ctx.tools.get(name)?.presentResult?.(args, result)
   }
+
+  it('notebook edits show the operation and link to the notebook', async () => {
+    expect(await presentCall('notebook_edit', { file_path: 'analysis.ipynb', edit_mode: 'delete', cell_index: 2 })).toEqual({
+      card: 'generic', kind: 'edit', title: 'Notebook delete: analysis.ipynb', locations: [{ path: 'analysis.ipynb' }],
+    })
+  })
 
   it('read: generic card titled by file with the read window, read kind, location with the offset line', async () => {
     expect(await presentCall('read', { file_path: 'src/a.ts', offset: 12, limit: 40 })).toEqual({
@@ -1095,8 +1118,7 @@ describe('sandbox escalation API (write/edit)', () => {
 })
 
 /** Create a real per-agent scope over the mounted tool plugins. */
-async function guidanceScope(ctx: Context) {
-  const key = {}
+async function guidanceScope(ctx: Context, key: object = {}) {
   let scope!: Scope
   await ctx.plugin(Object.assign((inner: Context) => { scope = createScope(inner, key) },
     { inject: ['tools', 'systemPrompt'] }))
@@ -1159,14 +1181,45 @@ function withPersona(...sections: string[]): string {
   return ['You are an AI agent powered by DeepSeek Harness.', ...sections].join('\n\n')
 }
 
-/** Schema assembly only: these cases never execute user code. */
+/** In-process PTC fixture. Tests can inspect the real registry’s runtime bindings. */
 class GuidancePtcRuntime extends PtcRuntime {
   resolve(request: import('@deepseek-ai/dsh-ptc-runtime').PtcRunRequest): import('@deepseek-ai/dsh-ptc-runtime').PtcRunSpec { return { ...request, cwd: request.cwd ?? process.cwd(), timeoutMs: request.timeoutMs ?? 120_000 } }
 
   readonly language = 'typescript'
   readonly isolation = 'fake'
-  run() { return Promise.resolve({ logs: [] }) }
+  run(_request: import('@deepseek-ai/dsh-ptc-runtime').PtcRunSpec): Promise<import('@deepseek-ai/dsh-ptc-runtime').PtcRunResult> { return Promise.resolve({ logs: [] }) }
 }
+
+it('keeps notebook editing out of read-only PTC bindings and rechecks permissions on nested dispatch', async () => {
+  const ctx = new Context()
+  provideWorkingDirectoryFixture(ctx)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(GuidancePtcRuntime)
+  await ctx.plugin(ToolRuntime, { mode: 'ptc' })
+  await ctx.plugin(FakeFs)
+  await ctx.plugin(ToolFs)
+  const { key, scope } = await guidanceScope(ctx, { ctx, session: { header: { cwd: process.cwd() }, append: vi.fn() } })
+  const invoke = () => call(ctx, 'run_code', { code: 'return Object.keys(tools)', description: 'Inspect notebook permissions' }, key)
+  const target = vi.spyOn(ctx.fs, 'resolve')
+  try {
+    const release = scope.ctx.tools.restrict({ allow: ['read'] })
+    const run = vi.spyOn(ctx.ptcRuntime, 'run')
+    run.mockImplementationOnce(async request => ({ logs: [], value: Object.keys(request.bindings[0]!.functions) }))
+    expect(await invoke()).toMatchObject({ isError: false, value: { result: ['read'] } })
+    release()
+    run.mockImplementationOnce(async (request) => {
+      const edit = request.bindings[0]!.functions.notebook_edit!
+      expect(edit).toBeTypeOf('function')
+      scope.ctx.tools.restrict({ deny: ['write'] })
+      await expect(edit({ file_path: 'analysis.ipynb', edit_mode: 'delete', cell_index: 0 })).rejects.toThrow('unknown tool "notebook_edit"')
+      return { logs: [] }
+    })
+    expect(await invoke()).toMatchObject({ isError: false })
+    expect(target).not.toHaveBeenCalled()
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
 
 describe('scope-aware PTC guidance', () => {
   it('uses capability visibility in PTC mode', async () => {

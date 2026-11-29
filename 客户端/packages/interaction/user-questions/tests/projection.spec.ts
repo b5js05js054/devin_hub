@@ -92,6 +92,33 @@ describe('userQuestions projection fold', () => {
     expect(foldUserQuestions([timedHeader, asked])).toEqual({ active: [{ callId, questions, state: 'open' }], settled: [] })
   })
 
+  it('restores the selection mode of each question in open native calls and pending PTC sub-calls', () => {
+    const args = { questions: [
+      { id: 'single', question: 'Select any number of options.' },
+      { id: 'multi', question: 'Which targets?', multiSelect: true },
+      { id: 'both', question: 'Which one?', multi_select: false, multiSelect: true },
+      { id: 'canonical', question: 'Which targets?', multi_select: true, multiSelect: 'false' },
+    ] }
+    const native = event(1, 'tool/call', { turn: 1, step: 1, callId, name: 'ask_user_question', arguments: JSON.stringify(args) })
+    const subCallId = ToolCallId('run_1:ptc:1')
+    const dispatch = event(2, 'tool/ptc-dispatch', {
+      rootCallId: ToolCallId('run_1'), parentCallId: ToolCallId('run_1'), subCallId,
+      name: 'ask_user_question', isError: false, arguments: args,
+      content: [{ type: 'text', text: JSON.stringify({ pending: true, callId: subCallId }) }],
+    })
+    const expected = [
+      { id: 'single', question: 'Select any number of options.' },
+      { id: 'multi', question: 'Which targets?', multiSelect: true },
+      { id: 'both', question: 'Which one?', multiSelect: false },
+      { id: 'canonical', question: 'Which targets?', multiSelect: true },
+    ]
+
+    expect(foldUserQuestions([timedHeader, native, dispatch]).active).toEqual([
+      { callId, state: 'open', questions: expected },
+      { callId: subCallId, state: 'continued', questions: expected },
+    ])
+  })
+
   it('never tracks a call made under the blocking legacy tool, so a legacy Session folds to the empty view', () => {
     const legacyLog = [legacyHeader, asked]
     expect(foldUserQuestions(legacyLog)).toEqual(empty)
@@ -278,6 +305,8 @@ describe('userQuestions projection fold', () => {
     expect(questionsOf('{"questions":[]}')).toBeNull()
     expect(questionsOf('{"questions":[{"id":"x"}]}')).toBeNull()
     expect(questionsOf('[]')).toBeNull()
+    expect(questionsOf('{"questions":[{"id":"x","question":"Q?","multiSelect":"true"}]}')).toBeNull()
+    expect(questionsOf('{"questions":[{"id":"x","question":"Q?","multi_select":null,"multiSelect":true}]}')).toBeNull()
     expect(questionsOf('{"questions":[{"id":"x","question":"Q?"}]}')).toEqual([{ id: 'x', question: 'Q?' }])
   })
 
@@ -295,6 +324,6 @@ describe('userQuestions projection fold', () => {
     expect(userQuestionProjectionDefinition.wire.view(opened))
       .toEqual({ active: [{ callId, questions, state: 'open' }], settled: [] })
     expect(userQuestionProjectionDefinition.apply(opened, event(5, 'turn/start', { turn: 2 }))).toBe(opened)
-    expect(userQuestionProjectionDefinition.stateVersion).toBe(2)
+    expect(userQuestionProjectionDefinition.stateVersion).toBe(3)
   })
 })

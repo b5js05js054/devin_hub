@@ -29,9 +29,9 @@ export interface IdeInjected {
    * Write `text` to disk when the file is still at `version`; a file that moved on refuses the
    * write and reports a conflict. `replaces` is the disk text a save by the user replaces: what
    * the save changed joins the reviewed baseline. A review write (a rejected block) omits it and
-   * leaves the baseline alone.
+   * leaves the baseline alone. Resolves true when the Host saved the text for the same open tab.
    */
-  readonly write: (path: string, text: string, version: string, replaces?: string) => void
+  readonly write: (path: string, text: string, version: string, replaces?: string) => Promise<boolean>
   /** Read an open file from disk again, as after a failed read. */
   readonly reload: (path: string) => void
   /** Take the current disk text of each open file as its reviewed baseline. */
@@ -45,7 +45,7 @@ export interface IdeInjected {
  * @param remote - the Client Remote carrying `workspaceFiles`.
  * @param sessionId - Session owning the workspace.
  * @param path - absolute workspace path.
- * @returns the joined text, its version and whether it ends with a newline, or the failed read.
+ * @returns the complete editor text (including its final newline) and version, or the failed read.
  */
 export async function readText(remote: ClientRemote, sessionId: SessionId, path: string) {
   for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
@@ -62,7 +62,7 @@ export async function readText(remote: ClientRemote, sessionId: SessionId, path:
       if (page.value.eof || page.value.lines === 0) {
         const text = parts.join('\n')
         const finalNewline = page.value.bytes !== undefined && page.value.bytes === new TextEncoder().encode(text).length + 1
-        return { ok: true as const, value: { text, version: page.value.version, finalNewline } }
+        return { ok: true as const, value: { text: finalNewline ? `${text}\n` : text, version: page.value.version } }
       }
       offset += page.value.lines
     }
@@ -87,7 +87,6 @@ interface Tracked {
   name: string
   /** Whether a read of this file has reached the store; until then a successful load is its first. */
   read: boolean
-  finalNewline: boolean
   watch: AbortController
 }
 
@@ -120,14 +119,13 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
     const entry = tracked.get(path)
     if (entry === undefined) return
     if (!result.ok) { actions.fileFailed(path, 'error' in result ? result.error : undefined); return }
-    const { text, version, finalNewline } = result.value
-    entry.finalNewline = finalNewline
+    const { text, version } = result.value
     if (entry.read) {
-      actions.disk(path, text, version, finalNewline)
+      actions.disk(path, text, version)
     } else {
       entry.read = true
       actions.fileRead({
-        path, name: entry.name, status: 'ready', baseline: text, disk: text, draft: text, version, diskVersion: version, finalNewline, saving: false,
+        path, name: entry.name, status: 'ready', baseline: text, disk: text, draft: text, version, diskVersion: version, saving: false,
       })
     }
   }
@@ -140,7 +138,7 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
     images.set(path, url)
     actions.fileRead({
       path, name, status: 'ready', baseline: '', disk: '', draft: '', version: result.value.version, diskVersion: result.value.version,
-      finalNewline: false, saving: false, image: url,
+      saving: false, image: url,
     })
   }
 
@@ -260,7 +258,7 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
       actions.opened(path, name)
       if (tracked.has(path)) return
       const watch = new AbortController()
-      tracked.set(path, { name, read: false, finalNewline: false, watch })
+      tracked.set(path, { name, read: false, watch })
       const mediaType = imageMediaType(name)
       if (mediaType !== undefined) { void loadImage(path, name, mediaType); return }
       void load(path)
@@ -278,25 +276,28 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
       for (const path of paths) if (tracked.has(path)) actions.baselineFromDisk(path)
     },
     rebase: (path, text) => { if (tracked.has(path)) actions.baselineSet(path, text) },
-    write: (path, text, version, replaces) => {
+    write: async (path, text, version, replaces) => {
       const entry = tracked.get(path)
-      if (entry === undefined) return
-      actions.saving(path, true)
-      const body = entry.finalNewline && text !== '' ? `${text}\n` : text
-      void remote.workspaceFiles.write(sessionId, path, body, version, new AbortController().signal).then(async (result) => {
-        if (!result.ok) {
-          const stale = (result.error.code as string) === 'workspace-file/stale-version'
-          actions.saving(path, false, stale ? 'stale' : 'save')
-          // The refusal can precede the watch event; reading now shows what the save collided with.
-          if (stale) await load(path)
-          return
-        }
-        actions.saved(path, text, result.value.version, replaces)
-        await load(path)
-      }, () => {
-        // A Host that cannot be reached fails the save like one that refused it; the draft stays unsaved.
-        actions.saving(path, false, 'save')
-      })
+      if (entry === undefined) return false
+      actions.saving(path, replaces === undefined ? 'review' : 'draft')
+      let result
+      try {
+        result = await remote.workspaceFiles.write(sessionId, path, text, version, new AbortController().signal)
+      } catch {
+        // A transport failure leaves the draft in the tab that started the save.
+        if (tracked.get(path) === entry) actions.saving(path, false, 'save')
+        return false
+      }
+      if (tracked.get(path) !== entry) return false
+      if (!result.ok) {
+        const stale = (result.error.code as string) === 'workspace-file/stale-version'
+        actions.saving(path, false, stale ? 'stale' : 'save')
+        if (stale) await load(path)
+        return false
+      }
+      actions.saved(path, text, result.value.version, replaces)
+      await load(path)
+      return tracked.get(path) === entry
     },
     reload: (path) => { if (tracked.has(path)) void load(path) },
   }

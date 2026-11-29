@@ -346,6 +346,63 @@ describe('ask_user_question tool', () => {
     ])
   })
 
+  it.each(['legacy', 'timed'] as const)('dispatches the nested multiSelect flag in %s mode', async (mode) => {
+    const ctx = await setup({ mode, timeout: 30 })
+    const agent = stubAgent('nested-multi-select')
+    ctx.agents.enter(agent, undefined)
+    const seen: AskUserQuestionRequest[] = []
+    const submitted = { answers: [
+      { id: 'first', selected: ['Tests'] },
+      { id: 'targets', selected: ['Tests', 'Docs'] },
+      { id: 'single', selected: ['Docs'] },
+      { id: 'canonical', selected: ['Tests', 'Docs'] },
+    ] }
+    registerQuestionAnswerer(ctx, {
+      async ask(request) {
+        seen.push(request)
+        return submitted
+      },
+    })
+    const options = [{ label: 'Tests' }, { label: 'Docs' }]
+    const result = await ctx.tools.execute({
+      name: 'ask_user_question', callId: ToolCallId('nested'), signal: testToolSignal, agent,
+      arguments: { questions: [
+        { id: 'first', question: 'Select any number of options.', options, multiSelect: false },
+        { id: 'targets', question: 'Which targets?', options, multiSelect: true },
+        { id: 'single', question: 'Which one?', options, multi_select: false, multiSelect: true },
+        { id: 'canonical', question: 'Which targets?', options, multi_select: true, multiSelect: 'false' },
+      ] },
+    })
+
+    expect(seen[0]?.questions.map(question => question.multiSelect)).toEqual([false, true, false, true])
+    expect(result).toMatchObject({ isError: false, value: submitted })
+    const schema = ctx.tools.schemas().find(tool => tool.name === 'ask_user_question')?.parameters
+    expect(schema).toHaveProperty('properties.questions.items.properties.multi_select.type', 'boolean')
+    expect(schema).not.toHaveProperty('properties.questions.items.properties.multiSelect')
+    await ctx.fiber.dispose()
+  })
+
+  it.each(['legacy', 'timed'] as const)('rejects a non-boolean nested multiSelect before asking in %s mode', async (mode) => {
+    const ctx = await setup({ mode, timeout: -1 })
+    const answerer = vi.fn(async () => ({ answers: [] }))
+    registerQuestionAnswerer(ctx, { ask: answerer })
+    const result = await ctx.tools.execute({
+      name: 'ask_user_question', callId: ToolCallId('invalid-flag'), signal: testToolSignal,
+      arguments: { questions: [
+        { id: 'first', question: 'Continue?' },
+        { id: 'targets', question: 'Which targets?', multiSelect: 'true' },
+      ] },
+    })
+
+    expect(result).toMatchObject({
+      isError: true,
+      error: { info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } },
+      content: [{ type: 'text', text: expect.stringContaining('questions[1].multiSelect must be a boolean. Use multi_select: true or false.') }],
+    })
+    expect(answerer).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
   it('projects custom answers and multi-select choices', async () => {
     const ctx = await setup()
     registerQuestionAnswerer(ctx, {

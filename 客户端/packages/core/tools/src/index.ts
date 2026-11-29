@@ -222,6 +222,8 @@ export interface ToolOutputDefinition {
 
 /** A registered tool: its schema plus the execution function. */
 export interface ToolDefinition extends ToolSchema {
+  /** An explicit deny of any listed name also denies this inherited tool. Allow lists still match its own name. */
+  readonly deniedWith?: readonly string[]
   /** Mandatory canonical output declaration. */
   readonly output: ToolOutputDefinition
   /**
@@ -755,11 +757,11 @@ class ToolLayer implements ScopeLayer {
       && this.mode === undefined
   }
 
-  /** Whether every compiled restriction in this layer admits a global tool name. */
-  admits(name: string): boolean {
-    for (const filter of this.restrictions.values()) {
-      if ((filter.allow !== undefined && !filter.allow.has(name))
-        || (filter.deny !== undefined && filter.deny.has(name))) return false
+  /** Whether every compiled restriction in this layer admits the inherited tool. */
+  admits(tool: ToolDefinition): boolean {
+    for (const { allow, deny } of this.restrictions.values()) {
+      if (allow !== undefined && !allow.has(tool.name)) return false
+      if (deny !== undefined && (deny.has(tool.name) || tool.deniedWith?.some(name => deny.has(name)))) return false
     }
     return true
   }
@@ -1205,7 +1207,7 @@ export class ToolRuntime extends Service {
       restrictableNames.add(name)
       // Restrictions intersect across the whole chain: any scope on it may
       // mask an inherited name for everything nested inside it.
-      if (layers.every(layer => layer.admits(name))) visible.set(name, definition)
+      if (layers.every(layer => layer.admits(definition))) visible.set(name, definition)
     }
     // The scope's own registrations last, shadowing an inherited name and
     // outside the filter above.

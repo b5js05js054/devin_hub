@@ -780,12 +780,19 @@ describe('Team shared task DAG', () => {
       action: 'complete',
     })
     expect(completed.status).toBe('completed')
-    expect(ctx.agentTeams.getTask(beta, second.id).ready).toBe(true)
+    expect(ctx.agentTeams.getTask(beta, second.id)).toMatchObject({ ready: true, writeScopeWarnings: [] })
     const secondClaim = await ctx.agentTeams.updateTask(beta, {
       taskId: second.id,
       expectedRevision: second.revision,
       action: 'claim',
     })
+    expect(secondClaim.writeScopeWarnings).toEqual([])
+    const history = await storedEvents(ctx, lead.id)
+    const replayed = history.reduce(teamProjectionDefinition.apply, teamProjectionDefinition.init(lead.session.header))
+    expect(teamProjectionDefinition.wire.view(replayed).tasks).toMatchObject([
+      { id: first.id, status: 'completed', writeScopeWarnings: [] },
+      { id: second.id, status: 'in_progress', writeScopeWarnings: [] },
+    ])
     const released = await ctx.agentTeams.updateTask(beta, {
       taskId: second.id,
       expectedRevision: secondClaim.revision,
@@ -875,7 +882,13 @@ describe('Team shared task DAG', () => {
     const { ctx, lead } = await setup(['hang'])
     const started = await spawn(ctx, lead, 'owner')
     const owner = await waitRunning(ctx, started.member.id)
-    const task = await ctx.agentTeams.createTask(owner, { subject: 'lifecycle', description: 'lifecycle' })
+    const task = await ctx.agentTeams.createTask(owner, {
+      subject: 'lifecycle', description: 'lifecycle', writeScopes: ['src'],
+    })
+    const peer = await ctx.agentTeams.createTask(lead, {
+      subject: 'shared directory', description: 'also edits src', writeScopes: ['src'],
+    })
+    await ctx.agentTeams.updateTask(lead, { taskId: peer.id, expectedRevision: peer.revision, action: 'claim' })
     const assigned = await ctx.agentTeams.updateTask(lead, {
       taskId: task.id,
       expectedRevision: task.revision,
@@ -893,6 +906,7 @@ describe('Team shared task DAG', () => {
       expectedRevision: assigned.revision,
       action: 'complete',
     })
+    expect.soft(complete.writeScopeWarnings).toEqual([])
     await expect(ctx.agentTeams.updateTask(lead, {
       taskId: task.id,
       expectedRevision: complete.revision,
@@ -904,18 +918,25 @@ describe('Team shared task DAG', () => {
       expectedRevision: complete.revision,
       action: 'reopen',
     })
+    expect(reopened).toMatchObject({
+      status: 'pending', ready: true, writeScopeWarnings: [`write scopes overlap with ${peer.id}`],
+    })
+    expect(ctx.agentTeams.getTask(lead, peer.id).writeScopeWarnings).toEqual([])
     const claimed = await ctx.agentTeams.updateTask(owner, {
       taskId: task.id,
       expectedRevision: reopened.revision,
       action: 'claim',
     })
+    expect(claimed.writeScopeWarnings).toEqual([`write scopes overlap with ${peer.id}`])
+    expect(ctx.agentTeams.getTask(lead, peer.id).writeScopeWarnings).toEqual([`write scopes overlap with ${task.id}`])
     const deleted = await ctx.agentTeams.updateTask(owner, {
       taskId: task.id,
       expectedRevision: claimed.revision,
       action: 'delete',
     })
-    expect(deleted.status).toBe('deleted')
-    expect(ctx.agentTeams.listTasks(lead)).toEqual([])
+    expect(deleted).toMatchObject({ status: 'deleted', writeScopeWarnings: [] })
+    expect(ctx.agentTeams.getTask(lead, task.id).writeScopeWarnings).toEqual([])
+    expect(ctx.agentTeams.listTasks(lead)).toMatchObject([{ id: peer.id, writeScopeWarnings: [] }])
     await expect(ctx.agentTeams.updateTask(owner, {
       taskId: task.id,
       expectedRevision: deleted.revision,

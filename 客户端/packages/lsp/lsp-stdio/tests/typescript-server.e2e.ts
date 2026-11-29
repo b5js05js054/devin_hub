@@ -1,7 +1,7 @@
 /**
  * Keyless real-server e2e: drives the real `typescript-language-server` through the full
- * `ctx.lsp` → `dsh-lsp-stdio` stack over the base protocol, exercising all four operations. No API
- * key needed — the server is a local dev dependency. This establishes one compatibility floor
+ * `ctx.lsp` → `dsh-lsp-stdio` stack, including cross-file symbol searches and direct calls. The
+ * server is a local dev dependency. This establishes one compatibility floor
  * (TypeScript), not a cross-language claim.
  */
 
@@ -9,19 +9,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdtemp, mkdir, rm, writeFile, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createRequire } from 'node:module'
 import { Context } from '@deepseek-ai/cordis'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import Lsp, { type LspQueryRequest, type LspQueryResult } from '@deepseek-ai/dsh-lsp'
 import * as LspLocal from '@deepseek-ai/dsh-lsp-stdio'
 
-// The server binary is a dev dependency of this package; resolve its pnpm-hoisted .bin path.
-const serverBin = join(
-  new URL('..', import.meta.url).pathname,
-  'node_modules',
-  '.bin',
-  'typescript-language-server',
-)
+const resolvePackage = createRequire(import.meta.url).resolve
+const serverCli = resolvePackage('typescript-language-server/lib/cli.mjs')
+const tsserver = resolvePackage('typescript/lib/tsserver.js')
 
 let root: string
 let ws: string
@@ -52,6 +49,13 @@ beforeAll(async () => {
     '',
   ].join('\n'))
 
+  await writeFile(join(ws, 'report.ts'), [
+    "import { describe, Circle } from './shapes'",
+    'export function renderReport() {',
+    '  return describe(new Circle(3))',
+    '}',
+  ].join('\n'))
+
   ctx = new Context()
   await ctx.plugin(Lsp)
   await ctx.plugin(LocalSubprocessRuntime)
@@ -59,8 +63,9 @@ beforeAll(async () => {
   await ctx.plugin(LspLocal, {
     servers: {
       typescript: {
-        command: serverBin,
-        args: ['--stdio'],
+        command: process.execPath,
+        args: [serverCli, '--stdio'],
+        initializationOptions: { tsserver: { path: tsserver, useSyntaxServer: 'never' } },
         extensionToLanguage: { '.ts': 'typescript', '.tsx': 'typescriptreact' },
       },
     },
@@ -83,6 +88,25 @@ function locations(result: LspQueryResult): readonly { uri: string }[] {
 }
 
 describe('real typescript-language-server', () => {
+  it('finds a matching function declared in a different workspace file', async () => {
+    const result = await ctx.lsp.query({ ...at('workspaceSymbol', 1, 1), query: 'renderReport' })
+    if (result.kind !== 'workspaceSymbols') throw new Error(`expected workspaceSymbols, got ${result.kind}`)
+    expect(result.symbols).toMatchObject([{ name: 'renderReport', kind: 'Function', range: { start: { line: 1 } } }])
+    expect(result.symbols[0]?.uri).toMatch(/\/report\.ts$/u)
+  }, 60_000)
+
+  it.each([
+    ['incomingCalls', 'shapes.ts', 10, 17],
+    ['outgoingCalls', 'report.ts', 2, 18],
+  ] as const)('%s finds the cross-file caller, callee and call site', async (operation, file, line, character) => {
+    const result = await ctx.lsp.query(at(operation, line, character, file))
+    if (result.kind !== 'calls') throw new Error(`expected calls, got ${result.kind}`)
+    const edge = result.calls.find(call => call.from.name === 'renderReport' && call.to.name === 'describe')
+    expect(edge?.from.uri).toMatch(/\/report\.ts$/u)
+    expect(edge?.to.uri).toMatch(/\/shapes\.ts$/u)
+    expect(edge?.fromRanges).toEqual([{ start: { line: 2, character: 9 }, end: { line: 2, character: 17 } }])
+  }, 60_000)
+
   it('resolves the definition of a call site to its declaration', async () => {
     // `export const text = describe(c)` (line 15): `describe` begins at column 21.
     const result = await ctx.lsp.query(at('goToDefinition', 15, 22))

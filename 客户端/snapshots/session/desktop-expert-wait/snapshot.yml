@@ -1,0 +1,9 @@
+version: 1
+scenario: desktop-expert-wait
+profile: headless
+composition: ptc
+recording: authored
+header:
+  class: desktop-expert-wait
+  pin: true
+  toolSchemasSource: ptc-turn

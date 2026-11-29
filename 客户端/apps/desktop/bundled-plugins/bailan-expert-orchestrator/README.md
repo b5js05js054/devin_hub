@@ -12,6 +12,54 @@ A DeepSeek Harness (DSH) **agent preset plugin**: once installed, DSH gets a "�
 
 ---
 
+<a id="everyday-development"></a>
+
+## Everyday development with BaiLan
+
+Open your project folder, start a **白岚专家提供** session and select your configured model in the composer. The preset runs local `.claude/agents` definitions through BaiLan’s `spawn` provider. An expert uses the model from its BaiLan expert profile or the current session model. Use the credentials your chosen provider requires. No Claude login is needed. The optional `subagent_claude_code` tool launches Claude Code with its own configuration and authentication. Claude CLI commands and hosted Claude sessions are outside the local file format’s scope.
+
+### Add a read-only project expert
+
+Create `.claude/agents/bailan-entry-reader.md` in the session’s current working directory. Copy the Markdown below, including its YAML header.
+
+```markdown
+---
+name: bailan-entry-reader
+description: Finds the startup command and entry file for this project.
+tools: [Read, Glob, Grep]
+---
+
+Find the project's documented startup command and trace it to its entry file. Cite the path and line for each step. If a step is undocumented, say which files you checked.
+```
+
+Ask “List file-defined experts and summon `bailan-entry-reader` to find this project’s startup command.” The orchestrator can list the name with `list_experts({bySource: '.file-layer'})` and pass it as `expert` to `summon_expert`. Check for the cited command and source location in the answer. File edits take effect on the next list or summon. The composer picker reads the merged roster, and `/expert-<name>` shortcuts cover the 11 bundled experts. Use the declared name in chat for a new file-defined expert.
+
+For the same `name`, BaiLan first checks project `.dsh/experts`, then user `$DSH_HOME/experts` (default `~/.dsh/experts`), project `.claude/agents`, and finally user `$CLAUDE_CONFIG_DIR/agents` (default `~/.claude/agents`). The first matching definition wins. Use a distinctive name to avoid existing roster aliases or titles. Each directory is scanned for top-level `.md` files. A Claude-format definition needs a nonempty `name` and `description`. Its Markdown body supplies the instructions.
+
+`tools` and `disallowedTools` accept whole, case-sensitive tool names in a YAML list or a comma-separated string. An imported expert can use only tools available to the parent and permitted by its definition. Both user and project BaiLan expert profiles can further restrict tools and MCP servers. A denial in either profile takes precedence. Every imported expert calls its allowed tools directly in `native` mode and cannot call `run_code`, even when the parent uses PTC. Other BaiLan experts inherit their parent’s tool mode. The example can only read and search files. `tools: []` permits no tools.
+
+If a PTC parent uses an older `spawn` provider that lacks support for child presets, BaiLan rejects the summon. Use a client with expert preset support to run the imported definition.
+
+A `Bash` grant allows the shell tool (`pwsh` on Windows). A command rule such as `Bash(git status)`, an unknown tool, or an unsupported field such as `hooks`, `permissionMode` or `mcpServers` disables that definition. A string `model` produces a notice and leaves model selection to BaiLan. `color` has no effect.
+
+### Check a local webpage
+
+On Windows Desktop, the first `browser` call from the orchestrator or a newly summoned expert with browser access opens a visible Chrome or Microsoft Edge window by default. The `standard`, `ptc` and `cordis` desktop presets also open a visible window on first use. Install either browser locally. For example, ask “Open my running preview, click its Help link, and return a screenshot.” Each session controls its own browser window. Your personal tabs and Desktop sidebar tabs stay separate.
+
+To start headless, ask for `headed: false` on the first call. These `browser` arguments capture a local preview already running at the example address.
+
+```json
+{"commands":[["open","http://127.0.0.1:5173"],["screenshot","preview.png"]],"headed":false}
+```
+
+Omitting `headed` keeps the current mode. Setting `headed: true` shows the window. Switching modes restarts that session’s browser and closes its pages. A successful screenshot returns its absolute path.
+
+### Navigate code or edit a notebook cell
+
+For JavaScript or TypeScript, ask “Find the definition of this function, then show who calls it and which functions it calls.” Desktop’s `lsp` uses the bundled language server by default. `workspaceSymbol` searches the project containing `file_path` by name. `incomingCalls` and `outgoingCalls` take the file and the cursor on the symbol, with one-based `line` and UTF-16 `character`. The bundled TypeScript server reports `LSP_UNSUPPORTED_OPERATION` for `diagnostics`. Use the project’s type-check command for compiler errors. Other languages need a configured server for their file extension.
+
+For an existing Jupyter nbformat 4 `.ipynb`, ask “Read the notebook and insert a Markdown introduction before the first cell.” `notebook_edit` takes exactly one selector, an existing `cell_id` or a zero-based `cell_index`. Insert goes before the selected cell, or appends at the cell count. Replace supplies the complete new source. Replacing code clears that cell’s outputs and execution count. Delete removes the selected cell. These edits preserve other cells and never start a kernel or run code.
+
 ## How it works
 
 - **Per-turn triage + five anchors** — every user message re-enters the loop (large task / small implementation / read-only); the five-anchor self-check runs before every action (review | converge | anti-drift | collaborate | resources) to prevent cross-turn drift.
@@ -58,6 +106,8 @@ Both switches ship **off** by default; if you enable them, enable them **togethe
 
 This bundle is supplied by the BaiLan client as `bailan-expert-orchestrator`; pick **白岚专家提供** in the session preset picker. The session id and runtime directory remain `expert-orchestrator`. No upstream plugin install, support, or update entry is provided.
 
+After upgrading Desktop, restart the client and open a new **白岚专家提供** session. The orchestrator and newly summoned experts can use `browser` to open pages, click, fill forms, and take screenshots. An expert profile can exclude `browser` with `tools.deny` or a `tools.allow` list that omits it. A resumed expert keeps the permissions saved at its original summon. Summon it again to apply current permissions.
+
 The taskboard and message bus use `python3` in standalone installations. Desktop supplies an explicit interpreter through `DSH_EXPERT_ORCHESTRATOR_PYTHON`; ASAR paths resolve to the corresponding `.asar.unpacked` scripts. The desktop packager must unpack both Python tools. The bundled `trim-cli` wrapper and binary are not part of this package.
 
 The public **Expert sources** settings section only manages expert sources and custom experts; it does not install or update this plugin. The separate host plugin configuration contains the provider and auto-claim controls.
@@ -72,7 +122,7 @@ After install, only the **11 bundled core experts** ship in `skills/expert-orche
 
 Expert management is per-expert: any single expert inside an installed source can be disabled individually (files stay, re-enable anytime), and the settings page lets you create/edit/soft-delete up to **200 custom experts** — custom experts rank just below bundled-core and take precedence over source-pack duplicates when chosen as the dedup representative; built-in and source-pack experts are read-only references (copy to a custom expert to modify); custom prompts are user-written, skip third-party source scanning, and are subject to length limits.
 
-The deployer never deletes anything in the target directory, refreshes protocol files when the deployment revision changes, and treats `lessons.md` and `expert-sources/` (downloaded source packs + merged roster view) as user data (add-only).
+The deployer never deletes anything in the target directory. It refreshes protocol files when the deployment revision changes. Restarting on the same revision preserves local edits. The deployer treats `lessons.md` and `expert-sources/` (downloaded source packs + merged roster view) as user data (add-only).
 
 ### Composer expert picker (BaiLan client)
 
@@ -83,7 +133,7 @@ Instead of writing "summon the X expert" in every message, the **专家** (Exper
 - **How it applies** — the selection is scoped to that session and reaches the orchestrator as runtime context ("this session has these experts assigned"). Just state the task afterwards: several experts go through `summon_experts`, a single one through `summon_expert`; with a team selected the orchestrator may summon only the members relevant to the task rather than the whole team every time. Changing or clearing the selection takes effect from the next message.
 - **Limits** — a disabled, renamed, or removed expert shows as unavailable in the picker and is left out of the orchestrator hint; a summoned expert's own session never inherits the selection; only the 200 most recently updated session selections are kept on disk.
 
-When called through `run_code`, both summon tools return a background `jobId`. After the completion notice, call `job_output` to collect the answer or the batch’s per-expert results. Use `job_kill` to stop the work. If the dispatching program itself times out before returning the ID, `job_list` lists the session’s accepted jobs. Direct tool calls wait for their answers. A native batch returns each successful expert’s full answer alongside any individual errors.
+When called through `run_code`, both summon tools return a background `jobId`. The parent continues independent work in the same turn. When the parent reaches the end of its independent work, the dispatching turn stays open until its experts report. Steering continues the same turn, and stopping it cancels its running experts. Use `job_output({ job_id: jobId })` to collect the answer or the batch’s per-expert results. Use `job_kill` to stop the work. If the dispatching program itself times out before returning the ID, `job_list` lists the session’s accepted jobs. For a direct call with one expert, supply the task, its scope and the acceptance criteria. The host delivers the expert’s reply to the parent session. A standalone safety-interruption notice ends that assignment and returns a tool error to the parent. Wait for a background job only when the call returned its ID. A native batch returns each successful expert’s full answer alongside any individual errors.
 
 **Where summoned experts show up**: an expert runs as an ordinary subagent (its session is labelled `expert:<name>`), not as a teammate of the client's Agent Teams feature, so it is not part of that panel's member roster. A BaiLan client with Agent Teams enabled lists the session's summoned experts in a separate "子智能体" (Subagents) section of the panel, with their run state and a click-through to each conversation. Local experts can read the root Team board. For a follow-up, use the target returned by the Team’s `list_agents` tool with `send_message`.
 
@@ -91,7 +141,7 @@ When called through `run_code`, both summon tools return a background `jobId`. A
 
 The 11 bundled core experts are registered as **modelInvocable:false host skills** (`skills/expert-gestures/expert-<name>.md`, generated from the bundled-core roster together with the preset declaration by `scripts/gen-preset-declaration.mjs`). Type `/expert-<name>` directly in your message (e.g. `/expert-backend-engineer`, `/expert-tech-writer`) and the host pre-step hook **deterministically injects** the matching gesture skill — zero model invocations, no model decision step (such skills never appear in the model skill catalog, and the model cannot invoke them through the skill tool, so they add no catalog token overhead).
 
-After the injection, the persona is still resolved live through the file-layer-first chain: **project `<cwd>/.dsh/experts/<name>.md` > global `~/.dsh/experts/<name>.md` > bundled `skills/expert-orchestration/experts/<name>.md`** (exact name match only, same semantics as summon_expert; file edits take effect immediately). If none of the three layers matches, the gesture fails loudly instead of improvising an expert from memory.
+After the injection, the persona is still resolved live through the file-layer-first chain: **project `<cwd>/.dsh/experts/<name>.md` > global `~/.dsh/experts/<name>.md` > bundled `skills/expert-orchestration/experts/<name>.md`** (exact name match only). These gestures read native expert files. Use `summon_expert` for `.claude/agents` definitions. File edits take effect on the next use. If none of the three layers matches, the gesture fails loudly instead of improvising an expert from memory.
 
 Scope and conflict resolution: the gesture **covers only the stable roster** — file-layer experts (freely created/edited) and source-pack experts (managed per source) are never registered. Name conflicts with existing skills are resolved deterministically by the host (within a layer, ascending rank: project `.dsh/skills`=100 < project `.agents/skills`=200 < this preset's gestures=300 < global `~/.dsh/skills`=400 < `~/.agents/skills`=500; across layers the nearest layer wins outright; losers are dropped with a warning) — a user's project-level skill with the same name deterministically outranks the gesture. The skill declaration-line format and gesture mechanics are verified dimension-by-dimension on both host generations (0.1.7-alpha.2 and 0.2.x; see `docs/internal/verification/`); for an already-deployed preset the gesture layer activates at the next VERSION-marker refresh (restart-level items are flagged as "pending user restart re-test" in that record).
 

@@ -1,0 +1,1 @@
+普通模式下，主会话提出需要用户批准的方案时，先向用户说明当前方案，随即按技能第 2 节调用 `ask_user_question` 呈现「同意执行」「调整方案」单选卡（题目 id 为 `expert-plan-confirmation`）。native 直接调用，PTC 在 `run_code` 中返回 `tools.ask_user_question` 的完整结果。取得对当前方案的批准后才委派实施专家。只读、已授权任务和已明确批准的同一方案照常继续。正式计划模式的最终审批使用 `exit_plan_mode`。

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { TIMED_WAIT_PARAMETER } from '@deepseek-ai/dsh-user-questions'
@@ -537,6 +537,44 @@ describe('web e2e: resident question composer round trip', () => {
   }, 60_000)
 
 })
+
+it.skipIf(MODE === 'record')('submits both choices on the second page of a PTC question', async () => {
+  const fixture = fileURLToPath(new URL('../../../snapshots/session/ptc-argument-recovery/session.v4.jsonl', import.meta.url))
+  const [task] = fixtureUserPrompts(await readFile(fixture, 'utf8'))
+  if (task === undefined) throw new Error('missing question task in replay fixture')
+  // The headless scenario compares the full log. Here the browser supplies the answers.
+  const scaffold = await launchWebScaffold({ replayFixture: fixture, toolsMode: 'ptc', compareReplaySession: false })
+  let browser: Browser | undefined
+  onTestFinished(async () => {
+    try { await browser?.close() } finally { await scaffold.close() }
+  })
+  const replies: string[] = []
+  scaffold.ctx.on('session/event', (_session, event) => {
+    if (event.type !== 'tool/ptc-dispatch' || event.data.name !== 'ask_user_question') return
+    for (const block of event.data.content) if (block.type === 'text') replies.push(block.text)
+  })
+  browser = await chromium.launch()
+  const page = await newEnglishPage(browser)
+  await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+  await connectFreshWorkspace(page, scaffold.workspaceCwd)
+  const input = page.locator('[data-composer-input]').first()
+  await input.fill(task)
+  await input.press('Enter')
+  const panel = page.locator('[data-question-key]')
+  await panel.getByRole('radio', { name: 'Check', exact: true }).click()
+  const size = panel.getByRole('checkbox', { name: 'Size', exact: true })
+  const name = panel.getByRole('checkbox', { name: 'Name', exact: true })
+  await size.click()
+  await name.click()
+  expect(await size.getAttribute('aria-checked')).toBe('true')
+  expect(await name.getAttribute('aria-checked')).toBe('true')
+  const settled = scaffold.whenTurnSettled()
+  await panel.getByRole('button', { name: 'Submit', exact: true }).click()
+  await settled
+  expect(replies.map(text => JSON.parse(text))).toEqual([{ answers: [
+    { id: 'action', selected: ['Check'] }, { id: 'checks', selected: ['Size', 'Name'] },
+  ] }])
+}, 120_000)
 
 describe.skipIf(MODE === 'record')('web e2e: cancelled question transcript', () => {
   let seeded: SeededTranscript

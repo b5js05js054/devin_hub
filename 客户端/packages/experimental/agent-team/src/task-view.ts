@@ -27,7 +27,8 @@ export function taskReady(state: TeamState, task: TeamTaskSnapshot): boolean {
 }
 
 /**
- * Derive one task view with owner name, readiness, and advisory write overlaps.
+ * Derive one task view with owner name and readiness. Pending and in-progress
+ * tasks receive write-scope warnings about other in-progress tasks.
  * A committing caller may pass its pre-append state because `task` supplies the
  * new value explicitly; owner names, blocker readiness, and other task scopes
  * do not change when that snapshot is appended.
@@ -42,10 +43,12 @@ export function projectTaskView(state: TeamState, task: TeamTaskSnapshot): TeamT
       ? 'lead'
       : state.members.find(member => member.id === task.ownerId)?.name ?? subagentTarget(task.ownerId)
   const warnings = new Set<string>()
-  for (const other of state.tasks) {
-    if (other.id === task.id || other.status !== 'in_progress') continue
-    if (task.writeScopes.some(left => other.writeScopes.some(right => scopesOverlap(left, right)))) {
-      warnings.add(`write scopes overlap with ${other.id}`)
+  if (task.status === 'pending' || task.status === 'in_progress') {
+    for (const other of state.tasks) {
+      if (other.id === task.id || other.status !== 'in_progress') continue
+      if (task.writeScopes.some(left => other.writeScopes.some(right => scopesOverlap(left, right)))) {
+        warnings.add(`write scopes overlap with ${other.id}`)
+      }
     }
   }
   return {

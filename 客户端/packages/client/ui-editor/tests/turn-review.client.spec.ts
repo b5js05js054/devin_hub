@@ -22,7 +22,7 @@ describe('rejectTurn', () => {
     const { remote, writes } = remoteOf()
     const result = await rejectTurn(remote, 's' as never, undefined, files, async () => diff)
     expect(writes).toEqual(['/w/a.ts', '/w/b.ts'])
-    expect(result).toEqual({ restored: [{ path: '/w/a.ts', text: 'old' }, { path: '/w/b.ts', text: 'old' }] })
+    expect(result).toEqual({ restored: [{ path: '/w/a.ts', text: 'old\n' }, { path: '/w/b.ts', text: 'old\n' }] })
   })
 
   it('writes nothing when a file cannot be planned', async () => {
@@ -36,6 +36,6 @@ describe('rejectTurn', () => {
     const { remote, writes } = remoteOf('/w/b.ts')
     const result = await rejectTurn(remote, 's' as never, undefined, files, async () => diff)
     expect(writes).toEqual(['/w/a.ts'])
-    expect(result).toEqual({ failed: 'b.ts', written: [{ path: '/w/a.ts', text: 'old' }] })
+    expect(result).toEqual({ failed: 'b.ts', written: [{ path: '/w/a.ts', text: 'old\n' }] })
   })
 })

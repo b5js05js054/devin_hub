@@ -1,7 +1,7 @@
 /**
- * Model-facing read, read_image, write, and edit tools over `ctx.fs`. This package owns schemas, validation,
+ * Model-facing text, image, and notebook tools over `ctx.fs`. This package owns schemas, validation,
  * read windows, formatting, and observation events, never a concrete provider. An optional
- * event policy supplies mutation guards; without one the tools use unconditional provider calls.
+ * event policy enforces prior observations. Notebook edits also guard the version read for the edit.
  * @module @deepseek-ai/dsh-tool-fs
  */
 
@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import { applyReadTool, READ_LIMIT, STREAM_MIN_SIZE } from './read.ts'
 import { applyWriteTool } from './write.ts'
 import { applyEditTool } from './edit.ts'
+import { applyNotebookEditTool } from './notebook-edit.ts'
 import { applyReadImageTool } from './read-image.ts'
 import { READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from './read-render.ts'
 import { FsSandboxController } from './sandbox.ts'
@@ -30,7 +31,7 @@ export interface Config {
   readImage?: boolean
   /** Register `write` and its guidance. Defaults to true. */
   write?: boolean
-  /** Register `edit` and its guidance. Defaults to true. */
+  /** Register `edit`, its guidance, and `notebook_edit`. Defaults to true. */
   edit?: boolean
   /** Default and maximum number of lines returned by one `read` call. */
   readLimit?: number
@@ -87,12 +88,15 @@ export function apply(ctx: Context, config: Config): void {
       applyReadImageTool(imageCtx)
     })
   }
-  // One escalation API shared by both mutating tools: advertisement gating,
+  // One escalation API shared by mutation tools: advertisement gating,
   // per-call policy resolution, and denial-marker mapping, all keyed off whether
   // the mounted ctx.fs confines (ctx.fs.sandboxMode).
   if (resolved.write || resolved.edit) {
     const sandbox = new FsSandboxController(ctx)
     if (resolved.write) applyWriteTool(ctx, sandbox)
-    if (resolved.edit) applyEditTool(ctx, sandbox)
+    if (resolved.edit) {
+      applyEditTool(ctx, sandbox)
+      applyNotebookEditTool(ctx, sandbox)
+    }
   }
 }

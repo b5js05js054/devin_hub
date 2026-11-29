@@ -43,7 +43,7 @@ These rows have no durable roster phase. Local experts share the root board. To 
 
 Ready pending tasks use idle, blocked pending tasks use warning, in-progress tasks use ongoing, and completed tasks use done.
 
-The read-only task board shows task identity, owner, blockers, readiness, advisory write scopes, and overlap warnings. Descriptions longer than two lines have an expand toggle. Section headings show member, subagent, and task counts; an empty board shows a short description, and a lone member with no tasks and at most one other subagent uses a single-column panel. Team agents create and update tasks through their tools; the panel provides no task mutation controls. When the projection reports a rejected persisted Team record, the panel shows that failure above the last valid roster and tasks.
+The read-only task board shows task identity, owner, blockers, readiness, and advisory write scopes. For pending and in-progress tasks, the panel shows the ID of each in-progress task whose declared scope overlaps, in the current interface language. Descriptions longer than two lines have an expand toggle. Section headings show member, subagent, and task counts; an empty board shows a short description, and a lone member with no tasks and at most one other subagent uses a single-column panel. Team agents create and update tasks through their tools; the panel provides no task mutation controls. When the projection reports a rejected persisted Team record, the panel shows that failure above the last valid roster and tasks.
 
 -----
 

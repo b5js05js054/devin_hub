@@ -7,12 +7,12 @@
  */
 
 import type { GenericCallView } from '@deepseek-ai/dsh-tools'
-import type { LspDiagnostic, LspHover, LspLocation, LspOperation, LspPosition, LspSymbol } from '@deepseek-ai/dsh-lsp'
+import type { LspCall, LspDiagnostic, LspHover, LspLocatedSymbol, LspLocation, LspOperation, LspPosition, LspSymbol } from '@deepseek-ai/dsh-lsp'
 import { posix, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** The operations the tool exposes, as a runtime tuple for schema enum + validation. */
-export const LSP_OPERATIONS: readonly LspOperation[] = ['goToDefinition', 'findReferences', 'goToImplementation', 'hover', 'documentSymbol', 'diagnostics']
+export const LSP_OPERATIONS: readonly LspOperation[] = ['goToDefinition', 'findReferences', 'goToImplementation', 'hover', 'documentSymbol', 'diagnostics', 'workspaceSymbol', 'incomingCalls', 'outgoingCalls']
 
 /** Operations that act on the whole document and need no cursor position. */
 const DOCUMENT_OPERATIONS: readonly LspOperation[] = ['documentSymbol', 'diagnostics']
@@ -29,12 +29,14 @@ export interface LspToolInput {
   readonly filePath: string
   /** Zero-based UTF-16 position converted from the one-based model coordinates. */
   readonly position: LspPosition
+  readonly query?: string
 }
 
 /** The raw, schema-typed argument shape. */
 export interface LspToolArgs {
   readonly operation: string
   readonly file_path: string
+  readonly query?: string
   readonly line?: number
   readonly character?: number
 }
@@ -42,7 +44,7 @@ export interface LspToolArgs {
 /**
  * Validate and convert model arguments: `operation` must be a known one; position operations need
  * positive one-based integer `line`/`character`, converted to the seam's zero-based position.
- * `documentSymbol` and `diagnostics` cover the whole file and ignore the cursor.
+ * Whole-file operations and workspace symbol searches ignore the cursor.
  * @param args - the schema-validated raw arguments.
  * @returns the validated input with a zero-based position.
  * @throws Error when the operation is unknown or a needed coordinate is not a positive integer.
@@ -52,6 +54,9 @@ export function parseLspArgs(args: LspToolArgs): LspToolInput {
     throw new Error(`operation must be one of ${LSP_OPERATIONS.join(', ')}`)
   }
   if (args.file_path.trim().length === 0) throw new Error('file_path must be a non-empty string')
+  if (args.operation === 'workspaceSymbol') {
+    return { operation: args.operation, filePath: args.file_path, position: { line: 0, character: 0 }, query: args.query ?? '' }
+  }
   if (DOCUMENT_OPERATIONS.includes(args.operation)) {
     return { operation: args.operation, filePath: args.file_path, position: { line: 0, character: 0 } }
   }
@@ -65,7 +70,7 @@ export function parseLspArgs(args: LspToolArgs): LspToolInput {
   }
 }
 
-/** Whether a string is one of the four operations. */
+/** Whether a string names a supported operation. */
 function isOperation(value: string): value is LspOperation {
   return (LSP_OPERATIONS as readonly string[]).includes(value)
 }
@@ -151,6 +156,50 @@ export function formatDiagnostics(diagnostics: readonly LspDiagnostic[], maxResu
     return `${d.range.start.line + 1}:${d.range.start.character + 1} ${d.severity}${tag === '' ? '' : ` [${tag}]`} ${d.message}`
   })
   return boundResult(rows.join('\n'), maxResultChars, 'diagnostics')
+}
+
+/**
+ * Render workspace symbols with one-based source locations.
+ * @param symbols - matching symbols in server order.
+ * @param workspaceUri - the provider's canonical workspace URI.
+ * @param maxLocations - maximum symbols to display.
+ * @param maxResultChars - complete rendered character budget.
+ * @returns bounded symbol rows or a no-results message.
+ */
+export function formatWorkspaceSymbols(
+  symbols: readonly LspLocatedSymbol[], workspaceUri: string, maxLocations: number, maxResultChars: number,
+): string {
+  return formatRows(symbols, 'symbols', maxLocations, maxResultChars, symbol => `${symbol.kind} ${formatEndpoint(symbol, workspaceUri)}`)
+}
+
+/**
+ * Render caller and callee locations plus the first call site when the server supplies one.
+ * @param calls - direct edges with call sites in the caller document.
+ * @param workspaceUri - the provider's canonical workspace URI.
+ * @param maxLocations - maximum edges to display.
+ * @param maxResultChars - complete rendered character budget.
+ * @returns one caller-to-callee row per visible edge, with its first reported call site.
+ */
+export function formatCalls(calls: readonly LspCall[], workspaceUri: string, maxLocations: number, maxResultChars: number): string {
+  return formatRows(calls, 'calls', maxLocations, maxResultChars, ({ from, to, fromRanges }) => {
+    const edge = `${formatEndpoint(from, workspaceUri)} → ${formatEndpoint(to, workspaceUri)}`
+    const first = fromRanges[0]?.start
+    if (!first) return edge
+    const site = `${renderUri(from.uri, workspaceUri)}:${first.line + 1}:${first.character + 1}`
+    return fromRanges.length === 1 ? `${edge}, call at ${site}` : `${edge}, first call at ${site} (${fromRanges.length} sites)`
+  })
+}
+
+function formatEndpoint(symbol: LspLocatedSymbol, workspaceUri: string): string {
+  const { line, character } = symbol.range.start
+  return `${symbol.name} (${renderUri(symbol.uri, workspaceUri)}:${line + 1}:${character + 1})`
+}
+
+function formatRows<T>(items: readonly T[], label: string, limit: number, maxChars: number, row: (item: T) => string): string {
+  const rows = items.slice(0, limit).map(row)
+  const omitted = items.length - rows.length
+  if (omitted > 0) rows.push(`… ${omitted} more omitted (limit ${limit}).`)
+  return boundResult(rows.join('\n') || `No ${label}.`, maxChars, label)
 }
 
 /** Bound a complete rendered result, including the truncation notice itself. */

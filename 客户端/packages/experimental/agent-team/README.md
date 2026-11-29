@@ -75,7 +75,7 @@ Any member can add a task with a title, details, optional dependencies on other 
 
 Tasks have an owner: a member claims a task to start work, completes it when done, releases it back, or reopens it; the Lead can assign a task to any member. Every change is compare-and-set: an update based on an outdated copy is rejected, so two members cannot silently overwrite each other's work.
 
-File hints produce warnings when two in-progress tasks plan to touch overlapping paths — they never block anything. Deleted tasks remain in history but disappear from the active list.
+Pending and in-progress tasks show an advisory warning when their write scopes overlap those of another in-progress task. Completing a task clears the warnings involving it. Tasks can still be claimed while a warning is visible. Deleted tasks remain in history but disappear from the active list.
 
 ### Waiting and interruption
 

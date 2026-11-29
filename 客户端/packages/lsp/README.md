@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The lsp group lets agents navigate code through configured language servers: go to definitions, find references and implementations, and read hover documentation. Use `lsp-stdio` to connect local stdio language-server commands and extension mappings, and `tool-lsp` to make those operations available to the model. The shared `lsp` package keeps provider choice and normalized results consistent, so changing servers does not change model requests. Deployments must supply and configure their language servers; this group ships none.
+The lsp group lets agents navigate code through configured language servers: go to definitions, find references and implementations, inspect symbols and diagnostics, read hover documentation, and follow direct calls. Use `lsp-stdio` to connect local stdio language-server commands and extension mappings, and `tool-lsp` to make those operations available to the model. The shared `lsp` package keeps provider choice and normalized results consistent, so changing servers does not change model requests. Deployments must supply and configure their language servers; this group ships none.
 
 ## Table of Contents
 
@@ -24,7 +24,7 @@ The lsp group lets agents navigate code through configured language servers: go 
 
 | Package | Role | ctx key |
 |---|---|---|
-| [`lsp/`](lsp/README.md) | Defines the code-navigation service: provider selection by file extension, four normalized read-only operations, and structured errors | `ctx.lsp` |
+| [`lsp/`](lsp/README.md) | Defines the code-navigation service: provider selection by file extension, normalized read-only operations, and structured errors | `ctx.lsp` |
 | [`lsp-stdio/`](lsp-stdio/README.md) | Drives configured stdio language-server commands as providers over `ctx.fs` and `ctx.subprocess` | registers on `ctx.lsp` |
 | [`tool-lsp/`](tool-lsp/README.md) | Exposes precise code navigation to the model through the `lsp` tool | registers on `ctx.tools` |
 
