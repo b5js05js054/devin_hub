@@ -38,10 +38,9 @@
 // 普通定义仅在召唤期间可选；可续跑子会话的 persona 与工具限制按内容键持久化。
 // 冷恢复单独挂载该定义，不把历史专家组合重新加入会话预设列表。
 //
-// 浏览器行按档案 tools.allow/deny 单独挂载；其他工具的 tools.allow 白名单
-// 在 preset 通道暂不执法（见 buildPresetChannelToolFilter）——allow 名单出自插件 ctx 全局枚举视域，
-// 遮蔽不到本 generation 副本层工具，强行 restrict 会重蹈 2.9.5「allow 白名单
-// 遮蔽核心工具全通道」缺陷；提示级剪除（isToolAvailable）仍生效。
+// 普通专家的显式 tools.allow 在 preset 通道无法覆盖组合层工具时拒绝派发，
+// 不降为 deny-only。Claude 导入专家沿用 childAllow 原生执行保护；浏览器按
+// 档案单独挂载。提示级剪除不替代工具执行权限。
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -136,6 +135,15 @@ export function summonPresetBasePlugins(env = process.env) {
   ]
 }
 
+function validateSummonPresentation(presentation, childAllow) {
+  if (presentation !== undefined && presentation !== 'native' && presentation !== 'ptc') {
+    throw new Error('Invalid expert preset presentation: expected native or ptc')
+  }
+  if (presentation === 'ptc' && childAllow !== undefined) {
+    throw new Error('Invalid expert preset presentation: ptc conflicts with native-only childAllow')
+  }
+}
+
 /** 组装 per-summon preset 定义（registry.register 直收的形状：{id, plugins}，
  *  与 cordis.patch.yml preset 行 config 同构）。persona 行恒为首行（与 standing
  *  preset 行序一致）；收窄行恒为末行（仅 toolFilter 非空时携带）。
@@ -143,12 +151,18 @@ export function summonPresetBasePlugins(env = process.env) {
  *  展示名（name）可区分化（T11）：每位专家一条 per-summon 定义，运行结束可注销，
  *  固定名「dsh-expert-orchestrator 专家召唤组合」在 UI preset 列表不可区分、形似
  *  重复——name 改为「dsh-expert-orchestrator · 召唤：<专家名> · <内容键前 8 位>」。
- *  name **不参与** summonPresetKey 内容键（键覆盖 persona、工具收窄与浏览器授权）：id 与
+ *  name **不参与** summonPresetKey 内容键（键覆盖 persona、工具权限与显式 presentation）：id 与
  *  幂等语义不变，name 变化不会导致同内容键定义重注册（Duplicate 复用路径不受
  *  展示名影响）。expertName/contentKey 缺省（旧调用形态/自测直调）降级为占位
- *  展示名，行为向后兼容。 */
-export function buildSummonPresetDefinition({ id, persona, toolFilter, childAllow, browser = false, env = process.env, expertName, contentKey }) {
+ *  展示名，行为向后兼容。
+ *
+ *  presentation 缺省保留既有组合与部署默认；显式 native/ptc 挂载对应的工具呈现。
+ *  childAllow 自带 native 声明，不重复挂载呈现行；与 ptc 同用时拒绝构造。
+ *  @param {object} input Preset id, persona, permissions and optional native/ptc presentation.
+ *  @returns {object} Trusted registry definition; no plugin rows are accepted from the recipe. */
+export function buildSummonPresetDefinition({ id, persona, toolFilter, childAllow, browser = false, env = process.env, expertName, contentKey, presentation }) {
   if (typeof id !== 'string' || !id) throw new Error('per-summon preset id 必填')
+  validateSummonPresentation(presentation, childAllow)
   const displayExpert = typeof expertName === 'string' && expertName ? expertName : '未知专家'
   const shortKey = typeof contentKey === 'string' && contentKey ? contentKey.slice(0, 8) : 'nokey'
   return {
@@ -157,6 +171,8 @@ export function buildSummonPresetDefinition({ id, persona, toolFilter, childAllo
     description: `per-summon Agent Preset（专家「${displayExpert}」）：专家 persona（dsh-persona 行）+ 工具组合静态副本（delegation 组合级省略）+ 全局层工具收窄（summon-restrict 行）。展示名含内容键短哈希（${shortKey}）供 UI 区分同内容键定义；name 不参与内容键，id 与注册幂等语义不受影响。由 dsh-expert-orchestrator 召唤期动态注册。`,
     plugins: [
       { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: persona ?? '' } },
+      // child-tools 自带 native 声明，同一 scope 不能再挂第二条 presentation。
+      ...(presentation !== undefined && childAllow === undefined ? [{ id: 'tool-presentation', name: '@deepseek-ai/dsh-agent-tool-presentation', config: { mode: presentation } }] : []),
       ...summonPresetBasePlugins(env).filter(row => browser || row.id !== 'tool-browser'),
       ...(toolFilter ? [{ id: 'summon-restrict', name: SUMMON_RESTRICT_ROW_URL, config: toolFilter }] : []),
       ...(childAllow === undefined ? [] : [{ id: 'child-tools', name: new URL('./claude-agent-policy.js', import.meta.url).href, config: { allow: childAllow } }]),
@@ -164,9 +180,14 @@ export function buildSummonPresetDefinition({ id, persona, toolFilter, childAllo
   }
 }
 
-/** 浏览器授权也参与内容键。无授权时保留旧键，升级前的专家存档按原权限恢复。 */
-export function summonPresetKey({ persona, toolFilter, browser, childAllow }) {
-  const canonical = JSON.stringify({ v: 1, persona: persona ?? '', toolFilter: toolFilter ?? null, ...(browser === true ? { browser } : {}), childAllow })
+/**
+ * Hash the persona, permissions and explicit presentation; an omitted mode preserves the legacy key.
+ * @param {object} recipe Summon recipe with optional presentation: native or ptc.
+ * @returns {string} Content key used in the preset id; the display name does not participate.
+ */
+export function summonPresetKey({ persona, toolFilter, browser, childAllow, presentation }) {
+  validateSummonPresentation(presentation, childAllow)
+  const canonical = JSON.stringify({ v: 1, persona: persona ?? '', toolFilter: toolFilter ?? null, ...(browser === true ? { browser } : {}), childAllow, ...(presentation !== undefined ? { presentation } : {}) })
   return createHash('sha256').update(canonical).digest('hex').slice(0, 16)
 }
 
@@ -174,7 +195,8 @@ const SUMMON_PRESET_RECORD_LIMIT = 1024 * 1024
 const SUMMON_PRESET_ID = /^expert-orchestrator-summon-[0-9a-f]{16}$/
 
 function summonPresetRecord(record) {
-  const { persona, toolFilter, expertName, browser, childAllow } = record ?? {}
+  const { persona, toolFilter, expertName, browser, childAllow, presentation } = record ?? {}
+  validateSummonPresentation(presentation, childAllow)
   if (childAllow !== undefined && (!Array.isArray(childAllow) || !childAllow.every(name => typeof name === 'string' && name && name !== 'run_code'))) {
     throw new Error('Invalid expert preset recovery record: childAllow')
   }
@@ -184,11 +206,12 @@ function summonPresetRecord(record) {
   )) {
     throw new Error('Invalid expert preset recovery record')
   }
-  return { persona, toolFilter, expertName, ...(browser === true ? { browser } : {}), ...(childAllow !== undefined ? { childAllow } : {}) }
+  return { persona, toolFilter, expertName, ...(browser === true ? { browser } : {}), ...(childAllow !== undefined ? { childAllow } : {}), ...(presentation !== undefined ? { presentation } : {}) }
 }
 
 /**
  * Read the exact saved recipe and rebuild trusted plugin rows, never loading rows from disk.
+ * Legacy records without presentation keep their composition; explicit modes must match their id.
  * @param {string} dst Expert runtime data root.
  * @param {string} id Per-summon preset id recorded by the child session.
  * @returns {object|undefined} Rebuilt preset definition, or undefined when this id has no record.
@@ -222,10 +245,11 @@ export function readSummonPreset(dst, id) {
 }
 
 /**
- * Save the persona and restrictions before a continuable expert child can be published.
+ * Save the persona, permissions and optional presentation before publishing a continuable child.
+ * Omitted presentation keeps the legacy recipe; an existing valid record is never rewritten.
  * @param {string} dst Expert runtime data root.
  * @param {string} id Per-summon preset id derived from the recipe.
- * @param {{persona: string, toolFilter: {deny: string[]}|null, expertName: string, browser?: boolean}} input Exact summon recipe.
+ * @param {{persona: string, toolFilter: {deny: string[]}|null, expertName: string, browser?: boolean, childAllow?: string[], presentation?: 'native'|'ptc'}} input Exact summon recipe.
  * @returns {void}
  */
 export function saveSummonPreset(dst, id, input) {
@@ -246,17 +270,18 @@ export function saveSummonPreset(dst, id, input) {
   }
 }
 
-/** preset 通道的全局层收窄面（T3 ③）：与 ≤alpha.2 直传 toolFilter 同源——
- *  档案 deny（已含递归防护清单 ∪ 档案 tools.deny ∪ MCP 白名单展开，且经
- *  filterRestrictableTools 全局视域过滤）或无档案时的递归防护 deny。allow 白
- *  名单在此通道降级可见（不执法，见文件头允许降级面）。返回 {deny:[...]} 或
- *  null（空名单不携带 restrict 行）。导出供自测。
- *  @param profileEffect resolveProfileEffect 结果（null=无档案）
- *  @param legacyToolFilter 召唤期按既有语义组装的直传 toolFilter（deny 求交
- *    结果；allow 名单仅直传通道消费）——本函数只取其 deny 分量，绝不复用 allow。 */
+/** Build the global deny restriction for an ordinary expert preset.
+ * Explicit allow lists are rejected: the global tool view cannot enumerate every preset-local tool.
+ * @param profileEffect Resolved expert profile, or null when no profile applies.
+ * @param legacyToolFilter Resolved global restrictions for the direct provider channel.
+ * @returns A deny restriction, or null when no deny entries apply.
+ * @throws When an explicit allow list cannot be enforced by this channel. */
 export function buildPresetChannelToolFilter(profileEffect, legacyToolFilter) {
-  if (profileEffect?.toolFilter?.allow) {
-    console.warn('[dsh-expert-orchestrator] 浏览器按专家档案 tools.allow/deny 挂载。其他工具的 tools.allow 白名单在 agentPreset 通道暂不执法，全局工具仍按 deny 收窄。')
+  if (Array.isArray(profileEffect?.toolFilter?.allow) || Array.isArray(legacyToolFilter?.allow)) {
+    const message = '拒绝派发：当前 agentPreset 通道无法完整执行普通专家的 tools.allow 白名单；请选用支持该权限的提供方，或先明确调整专家权限配置。'
+    const error = new Error(message)
+    error.refusal = { code: 'expert_tool_allow_unsupported', message }
+    throw error
   }
   const deny = profileEffect?.toolFilter?.deny ?? legacyToolFilter?.deny
   return Array.isArray(deny) && deny.length > 0 ? { deny } : null
@@ -359,7 +384,7 @@ export function agentPresetsService(ctx) {
  *
  * @param ctx 插件服务 ctx（取 agentPresets 服务 + 卸载面 effect）
  * @param cache createSummonPresetCache() 的 Map
- * @param {{persona: string, toolFilter: {deny?: string[], allow?: string[]}|null, expertName: string, browser?: boolean}} recipe
+ * @param {{persona: string, toolFilter: {deny?: string[], allow?: string[]}|null, expertName: string, browser?: boolean, childAllow?: string[], presentation?: 'native'|'ptc'}} recipe Explicit modes select native/PTC; omission preserves the legacy composition.
  * @param refs 可选 createSummonPresetRefs() 的 Map（T12 用完即注引用计数；缺省
  *   不计数，行为与旧版一致）。成功返回路径计数 +1：缓存命中 / 新注册 / Duplicate
  *   复用三路皆算——每一路都对应一次真实 summon run 在途窗口（含续跑）。

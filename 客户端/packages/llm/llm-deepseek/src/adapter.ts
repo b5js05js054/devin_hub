@@ -1,6 +1,6 @@
 /** Direct Messages transport with one cancellable lifecycle per model request. */
 
-import { attributionHeaders, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
+import { attributionHeaders, COMPACTION_REFUSED_CODE, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, ImageAttachmentAccessResolver, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { DeepSeekLlmApiJson } from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
@@ -154,15 +154,15 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
           try { raw = JSON.parse(text) } catch (_nonJsonGatewayError) {
             // HTTP status is authoritative when a gateway does not return JSON.
           }
+          const failure = providerError(raw, response.status, response.headers, options.purpose)
           const detail = providerErrorDetail(raw)
-          if (await files.retry(detail)) continue
-          const failure = providerError(raw, response.status, response.headers)
+          if (failure.code !== COMPACTION_REFUSED_CODE && await files.retry(detail)) continue
           const message = files.errorMessage(response.status, failure.message, detail)
           throw new LlmError(message, failure.code, { ...failure.failure, cause: new Error(text) })
         }
         await extensions.accept()
         if (response.body === null) throw new LlmError('DeepSeek Messages returned no response body', 'EMPTY_RESPONSE')
-        yield* translate(parseSse(response.body, activity), options.model)
+        yield* translate(parseSse(response.body, activity, options.purpose), options.model)
         return
       }
     } catch (error) {

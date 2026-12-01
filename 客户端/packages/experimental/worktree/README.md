@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Create an isolated checkout from a local commit and continue the same Session in it. Each operation creates a new named branch and leaves the source checkout intact. The existing sandbox governs all writes. Leaving the checkout retains its files and branch.
+Create an isolated checkout from a local commit and continue the same Session in it, or explicitly isolate selected local subagent providers. Each operation creates a new named branch and leaves the source checkout intact. The existing sandbox governs all writes. Manual creation always retains its files and branch.
 
 ## Table of Contents
 
@@ -36,6 +36,28 @@ Mount the service alongside `workingDirectory`, `fs`, `subprocess`, `sandbox`, a
 
 The default checkout directory is `<current checkout root>/.agents/worktrees/<name>`. The returned `repositoryRoot` is the top-level directory of the caller’s current checkout; when it is a linked checkout, the pool is nested inside it. Omitted names use `worktree-` plus a UUID. The service writes a `.gitignore` containing `*` and a trailing newline only when its allocation creates the pool; existing files and ignore rules are preserved. Relative `directory`, generated `namePrefix`, executable choices, and process limits are configurable in the [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-experimental-worktree).
 
+### Opt in local subagents and Teams
+
+`subagentProviders` defaults to an empty list. To isolate selected providers, register distinct provider names and mount this service in their common parent scope. The isolation hooks activate when `sessions`, `sessionProjections`, and `subagents` are available. Loader entry order is independent of that activation.
+
+```yaml
+- name: '@deepseek-ai/dsh-subagent-spawn-in-process'
+  config:
+    providerName: isolated-spawn
+- name: '@deepseek-ai/dsh-subagent-fork-in-process'
+  config:
+    providerName: isolated-fork
+- name: '@deepseek-ai/dsh-experimental-worktree'
+  config:
+    subagentProviders: [isolated-spawn, isolated-fork]
+```
+
+Select `isolated-spawn` or `isolated-fork` through the normal subagent/Team provider setting. No manual `create` call or parent directory switch is needed. The awaited child initialization creates a checkout from the inherited directory's committed `HEAD`, changes only the child directory, and refuses the child start if setup fails. Neither source dirty files nor additional write grants are inherited by this operation. Existing providers not listed here continue to share their inherited directory.
+
+After the child stops and its work drains, cleanup removes the service-created checkout and unchanged branch only when the checkout has no changed, untracked, or ignored files and `HEAD` remains the recorded baseline. New commits, local files, changed branch/registration, denied cleanup, cancellation with work, and uncertain outcomes retain the checkout. Cleanup never forces removal and never merges. The result diagnostic and runtime-owned parent settlement notice report the path, branch, and recorded outcome without attributing that text to the child model.
+
+The child log stores `plugin:worktree/isolation` records, including checkout identity and cleanup outcome. If the final lifecycle record cannot be flushed, the result diagnostic explicitly says cold resume is not confirmed; cleanup is not forced to compensate. A cold resume verifies and reuses a retained checkout; it does not create a replacement or silently fall back to the parent's directory. A removed, missing, replaced, or damaged checkout refuses resume; start a new child instead. Orderly child shutdown uses the same cleanup. If this plugin or its process is stopping before cleanup can run, it conservatively retains the checkout; abrupt process exit can leave the last state `active`, which is verified on the next resume. Keep the isolation plugin mounted when resuming its children.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -51,8 +73,10 @@ Git and directory allocation run through the mounted subprocess and sandbox prov
 | [`src/index.ts`](src/index.ts) | Resolve the source revision, create the checkout, and publish the new working directory |
 | [`src/process.ts`](src/process.ts) | Confine literal argv, cap output, and await process termination |
 | [`src/directory.ts`](src/directory.ts) | Claim the destination and initialize a newly created pool's ignore file |
+| [`src/isolation.ts`](src/isolation.ts) | Initialize selected children, conservatively settle checkout ownership, and append result diagnostics |
+| [`src/isolation-state.ts`](src/isolation-state.ts) | Validate and project child-owned lifecycle records across fork and resume |
 
-No runtime invariant companion is published: Git owns checkout registration and the working-directory service owns the Session directory; this package retains no independent projection of either.
+Git remains authoritative for checkout registration and the working-directory service for Session directories. The host-only isolation projection reconstructs allocation identity and the latest cleanup outcome from the child log; it excludes fork ancestors.
 
 </details>
 
@@ -72,17 +96,18 @@ No runtime invariant companion is published: Git owns checkout registration and 
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through the worktree tool's creation result and the working-directory service's recorded Session context.
+Indirectly, through the worktree tool result, the child’s recorded working directory and the parent’s checkout cleanup report.
 
 #### KV Cache effect
 
-This package contributes no prompt text. Its consumers own the appended tool result and recorded directory context.
+Directory and settlement messages append tokens for the checkout path, branch and cleanup outcome. The existing system prefix remains reusable, and lifecycle records stay in the Session log.
 
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **Retained artifacts** — leaving a worktree keeps its branch and files. Setup failures can also retain partial artifacts; removal, pruning, and branch deletion belong to the user or another consumer.
+- **Retained artifacts** — manual creation and failed setup retain artifacts. Child isolation removes only demonstrably empty allocations. Retained work requires explicit review and user-controlled integration or removal; there is no auto-merge.
+- **Resume availability** — an automatically removed empty checkout makes that isolated child non-resumable. Retained children require this plugin and the original checkout/branch; removing the opt-in does not relocate them. Process loss does not run cleanup.
 - **Local revisions only** — creation does not fetch commits or missing partial-clone objects, initialize submodules, install dependencies, or copy uncommitted files. On Git that meets the execution requirements, missing local objects cause creation to fail.
 - **Filtered representations** — checkout skips configured filters to avoid executing repository-configured programs or triggering implicit downloads. Git LFS pointers and encrypted blobs stay in their stored representation; hydration or decryption is a separate user-controlled operation.
 - **Execution requirements** — the subprocess provider must offer Git and Node in the same execution world as the filesystem provider. Git must honor `GIT_NO_LAZY_FETCH`, which Git 2.45 and the 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4, and 2.44.1 maintenance releases do; older releases ignore it and proceed instead of failing, so creation can fetch missing partial-clone objects from a promisor remote. The `git --no-lazy-fetch` option would reject these releases, but it exists only in Git 2.45 and later and also rejects the patched maintenance releases. The existing sandbox must permit all checkout and shared Git metadata writes.

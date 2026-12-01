@@ -48,8 +48,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 /** Dictionary namespace owned by this plugin. */
 const NS = 'command'
 
-/** Required services: the '/' source registry, session scopes, commands Remote, and locale registry. */
-export const inject = ['inputTriggers', 'sessions', 'remote', 'remote.commands', 'locale']
+/** Services for slash commands, session-addressed execution, and localized presentation. */
+export const inject = ['inputTriggers', 'sessions', 'remote', 'remote.commands', 'remote.session', 'locale']
 
 /**
  * Mount the command service and its per-session popupSelect overlay.

@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.7/expert-dispatch-policy/guide.md
+/:
+  en: 4912372a98771ce7
+  zh: e113131d6a5f0936
+/expert-summons-reject-unverified-tasks-and-permissions:
+  en: 13c71db69953e1f7
+  zh: 9db846d849533b8a
+/expert-summons-reject-unverified-tasks-and-permissions/change:
+  en: b7671398f5a2e4f4
+  zh: 3f41e2fed5153a95
+/expert-summons-reject-unverified-tasks-and-permissions/migration:
+  en: b98010793cd322df
+  zh: f338e598b4b4aec4

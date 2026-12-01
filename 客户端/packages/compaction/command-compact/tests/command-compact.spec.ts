@@ -220,6 +220,17 @@ describe('/compact human command', () => {
     expect(execution.commandId).toBe(expectLastLifecycle(test, '', execution.result))
   })
 
+  it('reports route ownership when an extension wraps the refusal as a summary failure', async () => {
+    const test = await harness()
+    const cause = new Error('422: {"type":"server_error","code":"dsh_compaction_refused","message":"provider owns compaction"}')
+    test.compact.failure = new ManualCompactionError('summary', 'manual compaction could not produce a smaller summary', { cause })
+
+    const { result } = await run(test)
+    expect(result.kind).toBe('error')
+    expect(result.text).toMatch(/(route|provider|proxy|upstream|external).*(manag|handl|own|compress|compac)|(线路|供应商|代理).*(管理|接管|压缩)/i)
+    expectLastLifecycle(test, '', result)
+  })
+
   it('preserves cancellation and unexpected implementation failures', async () => {
     const cancelled = await harness()
     const controller = new AbortController()

@@ -24,6 +24,31 @@ const GIT_ENV: NodeJS.ProcessEnv = Object.fromEntries([
 ].map(key => [key, undefined]))
 
 /**
+ * Disable configured checkout/status filters without changing repository configuration.
+ * @param names - NUL-separated keys from `git config --name-only --null --get-regexp ^filter\\.`.
+ * @returns command-local Git configuration that does not execute those drivers.
+ */
+export function filterOverrides(names: string): NodeJS.ProcessEnv {
+  const drivers = new Set<string>()
+  for (const key of names.split('\0')) {
+    const separator = key.lastIndexOf('.')
+    if (separator > 'filter.'.length && ['clean', 'smudge', 'process', 'required'].includes(key.slice(separator + 1))) {
+      drivers.add(key.slice('filter.'.length, separator))
+    }
+  }
+  const overrides: NodeJS.ProcessEnv = { GIT_CONFIG_COUNT: String(drivers.size * 4) }
+  let index = 0
+  for (const driver of drivers) {
+    for (const attribute of ['clean', 'smudge', 'process', 'required']) {
+      overrides[`GIT_CONFIG_KEY_${index}`] = `filter.${driver}.${attribute}`
+      overrides[`GIT_CONFIG_VALUE_${index}`] = attribute === 'required' ? 'false' : ''
+      index++
+    }
+  }
+  return overrides
+}
+
+/**
  * Run an argv without a shell and await termination of its managed process range.
  * @param ctx - subprocess and sandbox providers in the same execution world.
  * @param config - complete process resource limits.

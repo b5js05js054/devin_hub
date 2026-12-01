@@ -66,9 +66,15 @@ kind: "package-reference"
 
 ### 消息、中断与发现
 
-工作流要自行收集冷恢复子级的结果，可以先订阅 `subagent/end`，再使用 `{ signal, resumeDelivery: 'caller' }` 调用 `sendMessage()`。调用返回已接收消息的 id，父级免收完成通知。冷恢复默认向父级发送一条完成通知。发送给驻留子级的后续消息沿用该 activation 的结果接收方。
+agent 编写的后续消息携带 `agent-message` relay 来源，标明实际发送者。其用户角色表示不等于人类指令或新增权限授予。初始任务保留核心 `user` 来源，仍是委派请求，不代表新的人类授权。返回消息 id 只确认 inbox 接收，不代表已读、已处理或完成。
+
+工作流要自行收集冷恢复子级的结果，可以先订阅 `subagent/end`，再使用 `{ signal, resumeDelivery: 'caller' }` 调用 `sendMessage()`。调用返回已接收消息的 id，父级免收完成通知。冷恢复后首条被接收的消息决定结果接收方，默认为父级。命令可以为维护操作恢复子级，单独执行维护时不发送父级完成通知。维护期间接收的首条消息确定随后轮次的结果接收方，后续消息沿用该选择。
 
 每个确切在线 Agent 都可以对直接可继续 child 使用 `sendMessage()`；驻留的可继续 child 还可以对自己的直接 parent 使用它。正在工作的目标通过 Steer 在最近 step 接收 Agent 消息；空闲目标启动轮次，且只有直接 child 可以冷恢复。parent 也可以随时中断正在运行的后代或列举自己的子级。浏览器发出的继续执行 prompt 会独立选择 Queue 或 Steer，并且可以携带图片部分：Host 先通过附件存储完成整批图片的准入与持久化，子级 inbox 才接受这条消息；当子级声明的模型不接受图片输入时拒绝投递。 直接子级发现读取 parent 自有的 `subagentCatalog` projection。`listChildren(parentSessionId, signal?)` 持有一次优先实时来源的 Session 观察，异步返回目录，不读取子级日志。它转发取消信号，并在物化后释放观察。物化以 O(D) 时间保留 D 条事实的父日志事件顺序。外部条目是叶节点，不需要观察子 Session。后代发现按父事件顺序递归读取子级目录，每个可达 Session 观察一次。无法读取目录的分支会被跳过，并返回诊断；两条路径都不加载或恢复子级 Agent。
+
+### 宿主结果终结处理
+
+宿主可以注册 parent 作用域的 `subagent/result` waterfall，在子级资源已释放、结果 promise 与父级结算通知发布前终结结果。listener 接收 `{ provider, id, parent, session }`；`session` 是已关闭的本地 Session，外部子级则为 `undefined`。添加宿主诊断前必须 `await next()`。没有 listener 时捕获的结果保持不变。listener 抛错时保留输出，`stopReason` 改为 `error`，追加终结处理诊断，且 activation 释放会拒绝，不隐藏失败。
 
 ### 失败与恢复
 
@@ -99,7 +105,12 @@ kind: "package-reference"
 | [`src/manager.ts`](src/manager.ts) | 统一管理启动、消息准入、冷恢复、父子所有权、结算与释放 |
 | [`src/activation.ts`](src/activation.ts) | 执行期记录、容量槽、子级锁与本地输出捕获 |
 | [`src/continuation-messages.ts`](src/continuation-messages.ts) | 相邻 Agent 消息、返回指引与结算通知 |
-| [`src/internal.ts`](src/internal.ts) | Host 专用 Queue 与 Steer 适配器，以及标准相邻 Agent 消息标记 |
+| [`src/internal.ts`](src/internal.ts) | 内部宿主适配器、相邻 Agent 工具标记与共享委派选择导出 |
+| [`src/model-selection.ts`](src/model-selection.ts) | 精确路由白名单、选项合并与实时路由预检 |
+| [`src/model-selection-state.ts`](src/model-selection-state.ts) | 委派消费者共享的持久策略事件与 Host 专用 projection |
+| [`src/preset-selection.ts`](src/preset-selection.ts) | 共享的 preset 配置引用与模型选择白名单执行 |
+| [`src/model-discovery.ts`](src/model-discovery.ts) | 按 ToolRuntime realm 与确切 scope 管理发现引用生命周期的 runtime owner |
+| [`src/list-models.ts`](src/list-models.ts) | 模型发现定义与按白名单过滤的目录输出 |
 | [`src/structured.ts`](src/structured.ts) | Activation 局部结构化捕获与保护 |
 | [`src/types.ts`](src/types.ts) | 公开的请求、结果与提供方约定 |
 | [`src/descriptor.ts`](src/descriptor.ts) | 版本化的 `subagent/descriptor` 会话事件词汇 |
@@ -118,7 +129,7 @@ kind: "package-reference"
 
 ### Activation 结算
 
-管理器预留子级身份与容量，创建本地 Agent 或外部执行，并接受初始任务。本地 Agent 活动、待处理输入及所拥有的后代均结束后，管理器在最终 Session flush 后重新验证活动状态并关闭准入。本地与外部 activation 都在句柄清理、容量归还及结算通知结束后交付结果。宿主等待会汇合仍在推进的后代及其清理，包括失败的执行；空闲停放子树继续驻留，但不延迟宿主完成。关闭准入并释放句柄可防止迟到工作进入已释放的 Agent。父级投递在结算后发送通知；调用方投递由等待中的工作流收集。Headless 宿主交替等待 `agent.whenIdle()` 与 `waitForChildren(agent)`，直至没有子级工作，且父级在检查子级期间保持空闲、Session 序号不变，让完成通知可驱动父级生成最终答案。
+管理器预留子级身份与容量，创建本地 Agent 或外部执行，并接受初始任务。本地 Agent 活动、待处理输入及所拥有的后代均结束后，管理器在最终 Session flush 后重新验证活动状态并关闭准入。本地与外部 activation 都在句柄清理后通过 parent 作用域的 `subagent/result` waterfall 终结结果，再归还容量并发布结算通知。宿主等待会汇合仍在推进的后代及其清理，包括失败的执行；空闲停放子树继续驻留，但不延迟宿主完成。关闭准入并释放句柄可防止迟到工作进入已释放的 Agent。父级投递在结算后发送通知；调用方投递由等待中的工作流收集。Headless 宿主交替等待 `agent.whenIdle()` 与 `waitForChildren(agent)`，直至没有子级工作，且父级在检查子级期间保持空闲、Session 序号不变，让完成通知可驱动父级生成最终答案。
 
 本地 Agent 发生失败且后续没有成功提交 `turn/end` 时，会在所拥有的后代结束后以 `error` 结算。未认领的输入不会使该失败 activation 一直驻留。后续成功提交的轮次结束记录会取代实时失败，提供恢复后的结果。
 
@@ -212,7 +223,7 @@ You are a delegated subagent: your permission scope was fixed when you were star
 - **驻留仅限进程内**——Activation inbox 与所有权图不会在两个 harness 进程之间协调；对单个持久化存储的并发访问需要持久化邮箱与跨进程租约协议。
 - **不回放已接受但未记录的消息**——崩溃可能丢失从未写入子会话日志、已被接受的提示词；丢失的消息不会自动回放。
 - **没有持久化 parent mailbox**——child 到 parent 的消息要求驻留的可继续 child 与在线直接 parent，提供的是接受标识，不保证恰好一次投递。
-- **生命周期事件只供观察**——影响运行的 `subagent/end` 延续或决策接口仍需等待具体消费方。
+- **生命周期事件只供观察**——`subagent/end` 仍仅供观察；`subagent/result` 可以调整终结结果，但不授权或恢复子级运行。
 
 <a id="dev-note"></a>
 ### 开发备注

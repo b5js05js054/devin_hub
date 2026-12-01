@@ -15,6 +15,7 @@ import type { CompactionCheckpointSource } from './checkpoint.ts'
 
 export type { CompactionResult } from './types.ts'
 export { CompactionId } from './brand.ts'
+export { isCompactionRefused } from './refusal.ts'
 export { toolPairingBalancedAfter, toolPairingBalancedBefore } from './tool-pairing.ts'
 // The checkpoint source constructor and predicate are declared on the cordis-free
 // `./checkpoint` leaf so client and wire programs can name them without this
@@ -37,6 +38,7 @@ export type ManualCompactionErrorCode =
   | 'cancelled'
   | 'changed'
   | 'summary'
+  | 'session-turn-limit'
   | 'commit'
   | 'persistence'
 

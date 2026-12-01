@@ -62,8 +62,10 @@ async function launchExpert(form?: string, actor: 'orchestrator' | 'summoned exp
   const deployed = join(home, '.agent-presets', 'expert-orchestrator')
   const skill = join(deployed, 'skills', 'expert-orchestration')
   await mkdir(skill, { recursive: true })
-  await writeFile(join(deployed, '.deployed-version'), '2.9.8+bailan7')
+  await writeFile(join(deployed, '.deployed-version'), '2.9.8+bailan9')
   await writeFile(join(skill, 'SKILL.md'), 'Old bundled routing instructions')
+  await mkdir(join(skill, 'tools'), { recursive: true })
+  await writeFile(join(skill, 'tools', 'taskboard.py'), '# Old taskboard lock implementation\n')
   await writeFile(join(deployed, 'agent.cordis.yml'), "- id: tool-browser\n  name: '@deepseek-ai/dsh-tool-browser'\n")
   await writeFile(join(skill, 'lessons.md'), 'My local lesson')
   const launch = resolveExampleLaunch({
@@ -82,12 +84,15 @@ async function launchExpert(form?: string, actor: 'orchestrator' | 'summoned exp
   const answer = result.stdout.split('\n').filter(line => !line.startsWith('[dsh-expert-orchestrator]')).join('\n').trim()
   expect(result.timedOut, `CLI deadline expired\n${result.stderr}\n${answer}`).toBe(false)
   expect(result.exitCode, result.stderr + '\n' + answer).toBe(0)
-  expect((await readFile(join(deployed, '.deployed-version'), 'utf8')).trim()).toBe('2.9.8+bailan8')
+  expect((await readFile(join(deployed, '.deployed-version'), 'utf8')).trim()).toBe('2.9.8+bailan10')
   const deployedProtocol = await readFile(join(skill, 'SKILL.md'), 'utf8')
   expect(deployedProtocol).toBe(await readFile(
     join(profile, 'node_modules', 'bailan-expert-orchestrator', 'skills', 'expert-orchestration', 'SKILL.md'), 'utf8',
   ))
   expect(deployedProtocol).toContain('expert-plan-confirmation')
+  expect(await readFile(join(skill, 'tools', 'taskboard.py'), 'utf8')).toBe(await readFile(
+    join(profile, 'node_modules', 'bailan-expert-orchestrator', 'skills', 'expert-orchestration', 'tools', 'taskboard.py'), 'utf8',
+  ))
   expect(await readFile(join(deployed, 'agent.cordis.yml'), 'utf8')).toBe(await readFile(
     join(profile, 'node_modules', 'bailan-expert-orchestrator', 'agent.cordis.yml'), 'utf8',
   ))
@@ -95,12 +100,23 @@ async function launchExpert(form?: string, actor: 'orchestrator' | 'summoned exp
   return answer
 }
 
-it('a selected BaiLan preset grants the browser to its expert and enforces per-expert allow and deny lists', async () => {
+it('a selected BaiLan preset enforces browser denials and refuses unsupported ordinary allow lists', async () => {
   const answer = await launchExpert()
-  expect(answer).toContain('generalist:\nBrowser is available to the summoned expert.')
-  for (const expert of ['qa-test-engineer', 'tech-writer']) {
-    expect(answer).toMatch(new RegExp(`${expert}:\\s*[^\\n]*unknown tool "browser"`, 'iu'))
+  const { results } = JSON.parse(answer) as {
+    results: { expert: string; ok: boolean; answer?: string; error?: string; refusal?: { code: string } }[]
   }
+  expect(results).toHaveLength(3)
+  expect(results.find(item => item.expert === 'generalist')).toMatchObject({
+    expert: 'generalist', ok: true, answer: 'Browser is available to the summoned expert.',
+  })
+  const denied = results.find(item => item.expert === 'qa-test-engineer')
+  expect(denied).toMatchObject({ expert: 'qa-test-engineer', ok: true })
+  expect(denied?.answer).toContain('unknown tool "browser"')
+  const refused = results.find(item => item.expert === 'tech-writer')
+  expect(refused).toMatchObject({
+    expert: 'tech-writer', ok: false, refusal: { code: 'expert_tool_allow_unsupported' },
+  })
+  expect(refused?.error).toContain('tools.allow')
 }, 135_000)
 
 it.skipIf(process.env.DSH_BROWSER_E2E !== '1').each(['orchestrator', 'summoned expert'] as const)('the %s submits a local form and returns its screenshot', async (actor) => {
@@ -122,7 +138,9 @@ it.skipIf(process.env.DSH_BROWSER_E2E !== '1').each(['orchestrator', 'summoned e
   onTestFinished(() => new Promise<void>((resolve) => { site.closeAllConnections(); site.close(() => resolve()) }))
   const address = site.address()
   if (!address || typeof address === 'string') throw new Error('missing form server port')
-  const answer = await launchExpert(`http://127.0.0.1:${address.port}/`, actor)
+  const output = await launchExpert(`http://127.0.0.1:${address.port}/`, actor)
+  const answer: string = actor === 'summoned expert' ? JSON.parse(output).answer : output
+  expect(typeof answer).toBe('string')
   expect(submissions, `Requests: ${requests.join(', ')}\n${answer}`).toEqual(['BaiLan'])
   expect(answer).not.toMatch(/Error:|commands? (?:were|was) not run/u)
   expect(answer).toContain(`$ get text #receipt\norigin: http://127.0.0.1:${address.port}/receipt?name=BaiLan\ntext: Accepted BaiLan`)

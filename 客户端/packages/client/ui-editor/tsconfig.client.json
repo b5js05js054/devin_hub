@@ -11,10 +11,12 @@
     { "path": "../../api/session-controller/tsconfig.client.json" },
     { "path": "../../api/workspace-files/tsconfig.client.json" },
     { "path": "../../core/session" },
+    { "path": "../../typert/protocol" },
     { "path": "../../util/workspace-path" },
     { "path": "../../test-support/client-runtime" },
     { "path": "../locale/tsconfig.client.json" },
     { "path": "../store" },
+    { "path": "../shortcuts/tsconfig.client.json" },
     { "path": "../ui-conversation/tsconfig.client.json" },
     { "path": "../ui-deliverables/tsconfig.client.json" },
     { "path": "../ui-layout" },
@@ -27,5 +29,5 @@
     { "path": "../ui-sidebar-terminal" },
     { "path": "../ui-slots" }
   ],
-  "include": ["src/client", "src/css-modules.d.ts"]
+  "include": ["src/client", "src/host/types.ts", "src/css-modules.d.ts"]
 }

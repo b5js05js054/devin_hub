@@ -1,5 +1,14 @@
+.viewport {
+  container: ide / inline-size;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
 .root {
+  position: relative;
   display: grid;
+  grid-template-columns: var(--ide-files-width) 0 minmax(0, 1fr) 0 var(--ide-agent-width);
   height: 100%;
   min-height: 0;
   overflow: hidden;
@@ -165,6 +174,55 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.editorTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+}
+
+.referenceStatus {
+  padding: 4px 10px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.root[data-editor-only] {
+  grid-template-columns: 0 0 minmax(0, 1fr) 0 0;
+}
+
+.root[data-editor-only] > :is(.filesCol, .agentCol, .handle) {
+  visibility: hidden;
+}
+
+.root[data-temporary-panel="files"] > .filesCol,
+.root[data-temporary-panel="agent"] > .agentCol {
+  position: absolute;
+  z-index: 3;
+  inset-block: 0;
+  width: min(90%, 420px);
+  visibility: visible;
+  background: var(--dsw-alias-bg-base);
+}
+
+.root[data-temporary-panel="files"] > .filesCol { left: 0; }
+.root[data-temporary-panel="agent"] > .agentCol { right: 0; }
+
+@container ide (max-width: 960px) {
+  .root { grid-template-columns: 0 0 minmax(0, 1fr) 0 0; }
+  .root > :is(.filesCol, .agentCol, .handle) { visibility: hidden; }
+  .root > :is(.filesCol, .agentCol):focus-within {
+    position: absolute;
+    z-index: 3;
+    inset-block: 0;
+    width: min(90%, 420px);
+    visibility: visible;
+    background: var(--dsw-alias-bg-base);
+  }
+  .root > .agentCol:focus-within { right: 0; }
 }
 
 .tabs {

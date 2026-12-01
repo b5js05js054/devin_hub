@@ -1,11 +1,13 @@
 /** Open, edit and close real workspace files through the browser IDE and Host. */
+import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, type Browser, type Locator, type Page } from 'playwright'
 import { afterAll, aroundEach, beforeAll, expect, it, onTestFailed } from 'vitest'
-import { launchWebScaffold } from './scaffold.ts'
-import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
+import { launchWebScaffold, type WebScaffold } from './scaffold.ts'
+import { connectFreshWorkspace, newEnglishPage, saveFailureShot, writeComposerDraft } from './support.ts'
 
+let scaffold: WebScaffold
 let browser: Browser
 let page: Page
 let workspace: string
@@ -15,7 +17,7 @@ beforeAll(async () => { browser = await chromium.launch() })
 afterAll(async () => { await browser?.close() })
 
 aroundEach(async (runTest) => {
-  const scaffold = await launchWebScaffold()
+  scaffold = await launchWebScaffold()
   try {
     workspace = join(scaffold.workspaceCwd, 'workspace')
     page = await newEnglishPage(browser)
@@ -50,6 +52,91 @@ async function openFile(name: string, contents: string): Promise<Locator> {
   // Inline review also renders read-only original lines with the same text.
   return page.locator('[data-code-editor] .monaco-editor:not(.original-in-monaco-diff-editor):visible')
 }
+
+it('appends the unsaved selection and its exact range to the existing Agent draft without starting a turn', async () => {
+  const onDisk = 'saved on disk\n'
+  const editor = await openFile('selection.txt', onDisk)
+  const ide = page.locator('[data-ide]')
+  const input = ide.locator('[data-composer-input]:visible')
+  await writeComposerDraft(page, input, 'First Agent draft')
+  const agents = ide.getByRole('tablist', { name: 'Agent conversations' })
+  await agents.getByRole('button', { name: 'New Agent conversation' }).click()
+  await expect.poll(() => agents.getByRole('tab').nth(1).getAttribute('aria-selected')).toBe('true')
+  await writeComposerDraft(page, input, 'Review this excerpt')
+  const turns: number[] = []
+  const off = scaffold.ctx.on('session/event', (_session, event) => {
+    if (event.type === 'turn/start') turns.push(event.data.turn)
+  })
+  try {
+    await editor.locator('.view-line:visible').filter({ hasText: 'saved on disk' }).click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.insertText('outside the selection\nunsaved selection')
+    await page.keyboard.press('Shift+Home')
+    await ide.getByRole('button', { name: 'Reference selection in Agent draft' }).click()
+    await ide.getByText('Appended to the Agent draft; not sent.', { exact: true }).waitFor()
+    const draftText = await input.innerText()
+    expect(draftText).toContain('Review this excerpt')
+    expect(draftText).toContain('selection.txt:2:1-2:18')
+    expect(draftText).toContain('unsaved selection')
+    expect(draftText).not.toContain('outside the selection')
+    await agents.getByRole('tab').first().click()
+    expect(await input.innerText()).toBe('First Agent draft')
+    expect(await readFile(join(workspace, 'selection.txt'), 'utf8')).toBe(onDisk)
+    expect(turns).toHaveLength(0)
+  } finally { off() }
+}, 30_000)
+
+it('restores focus after opening a temporary file column on a narrow screen', async () => {
+  await openFile('layout.txt', 'layout test\n')
+  const ide = page.locator('[data-ide]')
+  const files = ide.locator('[data-ide-column="files"]')
+  const agent = ide.locator('[data-ide-column="agent"]')
+  const center = ide.locator('[data-ide-column="editor"]')
+  const focus = center.getByRole('button', { name: 'Focus editor' })
+  expect(await files.isVisible()).toBe(true)
+  await focus.click()
+  await files.waitFor({ state: 'hidden' })
+  await agent.waitFor({ state: 'hidden' })
+  await focus.click()
+  await files.waitFor()
+  await agent.waitFor()
+  await page.setViewportSize({ width: 900, height: 800 })
+  await files.waitFor({ state: 'hidden' })
+  const toggle = center.getByRole('button', { name: 'Expand file column' })
+  await toggle.click()
+  await files.waitFor()
+  await files.getByRole('treeitem', { name: 'layout.txt' }).focus()
+  await page.keyboard.press('Escape')
+  await files.waitFor({ state: 'hidden' })
+  expect(await toggle.evaluate(button => button === document.activeElement)).toBe(true)
+  await page.setViewportSize({ width: 1680, height: 1000 })
+  await files.waitFor()
+  await agent.waitFor()
+}, 45_000)
+
+it('reads staged and unstaged patches and reports a missing language provider', async () => {
+  const git = (...args: string[]): string => execFileSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd: workspace, encoding: 'utf8' })
+  git('init', '-q', '-b', 'ide-test')
+  const name = 'example.no-language-provider'
+  await writeFile(join(workspace, name), 'staged content\n')
+  git('add', '--', name)
+  const editor = await openFile(name, 'unstaged content\n')
+  await editor.locator('.view-line:visible').filter({ hasText: 'unstaged content' }).waitFor()
+  const before = git('--no-optional-locks', 'status', '--porcelain=v1')
+  const tools = page.getByRole('tabpanel', { name: 'Git', exact: true })
+  await tools.getByRole('button', { name: 'Refresh Git status' }).click()
+  await expect.poll(() => tools.innerText(), { timeout: 30_000 }).toContain('ide-test')
+  await tools.getByRole('region', { name: 'Staged (1)', exact: true }).getByRole('button', { name: 'View diff for ' + name }).click()
+  await expect.poll(() => tools.innerText(), { timeout: 30_000 }).toContain('+staged content')
+  await tools.getByRole('region', { name: 'Unstaged (1)', exact: true }).getByRole('button', { name: 'View diff for ' + name }).click()
+  await expect.poll(() => tools.innerText(), { timeout: 30_000 }).toContain('+unstaged content')
+  expect(git('--no-optional-locks', 'status', '--porcelain=v1')).toBe(before)
+  await page.getByRole('tab', { name: 'Language tools' }).click()
+  const language = page.getByRole('tabpanel', { name: 'Language tools' })
+  await language.getByRole('button', { name: 'Check diagnostics' }).click()
+  await expect.poll(() => language.innerText(), { timeout: 30_000 }).toContain('No language service is available for this file.')
+  expect(await readFile(join(workspace, name), 'utf8')).toBe('unstaged content\n')
+}, 60_000)
 
 it('folds and unfolds a function without hiding the following statement', async () => {
   const editor = await openFile('fold.ts', 'function answer() {\n  return 42\n}\nconst outside = answer()\n')

@@ -9,8 +9,8 @@
  */
 
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, isContextWindowExceededError, isQuotaExceededError, LlmError, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
-import type { FinishReason, StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, contextOverflowCode, EMPTY_RESPONSE_CODE, isQuotaExceededError, LlmError, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
+import type { FinishReason, GenerateOptions, StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { parseJsonWithRepair, parseStreamingJson } from '@earendil-works/pi-ai/utils/json-parse'
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
 import type { AssistantMessage, AssistantMessageEvent, ToolCall, Usage as PiUsage } from '@earendil-works/pi-ai'
@@ -77,24 +77,24 @@ function classifyPiAiError(message: string): string {
  * Map a terminal pi-ai event to the harness finish reason.
  * @param message - the assistant message carried by the `done` or `error` event.
  * @param contextWindow - resolved catalog capacity for usage-based overflow detection.
- * @returns the mapped harness reason. Recognized error text, `stop` usage above
+ * @param purpose - an explicit turn-limit error during compaction retains its dedicated code.
+ * @returns the mapped harness reason. Other context errors, `stop` usage above
  *   `contextWindow`, and zero-output `length` usage that fills the window map
  *   to `CONTEXT_WINDOW_EXCEEDED`; a `stop` with no content blocks maps to an
  *   `EMPTY_RESPONSE` error, while terminal `pending` and `deferred` states map
  *   to non-retryable `PI_AI_ERROR` failures. HTTP 401 maps to `AUTH`; HTTP 403
  *   maps to `PERMISSION_DENIED`, preserving the provider's refusal message.
  */
-export function mapStopReason(message: AssistantMessage, contextWindow?: number): FinishReason {
-  const piAiOverflow = isContextOverflow(message, contextWindow)
-  const harnessOverflow = message.stopReason === 'error'
-    && message.errorMessage !== undefined
-    && isContextWindowExceededError(message.errorMessage)
-  if (piAiOverflow || harnessOverflow) {
+export function mapStopReason(message: AssistantMessage, contextWindow?: number, purpose?: GenerateOptions['purpose']): FinishReason {
+  const overflow = message.stopReason === 'error' && message.errorMessage !== undefined
+    ? contextOverflowCode(message.errorMessage, purpose)
+    : undefined
+  if (overflow !== undefined || isContextOverflow(message, contextWindow)) {
     return {
       kind: 'error',
       failure: {
         message: message.errorMessage ?? `pi-ai detected context overflow for model "${message.model}"`,
-        code: CONTEXT_WINDOW_EXCEEDED_CODE,
+        code: overflow ?? CONTEXT_WINDOW_EXCEEDED_CODE,
       },
     }
   }
@@ -164,6 +164,7 @@ function serializeArguments(parsed: ToolCall['arguments'], streamed: string): st
  * @param callerSignal - caller cancellation state; an aborted caller makes any
  *   in-band terminal error an aborted finish.
  * @param requestedModel - request model identity recorded for durable replay.
+ * @param purpose - auxiliary request kind for classifying terminal errors.
  * @returns the harness chunks, ending with `usage` then `finish`; throws
  *   `LlmError` (`STREAM_CLOSED`) if the source ends without a terminal event.
  */
@@ -172,6 +173,7 @@ export async function* toStreamChunks(
   contextWindow?: number,
   callerSignal?: AbortSignal,
   requestedModel?: string,
+  purpose?: GenerateOptions['purpose'],
 ): AsyncGenerator<StreamChunk> {
   // pi-ai contentIndex ↔ our block index map 1:1 (both count blocks from 0
   // in stream order), but we track ids per index for tool calls.
@@ -240,7 +242,7 @@ export async function* toStreamChunks(
         yield { type: 'usage', usage: mapUsage(event.message.usage) }
         yield {
           type: 'finish',
-          reason: mapStopReason(event.message, contextWindow),
+          reason: mapStopReason(event.message, contextWindow, purpose),
           replayState: toPiReplayState(event.message, requestedModel),
         }
         return
@@ -252,7 +254,7 @@ export async function* toStreamChunks(
           type: 'finish',
           reason: mapStopReason(
             callerSignal?.aborted ? { ...event.error, stopReason: 'aborted' } : event.error,
-            contextWindow,
+            contextWindow, purpose,
           ),
         }
         return

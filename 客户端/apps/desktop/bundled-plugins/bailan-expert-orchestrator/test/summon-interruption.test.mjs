@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { unknownExecution } from '../lib/summon-execution.js'
 import { registerExpertTools } from '../lib/tools.js'
 
 const notice = '[Automated safety check interrupted this reply — please rephrase slightly and retry.]'
@@ -94,6 +95,47 @@ test('an explicit refusal on the resumed turn stops without proposing another ex
   assert.equal(child.sendMessage.mock.callCount(), 1)
 })
 
+for (const stopReason of ['completed', 'refusal']) {
+  test(`cold-resumed ${stopReason} reports the request header of its own activation`, async t => {
+    const id = 'reviewer-child'
+    const events = new EventEmitter()
+    const session = (model, effort, tool) => ({ requestHeader: () => ({
+      config: { provider: 'relay', model, reasoningEffort: effort }, tools: [{ name: tool }],
+    }) })
+    let resident = { session: session('first-model', 'low', 'read') }
+    const settle = (reason, answer) => {
+      const closed = resident.session
+      resident = undefined
+      const result = { stopReason: reason, lastAssistantMessage: text(answer) }
+      events.emit('subagent/result', { id, parent: exec.agent, session: closed }, () => Promise.resolve(result))
+      events.emit('subagent/end', { id, ...result })
+    }
+    const { tools, exec } = register(t, {
+      get: name => name === 'agents' ? { get: () => resident } : undefined,
+      on(event, fn) { events.on(event, fn); return () => events.off(event, fn) },
+      subagents: {
+        getProvider: () => ({ ...provider, prepareContinuable() {} }),
+        startActivation() {
+          setImmediate(() => settle('error', 'Temporary transport failure.'))
+          return { childId: id }
+        },
+        sendMessage() {
+          resident = { session: session('resumed-model', 'high', 'run_code') }
+          settle(stopReason, 'Resumed report.')
+        },
+      },
+    })
+    const result = await tools.get('summon_experts').execute({ experts: [task] }, exec)
+    const [item] = result.results
+    assert.equal(item.ok, stopReason === 'completed')
+    assert.deepEqual(item.execution, {
+      provider: { value: 'relay', source: 'request-header' }, model: { value: 'resumed-model', source: 'request-header' },
+      reasoningEffort: { value: 'high', source: 'request-header' }, toolMode: { value: 'ptc', source: 'request-header' },
+    })
+    assert.equal(events.listenerCount('subagent/result'), 0)
+  })
+}
+
 for (const [label, output, expected] of [
   ['preceding text', [...text('The sample includes '), ...text(notice)], 'The sample includes ' + notice],
   ['following text', [...text(notice), ...text('\nThis is a quote.')], notice + '\nThis is a quote.'],
@@ -103,7 +145,10 @@ for (const [label, output, expected] of [
 ]) {
   test(`preserves the expert answer with ${label}`, async t => {
     const child = continuable(t, { stopReason: 'completed', lastAssistantMessage: output })
-    assert.deepEqual(await child.run(), { expert: task.expert, answer: expected })
+    const result = await child.run()
+    assert.deepEqual({ expert: result.expert, answer: result.answer, execution: result.execution }, { expert: task.expert, answer: expected, execution: unknownExecution() })
+    assert.equal(result.delivery.truncated, false)
+    assert.equal(result.delivery.bytes, Buffer.byteLength(JSON.stringify(result)))
   })
 }
 
@@ -152,8 +197,9 @@ test('a nested single summon settles its job as failed and a team preserves its 
   const [interrupted, peer] = direct.results
   assert.equal(interrupted.ok, false)
   assert.match(interrupted.error, /已中断/u)
-  assert.deepEqual(peer, { expert: 'receipt-peer', ok: true, answer: 'Peer reviewed the sample.' })
-  assert.match(team.output.render(args, direct)[0].text, /receipt-reviewer: 失败（.*已中断/u)
+  assert.deepEqual(peer, { expert: 'receipt-peer', ok: true, answer: 'Peer reviewed the sample.', execution: unknownExecution() })
+  assert.deepEqual(JSON.parse(team.output.render(args, direct)[0].text), direct)
+  assert.match(interrupted.error, /已中断/u)
   const receipt = await team.execute(args, nested)
   const collected = await runs.get(receipt.jobId)
   assert.equal(collected.status, 'completed')

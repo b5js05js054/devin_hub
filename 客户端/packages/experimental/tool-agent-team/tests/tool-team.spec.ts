@@ -3,12 +3,18 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import Include from '@deepseek-ai/cordis-plugin-include'
+import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
+import SubagentModelSelectionConfig from '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
+import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
+import type { SubagentModelSelectionSettings } from '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { ReasoningEffortId, ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
-import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
 import SubagentService from '@deepseek-ai/dsh-subagent'
@@ -69,7 +75,12 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-async function setup(script: ConstructorParameters<typeof MockAdapter>[0], legacyControl = false) {
+async function setup(
+  script: ConstructorParameters<typeof MockAdapter>[0],
+  legacyControl = false,
+  config: toolTeam.Config = {},
+  selection?: SubagentModelSelectionSettings,
+) {
   const ctx = new Context()
   contexts.add(ctx)
   await mountAgentLoopTestDependencies(ctx)
@@ -84,7 +95,8 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], legac
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
   await ctx.plugin(TeamService)
-  const fiber = await ctx.plugin(toolTeam)
+  if (selection !== undefined) await ctx.plugin(SubagentModelSelectionConfig, selection)
+  const fiber = await ctx.plugin(toolTeam, config)
   const adapter = new MockAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
   const lead = await ctx.agentLoop.create(SessionId('tool-team-lead'), { provider: 'mock', model: 'mock' })
@@ -142,6 +154,168 @@ async function waitNoAgent(ctx: Context, id: SessionId): Promise<void> {
 }
 
 describe('dsh-tool-team', () => {
+  it.each(['team-first', 'ordinary-first'] as const)('shares discovery across %s installation, either consumer disposal, and reload', async (order) => {
+    const { ctx, lead, fiber } = await setup([], false, { modelSelectionSettings: true }, {
+      enabled: true, allowedModels: [{ provider: 'mock', model: 'mock' }],
+    })
+    if (order === 'ordinary-first') await fiber.dispose()
+    const mountOrdinary = () => lead.ctx.plugin(ToolSubagent, {
+      provider: 'spawn', toolName: 'ordinary_subagent', modelSelectionSettings: true,
+    })
+    const ordinary = await mountOrdinary()
+    const team = order === 'team-first' ? fiber : await ctx.plugin(toolTeam, { modelSelectionSettings: true })
+    const first = order === 'team-first' ? team : ordinary
+    const second = order === 'team-first' ? ordinary : team
+    const mountFirst = order === 'team-first'
+      ? () => ctx.plugin(toolTeam, { modelSelectionSettings: true })
+      : mountOrdinary
+    const mountSecond = order === 'team-first'
+      ? mountOrdinary
+      : () => ctx.plugin(toolTeam, { modelSelectionSettings: true })
+    const definition = ctx.tools.get('list_subagent_models', scopeOf(lead.ctx))
+    expect(definition).toBeDefined()
+    const assertDiscovery = async () => {
+      expect((await assembly(ctx, lead)).tools.filter(tool => tool.name === 'list_subagent_models')).toHaveLength(1)
+      expect(ctx.tools.get('list_subagent_models', scopeOf(lead.ctx))).toBe(definition)
+      const result = await execute(ctx, lead, 'list_subagent_models', {})
+      expect(result.isError, text(result)).toBe(false)
+      expect(text(result)).toContain('mock')
+    }
+    await assertDiscovery()
+    await first.dispose()
+    await assertDiscovery()
+    const replacement = await mountFirst()
+    await assertDiscovery()
+    await second.dispose()
+    await assertDiscovery()
+    await replacement.dispose()
+    expect(ctx.tools.get('list_subagent_models', scopeOf(lead.ctx))).toBeUndefined()
+    const unavailable = await execute(ctx, lead, 'list_subagent_models', {})
+    expect(unavailable.isError).toBe(true)
+    expect(text(unavailable)).toContain('unknown tool')
+    const last = await mountSecond()
+    expect((await execute(ctx, lead, 'list_subagent_models', {})).isError).toBe(false)
+    expect(lead.session.snapshotEvents().filter(event => event.type === 'subagent/model-selection-policy')).toHaveLength(1)
+    await last.dispose()
+    expect(ctx.tools.get('list_subagent_models', scopeOf(lead.ctx))).toBeUndefined()
+  })
+
+  it('selects a Session-authorized fresh route and preflights its reasoning effort before creation', async () => {
+    const { ctx, lead, adapter } = await setup(['hang'], false, { modelSelectionSettings: true }, {
+      enabled: true, allowedModels: [{ provider: 'chosen', model: 'fast' }],
+    })
+    const chosen = new MockAdapter(['hang'], {
+      efforts: [{ id: ReasoningEffortId('low'), name: 'Low' }],
+      defaultEffort: ReasoningEffortId('low'),
+    })
+    ctx.llm.registerAdapter(['chosen'], chosen)
+    const spawned = await execute(ctx, lead, 'spawn_teammate', {
+      name: 'chosen-worker', description: 'chosen route', prompt: 'wait',
+      provider: 'chosen', model: 'fast', reasoning_effort: 'low',
+    })
+    expect(spawned.isError, text(spawned)).toBe(false)
+    const child = await waitRunning(ctx, spawnedChildId(ctx, lead, spawned))
+    expect(child.options).toMatchObject({ provider: 'chosen', model: 'fast', reasoningEffort: 'low' })
+    await vi.waitFor(() => { expect(chosen.requests).toHaveLength(1) })
+    expect(chosen.requests[0]).toMatchObject({ provider: 'chosen', model: 'fast', reasoningEffort: 'low' })
+    expect(adapter.requests).toHaveLength(0)
+    expect(ctx.tools.get('list_subagent_models', scopeOf(lead.ctx))).toBeDefined()
+    expect(lead.session.snapshotEvents().filter(event => event.type === 'subagent/model-selection-policy'))
+      .toMatchObject([{ data: { allowedModels: [{ provider: 'chosen', model: 'fast' }] } }])
+    for (const [name, selection, diagnostic] of [
+      ['forbidden', { provider: 'chosen', model: 'outside' }, 'not allowed for this Session'],
+      ['invalid-effort', { provider: 'chosen', model: 'fast', reasoning_effort: 'absent' }, 'reasoning'],
+      ['partial-route', { provider: 'chosen' }, 'must be supplied together'],
+    ] as const) {
+      const result = await execute(ctx, lead, 'spawn_teammate', {
+        name, description: name, prompt: 'must not start', ...selection,
+      })
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain(diagnostic)
+    }
+    expect(ctx.agentTeams.listMembers(lead).map(member => member.name)).toEqual(['lead', 'chosen-worker'])
+  })
+
+  it('inherits recorded Team policy and preserves enabled and absent policy across restore', async () => {
+    const allowedModels = [{ provider: 'mock', model: 'mock' }]
+    const { ctx, lead } = await setup(['hang'], false, { modelSelectionSettings: true }, {
+      enabled: true, allowedModels,
+    })
+    const preference = vi.spyOn(ctx.subagentModelSelection, 'current')
+      .mockReturnValue({ enabled: false, allowedModels: [] })
+    const selected = (agent: Agent): boolean =>
+      Object.hasOwn(ctx.tools.get('spawn_teammate', scopeOf(agent.ctx))?.parameters.properties ?? {}, 'provider')
+    const spawned = await execute(ctx, lead, 'spawn_teammate', {
+      name: 'inherited-worker', description: 'inherit recorded policy', prompt: 'wait',
+    })
+    expect(spawned.isError, text(spawned)).toBe(false)
+    const child = await waitRunning(ctx, spawnedChildId(ctx, lead, spawned))
+    expect(selected(lead)).toBe(true)
+    expect(selected(child)).toBe(true)
+    expect(child.session.snapshotEvents().filter(event => event.type === 'subagent/model-selection-policy'))
+      .toMatchObject([{ data: { allowedModels } }])
+    const recorded = Session.create(SessionId('recorded-policy-seed'))
+    recorded.append('subagent/model-selection-policy', { allowedModels })
+    const restored = await ctx.agents.create({
+      sessionId: SessionId('restored-recorded-policy'), seed: recorded.snapshotEvents(),
+    })
+    expect(selected(restored.agent)).toBe(true)
+    expect(restored.agent.session.snapshotEvents().filter(event => event.type === 'subagent/model-selection-policy'))
+      .toHaveLength(1)
+    preference.mockReturnValue({ enabled: true, allowedModels })
+    const historical = await ctx.agents.create({ sessionId: SessionId('restored-empty-policy'), seed: [] })
+    expect(selected(historical.agent)).toBe(false)
+    expect(ctx.tools.get('list_subagent_models', scopeOf(historical.agent.ctx))).toBeUndefined()
+    expect(historical.agent.session.snapshotEvents().some(event => event.type === 'subagent/model-selection-policy')).toBe(false)
+    await restored.dispose()
+    await historical.dispose()
+  })
+
+  it('rejects direct forced model selection while disabled without reserving a teammate', async () => {
+    const { ctx, lead, adapter } = await setup(['hang'])
+    const result = await execute(ctx, lead, 'spawn_teammate', {
+      name: 'forbidden-worker', description: 'must not start', prompt: 'wait', provider: 'mock', model: 'other',
+    })
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('child model selection is disabled')
+    expect(ctx.agentTeams.listMembers(lead).map(member => member.name)).toEqual(['lead'])
+    expect(adapter.requests).toHaveLength(0)
+  })
+
+  it('selects an allowed fresh preset but rejects a fork override before reserving a name', async () => {
+    const { ctx, lead, fiber } = await setup(['hang', 'hang'])
+    await fiber.dispose()
+    await ctx.plugin(Loader)
+    ctx.loader.builtins.include = Include
+    await ctx.plugin(AgentPresets, { default: 'writer' })
+    for (const id of ['writer', 'reviewer']) {
+      await ctx.agentPresets.register({ id, description: `${id} persona`, plugins: [] })
+    }
+    await ctx.plugin(toolTeam, { agentPreset: 'writer', allowedAgentPresets: ['writer', 'reviewer'] })
+    const schema = ctx.tools.get('spawn_teammate', scopeOf(lead.ctx))
+    expect(schema?.parameters.properties).toMatchObject({ agent_preset: { enum: ['writer', 'reviewer'] } })
+    const spawned = await execute(ctx, lead, 'spawn_teammate', {
+      name: 'preset-worker', description: 'review independently', prompt: 'wait', agent_preset: 'reviewer',
+    })
+    expect(spawned.isError, text(spawned)).toBe(false)
+    const child = await waitRunning(ctx, spawnedChildId(ctx, lead, spawned))
+    expect(child.session.header.agentPreset).toBe('reviewer')
+    for (const args of [
+      { name: 'bad-preset', agent_preset: 'unlisted' },
+      { name: 'fork-override', context: 'fork', agent_preset: 'reviewer' },
+    ]) {
+      const result = await execute(ctx, lead, 'spawn_teammate', { description: 'must reject', prompt: 'wait', ...args })
+      expect(result.isError).toBe(true)
+    }
+    const fork = await execute(ctx, lead, 'spawn_teammate', {
+      name: 'fork-inherited', description: 'inherit composition', prompt: 'wait', context: 'fork',
+    })
+    expect(fork.isError, text(fork)).toBe(false)
+    const inherited = await waitRunning(ctx, spawnedChildId(ctx, lead, fork))
+    expect(inherited.session.header.agentPreset).toBeUndefined()
+    expect(ctx.agentTeams.listMembers(lead).map(member => member.name)).toEqual(['lead', 'preset-worker', 'fork-inherited'])
+  })
+
   it.each(['running', 'inactive', 'provisioning', 'failed'] as const)(
     'projects %s members consistently in creation, listing, and schemas', async (status) => {
       const { ctx, lead } = await setup([])
@@ -211,6 +385,33 @@ describe('dsh-tool-team', () => {
     await waitNoAgent(ctx, childId)
   })
 
+  it('returns the accepted inbox message id without claiming processing or completion', async () => {
+    const { ctx, lead } = await setup(['hang'])
+    const spawned = await execute(ctx, lead, 'spawn_teammate', {
+      name: 'receipt-worker', description: 'keep working', prompt: 'wait for instructions',
+    })
+    const child = await waitRunning(ctx, spawnedChildId(ctx, lead, spawned))
+    const sent = await execute(ctx, lead, 'send_message', { target: 'receipt-worker', message: 'progress requested' })
+    const accepted = child.inbox.nextStep.at(-1)
+    expect(accepted).toMatchObject({
+      source: { kind: 'agent-message', form: 'relay', senderSessionId: lead.id },
+      content: [{ text: 'Team message from lead:' }, { text: 'progress requested' }],
+    })
+    expect(JSON.parse(text(sent))).toEqual({ sent: true, messageId: accepted!.id })
+    expect(child.status).toBe('running')
+    const receiptSchema = ctx.tools.get('send_message', scopeOf(lead.ctx))?.output.schema
+    expect(receiptSchema?.properties?.messageId).toMatchObject({ type: 'string' })
+    expect(receiptSchema?.required).toContain('messageId')
+    const aborted = new AbortController()
+    aborted.abort(new Error('cancelled before acceptance'))
+    const rejected = await execute(ctx, lead, 'send_message', {
+      target: 'receipt-worker', message: 'must not be accepted',
+    }, aborted.signal)
+    expect(rejected.isError).toBe(true)
+    expect(child.inbox.nextStep).toHaveLength(1)
+    expect(text(rejected)).not.toContain('"sent":true')
+  })
+
   it('uses returned targets for messages, interruption, and task assignment', async () => {
     const { ctx, lead } = await setup(['hang', 'hang'])
     const spawned = await execute(ctx, lead, 'spawn_teammate', {
@@ -234,7 +435,7 @@ describe('dsh-tool-team', () => {
     expect(JSON.parse(text(tasks))).toMatchObject({ tasks: [{ id: task.id, ownerName: member.target }] })
     const sent = await execute(ctx, lead, 'send_message', { target: member.target, message: 'review the diff' })
     expect(sent.isError).toBe(false)
-    expect(JSON.parse(text(sent))).toEqual({ sent: true })
+    expect(JSON.parse(text(sent))).toEqual({ sent: true, messageId: expect.any(String) })
     const interrupted = await execute(ctx, lead, 'interrupt_agent', { target: listed[1]!.target })
     expect(interrupted.isError).toBe(false)
     await child.whenIdle()
@@ -509,10 +710,10 @@ describe('dsh-tool-team', () => {
     expect(text(roster)).toBe(JSON.stringify(JSON.parse(text(roster))))
     const peer = await execute(ctx, child, 'send_message', { target: 'lead', message: 'progress report' })
     expect(peer.isError).toBe(false)
-    expect(JSON.parse(text(peer))).toEqual({ sent: true })
+    expect(JSON.parse(text(peer))).toEqual({ sent: true, messageId: expect.any(String) })
     const followup = await execute(ctx, child, 'send_message', { target: 'lead', message: 'review the report' })
     expect(followup.isError).toBe(false)
-    expect(JSON.parse(text(followup))).toEqual({ sent: true })
+    expect(JSON.parse(text(followup))).toEqual({ sent: true, messageId: expect.any(String) })
     await lead.whenIdle()
 
     const created = await execute(ctx, lead, 'team_task_create', {
@@ -707,7 +908,7 @@ describe('dsh-tool-team', () => {
     expect(ctx.tools.get('list_agents', scopeOf(lead.ctx))?.output.schema.items?.properties?.role?.enum).toContain('subagent')
     const send = (target: string) => execute(ctx, lead, 'send_message', { target, message: 'review again' })
     expect((await send(label)).isError).toBe(true)
-    expect(JSON.parse(text(await send(experts[1]!.target)))).toEqual({ sent: true })
+    expect(JSON.parse(text(await send(experts[1]!.target)))).toEqual({ sent: true, messageId: expect.any(String) })
     expect(first.inbox.nextStep).toHaveLength(0)
     expect(second.inbox.nextStep.at(-1)).toMatchObject({ content: [{ text: 'Team message from lead:' }, { text: 'review again' }] })
     expect(renderPrompt(await assembly(ctx, lead))).toContain('subagent:<')
@@ -834,7 +1035,7 @@ describe('dsh-tool-team', () => {
     expect(text(result)).toContain('unknown tool "list_agents"')
     expect('default' in toolTeam).toBe(false)
     expect(toolTeam.name).toBe('tool-agent-team')
-    expect(toolTeam.inject).toEqual(['agents', 'agentTeams', 'tools', 'systemPrompt'])
+    expect(toolTeam.inject).toEqual(['agents', 'agentTeams', 'tools', 'systemPrompt', 'subagents', 'sessionProjections', 'subagentModelDiscovery'])
   })
 
   it('uses configured fresh and fork provider names', async () => {

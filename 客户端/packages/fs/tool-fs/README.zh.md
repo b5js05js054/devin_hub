@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-使用 `dsh-tool-fs` 可让模型带行号读取 UTF-8 文件、读取受支持的图片、创建或原子地替换文件，执行字面量编辑，并编辑 Jupyter 笔记本单元格。添加 `dsh-fs-observation-policy` 可要求先读取目标。笔记本编辑还会检查准备此次编辑时读取的文件版本。图片读取需要持久附件存储和支持图片输入的路由模型。glob 或 grep 搜索请选择同级的发现工具包。
+使用 `dsh-tool-fs` 可让模型带行号读取 UTF-8 文件、读取受支持的图片、创建或原子地替换文件，执行字面量编辑，并读取或编辑 Jupyter 笔记本单元格。添加 `dsh-fs-observation-policy` 可要求先读取目标。笔记本编辑还会检查准备此次编辑时读取的文件版本。图片读取需要持久附件存储和支持图片输入的路由模型。glob 或 grep 搜索请选择同级的发现工具包。
 
 ## 目录
 
@@ -46,9 +46,12 @@ kind: "package-reference"
 | 工具 | 参数 | 行为 |
 |---|---|---|
 | `read` | `file_path`、`offset?`、`limit?` | 带行号的 UTF-8 内容与分页 footer；`offset` 从 1 开始，`limit` 默认为配置的 `readLimit`，上限也为该值 |
+| `notebook_read` | `file_path`、`offset?`、`limit?` | 有界历史单元格源码与文本/错误输出；`offset` 从零开始，默认及最大单元格数由 `readLimit` 决定；不执行单元格 |
 | `read_image` | `file_path` | 读取并持久保存 PNG/JPEG/WebP/GIF 源图；无扩展名路径（包括规范化附件对象路径）按文件签名识别格式；规范化可在下一次模型请求前缩小图片，因此模型无需先创建缩略图 |
 | `write` | `file_path`、`content` | 创建或完整替换文件；有策略插件时，覆盖要求先在未变版本上执行 `read`，创建不需要 |
 | `edit` | `file_path`、`old_string`、`new_string`、`replace_all?` | 字面量替换，除非 `replace_all` 为 true 否则要求唯一匹配；有策略插件时，要求先执行 `read` 且文件未变 |
+
+`notebook_read` 返回每个单元格的索引、可选 ID、类型、源码与已存储的代码执行计数，以及 stdout/stderr、纯文本结果和错误文本。已存储输出可能陈旧；读取不会执行单元格。富数据只返回 MIME 类型及编码后的字节数；不返回笔记本元数据或 base64。源码和输出文本总量各受 `readMaxLineLength` 限制；`readMaxBytes` 包含规范 JSON、渲染内容、元数据及包装字段。过大内容会被截断并标记，结果提供下一个单元格的续读偏移；预算连最小单元格都容纳不下时返回 `FS_TOO_LARGE`。即使提供方未给出大小，整个文件也必须能容纳于 `readStreamMinSize`。成功记录观察之前会校验严格 v4 JSON、单元格标识、UTF-8 和代码输出字段；读取期间版本变化会按陈旧错误失败。成功的有界分页读取可以授权同一版本的 `notebook_edit`。
 
 `notebook_edit` 接受 `file_path`、`edit_mode`（`insert`、`replace` 或 `delete`）以及 `cell_id` 和从零开始的 `cell_index` 中的一项。可在选中的单元格前插入，或将索引设为单元格数量以追加。插入时传 `cell_type`（`code` 或 `markdown`）和 `new_source`。替换时传 `new_source`，默认保留原类型。删除仅需路径、模式和选择器。结果提供受影响单元格的标识和编辑时的索引。
 
@@ -64,14 +67,14 @@ kind: "package-reference"
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
-| `read` | `true` | 注册 `read` 及其指导文本 |
+| `read` | `true` | 注册 `read`、其指导文本及 `notebook_read` |
 | `readImage` | `true` | 附件存储挂载时注册 `read_image` |
 | `write` | `true` | 注册 `write` 及其指导文本 |
 | `edit` | `true` | 注册 `edit` 及其指导文本，同时注册 `notebook_edit` |
-| `readLimit` | `2000` | 一次 `read` 调用返回的默认和最大行数 |
-| `readMaxLineLength` | `2000` | 每行截断前保留的字符数 |
-| `readMaxBytes` | `51200` | 一次 `read` 调用所选行的字节上限；溢出时以「已达上限」footer 结束窗口 |
-| `readStreamMinSize` | `10485760` | 大于等于该大小或大小未知的文件采用流式读取，而不是整体加载到内存 |
+| `readLimit` | `2000` | `read` 的默认及最大行数，或 `notebook_read` 的默认及最大单元格数 |
+| `readMaxLineLength` | `2000` | 每行文本，或笔记本每个源码与输出文本总量保留的字符数 |
+| `readMaxBytes` | `51200` | 所选文本行的字节上限，或笔记本规范值/渲染/元数据完整结果的上限 |
+| `readStreamMinSize` | `10485760` | 文本流式读取阈值；笔记本获取字节的上限（含该值） |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-fs)是每个受支持字段及其 JSDoc 的穷尽式真源。
 
@@ -79,7 +82,7 @@ kind: "package-reference"
 
 ### 策略与沙箱行为
 
-`read` 与 `read_image` 的路径授权完全由 `ctx.fs` 负责；媒体类型声明和文件签名只决定 `read_image` 是否接受该后端返回的字节。
+`read`、`notebook_read` 与 `read_image` 的路径授权完全由 `ctx.fs` 负责；显式拒绝 `read` 也会拒绝 `notebook_read`。媒体类型声明和文件签名只决定 `read_image` 是否接受该后端返回的字节。
 
 挂载策略插件后，`write`、`edit` 与 `notebook_edit` 从 `fs/*` 意图槽位取得防护，因此未读目标或陈旧观察会以 `FS_NOT_OBSERVED` 或 `FS_STALE_VERSION` 及恢复指令失败。使用施加沙箱限制的后端（`fs-sandbox`）时，这三个工具还会公开 `sandbox_permissions` 与 `justification`；被拒绝的变更返回 `[sandbox: file access denied under <mode> mode]` 标记与同轮次升级提示，获批的重试可以在该次调用中加盖严格更宽的模式。理由字段提示模型使用用户当前提问的语言。
 
@@ -112,6 +115,7 @@ kind: "package-reference"
 | [`src/read-image.ts`](src/read-image.ts) | `read_image` 执行器：路由与媒体类型门禁、有界字节、附件保存 |
 | [`src/write.ts`](src/write.ts) | `write` 执行器：意图 waterfall、原子写入、观察 |
 | [`src/edit.ts`](src/edit.ts) | `edit` 执行器：意图 waterfall、字面量编辑、观察 |
+| [`src/notebook-read.ts`](src/notebook-read.ts)、[`src/notebook-read-output.ts`](src/notebook-read-output.ts) | 有界单元格读取、存储输出校验、版本检查、渲染及完整结果上限 |
 | [`src/notebook-edit.ts`](src/notebook-edit.ts)、[`src/notebook.ts`](src/notebook.ts) | 笔记本工具注册、带版本校验的修改及按 JSON 源码位置编辑 |
 | [`src/read-render.ts`](src/read-render.ts) | 不依赖 Cordis 的窗口构建与信封格式化 |
 | [`src/sandbox.ts`](src/sandbox.ts) | 文件修改的会话策略解析与沙箱拒绝消息 |
@@ -124,7 +128,7 @@ kind: "package-reference"
 
 ### 观察与并发
 
-`fs/observed` 在操作成功之后通过普通 `ctx.emit` 发出；监听器的约定是同步且只有副作用的记录器，因此异步或可能失败的观察不属于该事件。`read` 允许并发调度，因为它唯一改变状态的操作是同步记录版本；稍后的修改会在目标锁内重新检查版本，记录器竞态会安全地失败。修改工具保持互斥。
+`fs/observed` 在操作成功之后通过普通 `ctx.emit` 发出；监听器的约定是同步且只有副作用的记录器，因此异步或可能失败的观察不属于该事件。`read` 与 `notebook_read` 允许并发调度，因为它唯一改变状态的操作是同步记录版本；稍后的修改会在目标锁内重新检查版本，记录器竞态会安全地失败。修改工具保持互斥。`notebook_read` 还会比较获取、解析和结果预算前后的提供方版本；只有版本未变的成功结果才发出观察记录。
 
 </details>
 
@@ -221,6 +225,20 @@ Read a file before editing it (the default fs-observation-policy requires it), u
 
 仅追加；新可见内容跟在可复用请求前缀之后，不会使既有 KV 缓存条目失效。
 
+### 笔记本读取结果
+
+#### 模型看到的内容
+
+`notebook_read` 返回路径、从零开始的单元格窗口、单元格标识、源码、已存储的执行计数及历史输出。它明确声明 `Historical notebook contents; cells were not executed. Stored outputs may be stale.`。截断标记区分缩短的源码/输出文本或省略的输出；`Continue with offset=<next>.` 指明下一个单元格。同一有界窗口作为可回放的结果元数据保留。富媒体只提供描述，不返回图像块或编码数据。
+
+#### Token 影响
+
+`readLimit`、`readMaxLineLength` 和限制完整结果的 `readMaxBytes` 约束每次成功调用。保留的历史会重复发送，直到上下文压缩；`readStreamMinSize` 另行限制获取的笔记本字节数。
+
+#### KV Cache 影响
+
+仅追加；新增可见内容位于可复用请求前缀之后。
+
 ### 写入与编辑结果
 
 #### 模型看到的内容
@@ -262,6 +280,7 @@ Read a file before editing it (the default fs-observation-policy requires it), u
 - **对象路径重新走源准入**：对规范化附件对象调用 `read_image` 会把其字节作为新来源重新准入，因此把 `maxImageBytes`/`maxMessageImageBytes` 配置得低于规范化图片字节预算的部署可能拒绝 `ctx.attachments.readImage` 仍可读取的对象路径；默认配置下规范化预算（4 MiB）远低于源上限（20 MiB）。
 - **内嵌图像预览依赖 UI 组合**：工具结果卡片经由浏览器的 `tool.call.images` 槽位渲染图像，由附件呈现插件填充；未组合该插件的 UI 改为显示结果的信封文本。
 - **没有附件区域工具**：agent 在拥有文件系统路径时可以通过其他可用工具裁剪图片；没有路径的粘贴或拖入图片无法按更高分辨率重新读取。
+- **只读取历史笔记本内容**：`notebook_read` 不执行单元格，也不验证输出是否与源码匹配。整个 v4 JSON 文件须在获取上限内；单元格分页不能读取更大的文件。内嵌图片和富格式只返回摘要，不是原生附件。单个单元格被截断的文本没有按字符偏移续读的接口。
 - **没有超时接口**：`read`/`write`/`edit` 不接受超时参数，也不声明超时预算；取消只通过 `exec.signal` 传递（见[提供方理由](../README.zh.md)）。
 
 <a id="dev-note"></a>

@@ -44,18 +44,21 @@ export function validateControlRequest(
 }
 
 /**
- * Refuse one continuation prompt without exposing provider detail: admission
+ * Refuse a child prompt or command without exposing provider detail. Admission
  * failures the caller can act on keep their own code, everything else is
  * internal.
  * @param error - the thrown value.
  * @param childSessionId - the addressed child.
  * @param signal - the caller's cancellation.
+ * @param operation - the control operation to identify in diagnostics.
  * @returns Never — the refusal is thrown.
  * @throws {RemoteError} always.
  */
-export function rejectPrompt(error: unknown, childSessionId: SessionId, signal: AbortSignal): never {
+export function rejectControl(
+  error: unknown, childSessionId: SessionId, signal: AbortSignal, operation: 'prompt' | 'command',
+): never {
   if (isCancellation(error, signal)) {
-    throw new RemoteError('gateway/cancelled', 'subagent prompt was cancelled', {}, { cause: error })
+    throw new RemoteError('gateway/cancelled', `subagent ${operation} was cancelled`, {}, { cause: error })
   }
   if (error instanceof AttachmentError) {
     throw new RemoteError('subagent/attachment-invalid', error.message, { reason: error.code }, { cause: error })
@@ -99,7 +102,7 @@ export function rejectPrompt(error: unknown, childSessionId: SessionId, signal: 
         break
     }
   }
-  throw new RemoteError('gateway/internal', 'subagent prompt failed', {}, { cause: error })
+  throw new RemoteError('gateway/internal', `subagent ${operation} failed`, {}, { cause: error })
 }
 
 function isCancellation(error: unknown, signal: AbortSignal): boolean {

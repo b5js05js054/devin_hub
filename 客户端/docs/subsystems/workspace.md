@@ -228,6 +228,68 @@ Host service backing the generated `ctx.remote.directoryPicker` namespace. The s
 
 Source: [`packages/api/workspace-controller/src/directory-picker.ts`](../../packages/api/workspace-controller/src/directory-picker.ts)
 
+<a id="ctxidegit--idegit"></a>
+
+### `ctx.ideGit` — `IdeGit`
+
+Git status and literal-path patches, without any mutation methods.
+
+```ts cordis-catalog
+/** Inspect changed files strictly inside the selected Session workspace.
+ * @param workspaceFileScope - existing session-owned lookup; never a browser-supplied root.
+ * @param signal - carrier cancellation.
+ * @returns bounded branch and staged/unstaged/untracked metadata, never file contents.
+ */
+@Remote status(workspaceFileScope: WorkspaceFileScope, signal: AbortSignal): Promise<IdeGitStatus>
+
+/** Read one index or worktree patch with literal pathspecs and no external/textconv execution.
+ * @param workspaceFileScope - trusted session-owned workspace lookup.
+ * @param path - workspace-relative or absolute file path; deleted tracked files are accepted.
+ * @param staged - true compares HEAD to index; false compares index to saved worktree bytes.
+ * @param signal - carrier cancellation.
+ * @returns complete text patch or explicit binary metadata; over-limit patches fail, never truncate.
+ */
+@Remote diff(workspaceFileScope: WorkspaceFileScope, path: string, staged: boolean, signal: AbortSignal): Promise<IdeGitDiff>
+```
+
+Source: [`packages/client/ui-editor/src/host/git.ts`](../../packages/client/ui-editor/src/host/git.ts)
+
+<a id="ctxidelanguage--idelanguage"></a>
+
+### `ctx.ideLanguage` — `IdeLanguage`
+
+Read-only definition, reference and diagnostic queries against saved workspace files.
+
+```ts cordis-catalog
+/** Find definitions using the provider's zero-based UTF-16 coordinates.
+ * @param workspaceFileScope - trusted workspace lookup, never an arbitrary root.
+ * @param path - regular saved workspace file.
+ * @param position - zero-based UTF-16 cursor position.
+ * @param signal - carrier cancellation.
+ * @returns bounded canonical workspace locations; omitted external locations set truncated.
+ */
+@Remote definition(workspaceFileScope: WorkspaceFileScope, path: string, position: IdeLanguagePosition, signal: AbortSignal): Promise<IdeLanguageLocations>
+
+/** Find references, including declarations as required by the existing LSP service.
+ * @param workspaceFileScope - trusted workspace lookup.
+ * @param path - regular saved workspace file.
+ * @param position - zero-based UTF-16 cursor position.
+ * @param signal - carrier cancellation.
+ * @returns bounded workspace-only locations; no unsaved buffer text is sent.
+ */
+@Remote references(workspaceFileScope: WorkspaceFileScope, path: string, position: IdeLanguagePosition, signal: AbortSignal): Promise<IdeLanguageLocations>
+
+/** Query diagnostics for the saved file, not the editor's unsaved buffer.
+ * @param workspaceFileScope - trusted workspace lookup.
+ * @param path - regular saved workspace file.
+ * @param signal - carrier cancellation.
+ * @returns bounded diagnostics retaining provider severity, message, code, source and range.
+ */
+@Remote diagnostics(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<IdeLanguageDiagnostics>
+```
+
+Source: [`packages/client/ui-editor/src/host/language.ts`](../../packages/client/ui-editor/src/host/language.ts)
+
 <a id="ctxterminalcontroller--terminalcontroller"></a>
 
 ### `ctx.terminalController` — `TerminalController`

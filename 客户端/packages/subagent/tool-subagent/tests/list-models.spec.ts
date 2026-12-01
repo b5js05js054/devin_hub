@@ -1,5 +1,5 @@
 import { mountWorkingDirectoryFixture } from '../../subagent/tests/working-directory-fixture.ts'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, {
   ToolCallId,
@@ -12,13 +12,27 @@ import type {
   LlmResolvedModelInfo,
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
+import { createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as tool from '../src/index.ts'
+import { SubagentModelDiscovery } from '@deepseek-ai/dsh-subagent/internal'
 import { registerListSubagentModels } from '../src/list-models.ts'
 import { testToolSignal, text } from './harness.ts'
+
+const contexts = new Set<Context>()
+afterEach(async () => {
+  for (const ctx of contexts) await ctx.fiber.dispose()
+  contexts.clear()
+})
+
+function createContext(): Context {
+  const ctx = new Context()
+  contexts.add(ctx)
+  return ctx
+}
 
 class CatalogAdapter extends LlmAdapter {
   constructor(private readonly empty = false) {
@@ -65,19 +79,21 @@ async function setupListTool(routes = [
   { provider: 'beta', model: 'fast' },
   { provider: 'beta', model: 'plain' },
 ]) {
-  const ctx = new Context()
+  const ctx = createContext()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(SubagentModelDiscovery)
   registerListSubagentModels(ctx, { routes })
   return ctx
 }
 
 async function setupAllowedListTool() {
-  const ctx = new Context()
+  const ctx = createContext()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(SubagentModelDiscovery)
   registerListSubagentModels(ctx, {
     routes: [
       { provider: 'alpha', model: 'fast' },
@@ -101,7 +117,7 @@ function call(ctx: Context, args: unknown) {
 
 describe('list_subagent_models', () => {
   it('is omitted unless its delegation-tool instance owns discovery', async () => {
-    const ctx = new Context()
+    const ctx = createContext()
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(SystemPrompt)
@@ -113,7 +129,7 @@ describe('list_subagent_models', () => {
   })
 
   it('stays registered without the optional LLM service and rejects discovery calls', async () => {
-    const ctx = new Context()
+    const ctx = createContext()
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await mountWorkingDirectoryFixture(ctx)
@@ -124,11 +140,49 @@ describe('list_subagent_models', () => {
     expect(text(result)).toContain('`llm` service is unavailable')
   })
 
-  it('rejects two discovery-owning instances in one tool scope', async () => {
+  it('rejects conflicting discovery policies in one exact tool scope', async () => {
     const ctx = await setupListTool()
     expect(() => {
       registerListSubagentModels(ctx, { routes: [{ provider: 'alpha', model: 'fast' }] })
-    }).toThrow('tool "list_subagent_models" is already registered')
+    }).toThrow('conflicting subagent model-selection policies in one tool scope')
+    ctx.llm.registerAdapter(['alpha'], new CatalogAdapter())
+    expect(text(await call(ctx, { provider: 'alpha' }))).toBe('alpha/fast — Fast: Focused work.\nalpha/plain — Plain')
+  })
+
+  it('isolates shared discovery by exact scope and ToolRuntime realm', async () => {
+    const ctx = await setupListTool([{ provider: 'alpha', model: 'fast' }])
+    ctx.llm.registerAdapter(['alpha', 'beta'], new CatalogAdapter())
+    const scoped = createScope(ctx, {})
+    registerListSubagentModels(scoped.ctx, { routes: [{ provider: 'beta', model: 'plain' }] })
+    const isolated = ctx.isolate('tools')
+    await isolated.plugin(ToolRuntime)
+    const tools = ctx.tools
+    const isolatedTools = isolated.tools
+    registerListSubagentModels(isolated, { routes: [{ provider: 'beta', model: 'fast' }] })
+    expect(text(await call(ctx, {}))).toBe('alpha — ALPHA API')
+    expect(ctx.tools.get('list_subagent_models', scopeOf(scoped.ctx))).toBeDefined()
+    expect(ctx.tools.get('list_subagent_models', scopeOf(scoped.ctx))).not.toBe(ctx.tools.get('list_subagent_models'))
+    expect(text(await call(isolated, {}))).toBe('beta — BETA API')
+    await scoped.dispose()
+    expect(ctx.tools.get('list_subagent_models', scopeOf(scoped.ctx))).toBe(ctx.tools.get('list_subagent_models'))
+    expect(text(await call(ctx, {}))).toBe('alpha — ALPHA API')
+    await ctx.fiber.dispose()
+    expect(tools.get('list_subagent_models')).toBeUndefined()
+    expect(isolatedTools.get('list_subagent_models')).toBeUndefined()
+  })
+
+  it('does not take over an unrelated same-scope discovery definition', async () => {
+    const ctx = await setupListTool()
+    const scoped = createScope(ctx, {})
+    const own = defineContentToolFixture({
+      name: 'list_subagent_models', description: 'independent definition', parameters: {},
+      execute: () => Promise.resolve([{ type: 'text', text: 'independent' }]),
+    })
+    scoped.ctx.get('tools')!.register(own)
+    expect(() => registerListSubagentModels(scoped.ctx, { routes: [{ provider: 'beta', model: 'fast' }] }))
+      .toThrow('already registered in this scope')
+    expect(ctx.tools.get(own.name, scopeOf(scoped.ctx))).toBe(own)
+    await scoped.dispose()
   })
 
   it('lists registered providers and follows live registration changes', async () => {

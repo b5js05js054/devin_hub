@@ -78,7 +78,7 @@ async function launch(prompt: string, setup: (cwd: string, agents: string, home:
   return { cwd, output }
 }
 
-function resultFor(output: string, prefix: string) {
+function resultFor(output: string, prefix: string): unknown {
   const result = output.split('\n').find(line => line.startsWith(prefix + ' '))
   expect(result, output).toBeDefined()
   return JSON.parse(result!.slice(prefix.length + 1))
@@ -94,11 +94,21 @@ it('runs a local Markdown expert through the desktop bundle and retains direct t
   const parentModel = /^PARENT_MODEL (.+)$/mu.exec(output)?.[1]
   expect(parentModel, output).toBeTruthy()
   expect(parentModel).not.toBe('sonnet')
-  for (const phase of ['FIRST', 'RESUMED']) {
-    expect(resultFor(output, phase)).toMatchObject({
-      model: parentModel, offered: ['read'], read: expect.stringContaining(marker),
-      writeDenied: true, write: expect.stringContaining('专家工具权限拒绝 write'),
-      notebookDenied: true, notebook: expect.stringContaining('专家工具权限拒绝 notebook_edit'),
+  const first = resultFor(output, 'FIRST') as { answer: string }
+  expect(first).toMatchObject({
+    expert: 'local-reviewer', answer: expect.any(String) as string,
+    execution: {
+      model: { value: parentModel, source: 'request-header' },
+      toolMode: { value: 'native', source: 'request-header' },
+    },
+    delivery: { bytes: Buffer.byteLength(JSON.stringify(first)), maxBytes: 32768, truncated: false },
+  })
+  const firstReport: unknown = JSON.parse(first.answer)
+  for (const report of [firstReport, resultFor(output, 'RESUMED')]) {
+    expect(report).toMatchObject({
+      model: parentModel, offered: ['read'], read: expect.stringContaining(marker) as string,
+      writeDenied: true, write: expect.stringContaining('专家工具权限拒绝 write') as string,
+      notebookDenied: true, notebook: expect.stringContaining('专家工具权限拒绝 notebook_edit') as string,
     })
   }
   await expect(readFile(join(cwd, 'must-stay-absent.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -120,13 +130,23 @@ it('only the summoned expert expressly allowed NotebookEdit changes its own Mark
       }))
     }
   })
-  for (const name of Object.keys(definitions)) {
-    const allowed = name === 'cell-editor'
-    expect(resultFor(output, 'NOTEBOOK ' + name)).toMatchObject({
-      offered: allowed ? ['notebook_edit', 'read'] : ['read'], read: expect.stringContaining(original),
-      denied: !allowed, result: expect.stringContaining(allowed ? 'replace succeeded' : '专家工具权限拒绝 notebook_edit'),
+  const batch = JSON.parse(output) as { results: { expert: string; answer: string }[] }
+  expect(batch).toMatchObject({
+    delivery: { bytes: Buffer.byteLength(JSON.stringify(batch)), maxBytes: 32768, truncated: false },
+  })
+  expect(batch.results.map(result => result.expert)).toEqual(Object.keys(definitions))
+  for (const result of batch.results) {
+    const name = result.expert
+    expect(result).toMatchObject({
+      ok: true, answer: expect.any(String) as string, execution: { toolMode: { value: 'native', source: 'request-header' } },
     })
-    expect(JSON.parse(await readFile(join(cwd, name + '.ipynb'), 'utf8')).cells[0].source).toBe(allowed ? 'Reviewed cell' : original)
+    const allowed = name === 'cell-editor'
+    expect(resultFor(result.answer, 'NOTEBOOK ' + name)).toMatchObject({
+      offered: allowed ? ['notebook_edit', 'read'] : ['read'], read: expect.stringContaining(original) as string,
+      denied: !allowed, result: expect.stringContaining(allowed ? 'replace succeeded' : '专家工具权限拒绝 notebook_edit') as string,
+    })
+    const notebook = JSON.parse(await readFile(join(cwd, name + '.ipynb'), 'utf8')) as { cells: { source: string }[] }
+    expect(notebook.cells[0]!.source).toBe(allowed ? 'Reviewed cell' : original)
   }
 }, 210_000)
 

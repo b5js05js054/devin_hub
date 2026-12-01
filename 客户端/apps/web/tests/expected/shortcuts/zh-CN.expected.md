@@ -54,6 +54,21 @@
       - listitem:
         - button "修改关闭当前页面／窗口快捷键"
         - text: 关闭当前页面／窗口 ⌥ ⌘ W
+      - listitem:
+        - button "修改关闭当前标签快捷键"
+        - text: 关闭当前标签 ⌥ ⇧ ⌘ W
+      - listitem:
+        - button "修改按文件名打开快捷键"
+        - text: 按文件名打开 ⌥ ⇧ ⌘ P
+      - listitem:
+        - button "修改保存快捷键"
+        - text: 保存 ⌥ ⌘ S
+      - listitem:
+        - button "修改搜索文件内容快捷键"
+        - text: 搜索文件内容 ⌥ ⇧ ⌘ F
+      - listitem:
+        - button "修改引用选区到 Agent 草稿快捷键"
+        - text: 引用选区到 Agent 草稿 ⌥ ⌘ L
   - region "消息输入":
     - heading "消息输入" [level=3]
     - list:

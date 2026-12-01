@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type * as Monaco from 'monaco-editor'
 import type { Hunk } from './hunks.ts'
+import type { IdeLocation, IdeSelection, IdeView } from './ide-types.ts'
 import css from './CodeEditor.module.css'
 
 /** Height of the review strip pinned above each changed block. */
@@ -32,9 +33,11 @@ export interface CodeEditorProps {
   readonly hunks: readonly Hunk[]
   readonly dark: boolean
   /** Location requested by a workspace content search. */
-  readonly reveal: { readonly path: string; readonly line: number; readonly column: number; readonly revision: number } | undefined
+  readonly reveal: (IdeLocation & { readonly revision: number }) | undefined
+  readonly initialView?: IdeView | undefined
+  readonly onSelection?: (selection: IdeSelection) => void
+  readonly onView?: (view: IdeView) => void
   readonly onChange: (text: string) => void
-  readonly onSave: () => void
   /**
    * Render the review controls of one changed block.
    * @param hunk - the block the strip belongs to.
@@ -57,7 +60,7 @@ interface Entry {
 interface Widget {
   readonly editor: Monaco.editor.IStandaloneCodeEditor
   readonly diff: Monaco.editor.IStandaloneDiffEditor | undefined
-  readonly saveKey: Monaco.IDisposable
+  readonly listeners: readonly Monaco.IDisposable[]
 }
 
 interface Surface {
@@ -80,7 +83,7 @@ function loadMonaco(): Promise<Api> {
   return apiPromise
 }
 
-function createWidget(api: Api, host: HTMLElement, reviewing: boolean, dark: boolean, save: () => void): Widget {
+function createWidget(api: Api, host: HTMLElement, reviewing: boolean, dark: boolean, observe: () => void): Widget {
   const options: Monaco.editor.IStandaloneEditorConstructionOptions = {
     automaticLayout: true, minimap: { enabled: false }, scrollBeyondLastLine: false,
     wordWrap: 'off', theme: dark ? 'vs-dark' : 'vs', fontSize: 13,
@@ -90,18 +93,11 @@ function createWidget(api: Api, host: HTMLElement, reviewing: boolean, dark: boo
     renderOverviewRuler: false, renderIndicators: false, glyphMargin: false, lineDecorationsWidth: 0,
   }) : undefined
   const editor = diff?.getModifiedEditor() ?? api.editor.create(host, { ...options, model: null, folding: true })
-  const saveKey = editor.onKeyDown((event) => {
-    if (event.equals(api.KeyMod.CtrlCmd | api.KeyCode.KeyS)) {
-      event.preventDefault()
-      event.stopPropagation()
-      save()
-    }
-  })
-  return { editor, diff, saveKey }
+  return { editor, diff, listeners: [editor.onDidChangeCursorSelection(observe), editor.onDidScrollChange(observe)] }
 }
 
-function disposeWidget({ editor, diff, saveKey }: Widget): void {
-  saveKey.dispose()
+function disposeWidget({ editor, diff, listeners }: Widget): void {
+  for (const listener of listeners) listener.dispose()
   const widget = diff ?? editor
   widget.setModel(null)
   widget.dispose()
@@ -175,7 +171,10 @@ export function CodeEditor(props: CodeEditorProps): ReactNode {
     const uri = mounted.api.Uri.file(path.replaceAll('\\', '/')).with({ scheme: 'inmemory', fragment: `${scope}/${++mounted.nextModel}` })
     const modified = mounted.api.editor.createModel(live.current.text, undefined, uri)
     const listener = modified.onDidChangeContent(() => {
-      if (!applying.current && mounted.shown?.modified === modified) live.current.onChange(modified.getValue())
+      if (!applying.current && mounted.shown?.modified === modified) {
+        live.current.onChange(modified.getValue())
+        observe()
+      }
     })
     const entry: Entry = { reveal: undefined, modified, listener, finishingReviews: new Set(), view: null }
     mounted.entries.set(path, entry)
@@ -222,6 +221,28 @@ export function CodeEditor(props: CodeEditorProps): ReactNode {
     setStrips(hosts)
   }
 
+  function observe(): void {
+    const mounted = surface.current
+    const editor = mounted?.widget?.editor
+    const model = editor?.getModel()
+    if (applying.current || editor === undefined || model === null || model === undefined || model !== mounted?.shown?.modified) return
+    const { path, onView, onSelection } = live.current
+    const position = editor.getPosition()
+    if (position !== null) onView?.({ line: position.lineNumber, column: position.column, scrollTop: editor.getScrollTop(), scrollLeft: editor.getScrollLeft() })
+    const selection = editor.getSelection()
+    if (selection === null || selection.isEmpty()) {
+      onSelection?.({ kind: 'empty', path, line: position?.lineNumber ?? 1, column: position?.column ?? 1 })
+    } else if (model.getValueLengthInRange(selection) > 32_768) {
+      onSelection?.({ kind: 'too-large', path })
+    } else {
+      const text = model.getValueInRange(selection)
+      onSelection?.(new TextEncoder().encode(text).byteLength > 32_768 ? { kind: 'too-large', path } : {
+        kind: 'selected', path, startLine: selection.startLineNumber, startColumn: selection.startColumn,
+        endLine: selection.endLineNumber, endColumn: selection.endColumn, text,
+      })
+    }
+  }
+
   function sync(): void {
     const mounted = surface.current
     if (mounted === undefined || host.current === null) return
@@ -239,7 +260,7 @@ export function CodeEditor(props: CodeEditorProps): ReactNode {
       if (switchingMode) { disposeWidget(widget); widget = undefined }
     }
     if (widget === undefined) {
-      widget = createWidget(api, host.current, reviewing, dark, () => { live.current.onSave() })
+      widget = createWidget(api, host.current, reviewing, dark, observe)
       mounted.widget = widget
     }
     const { editor, diff } = widget
@@ -259,6 +280,11 @@ export function CodeEditor(props: CodeEditorProps): ReactNode {
       if (switchingFile || switchingMode) {
         mounted.shown = entry
         if (entry.view !== null) editor.restoreViewState(entry.view)
+        else if (live.current.initialView !== undefined) {
+          const view = live.current.initialView
+          editor.setPosition({ lineNumber: view.line, column: view.column })
+          editor.setScrollPosition({ scrollTop: view.scrollTop, scrollLeft: view.scrollLeft })
+        }
         if (refocus) editor.focus()
       }
     } finally {
@@ -270,10 +296,14 @@ export function CodeEditor(props: CodeEditorProps): ReactNode {
     }
     if (reveal?.path === path && entry.reveal !== reveal.revision) {
       entry.reveal = reveal.revision
-      editor.setPosition({ lineNumber: reveal.line, column: reveal.column })
+      if (reveal.endLine !== undefined && reveal.endColumn !== undefined) editor.setSelection({
+        startLineNumber: reveal.line, startColumn: reveal.column, endLineNumber: reveal.endLine, endColumn: reveal.endColumn,
+      })
+      else editor.setPosition({ lineNumber: reveal.line, column: reveal.column })
       editor.revealPositionInCenter({ lineNumber: reveal.line, column: reveal.column })
       editor.focus()
     }
+    observe()
   }
 
   useEffect(() => {

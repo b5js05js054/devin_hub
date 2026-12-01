@@ -66,7 +66,8 @@ function optional(schema, method, ...args) {
  *   - autoClaim             boolean（默认 true，尽量 volatile）：派工自动认领
  *     开关（WP-4a）。volatile 可用时编辑即时生效（summon 期读 Volatile 引用）；
  *     不可用时注册为普通字段，编辑后随插件重载生效——语义不变，只是生效时点
- *     后移。 */
+ *     后移；expertTools.maxResultBytes 为专家整次 JSON 回执（含 metadata）的 UTF-8
+ *     字节上限，默认 32 KiB，最小 4096。 */
 export function buildConfigSchema(mod) {
   try {
     const z = mod?.default ?? mod
@@ -78,13 +79,18 @@ export function buildConfigSchema(mod) {
       'description',
       'summon_expert 使用的 subagent provider；修改后插件重载生效（subagent provider for summon_expert; takes effect after the plugin reloads）',
     )
+    const maxResultBytes = optional(
+      z.number().step(1).min(4096).default(32 * 1024),
+      'description',
+      '专家整次 JSON 回执（含 execution 与 delivery）的 UTF-8 字节上限；超限保存完整回执后返回引用（maximum UTF-8 bytes for a complete expert JSON receipt; oversized receipts spill before returning a reference）',
+    )
     const autoClaim = optional(
       z.boolean().default(true),
       'description',
       '派工自动认领已派任务 id（WP-4a auto-claim）；volatile 支持时即时生效，否则插件重载后生效（auto-claim dispatched task ids; live when volatile is supported, otherwise after plugin reload）',
     )
     const schema = z.object({
-      expertTools: z.object({ provider }),
+      expertTools: z.object({ provider, maxResultBytes }),
       autoClaim: optional(autoClaim, 'volatile'),
     })
     // Host seam contract: a Config the settings service can project must carry

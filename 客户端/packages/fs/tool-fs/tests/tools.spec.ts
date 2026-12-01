@@ -151,8 +151,8 @@ describe('current directory resolution', () => {
 describe('registration', () => {
   it.each([
     { config: { read: false }, tools: ['edit', 'notebook_edit', 'write'], sections: ['tool:edit', 'tool:write'] },
-    { config: { write: false }, tools: ['edit', 'notebook_edit', 'read'], sections: ['tool:edit', 'tool:read'] },
-    { config: { edit: false }, tools: ['read', 'write'], sections: ['tool:read', 'tool:write'] },
+    { config: { write: false }, tools: ['edit', 'notebook_edit', 'notebook_read', 'read'], sections: ['tool:edit', 'tool:read'] },
+    { config: { edit: false }, tools: ['notebook_read', 'read', 'write'], sections: ['tool:read', 'tool:write'] },
     { config: { read: false, readImage: false, write: false, edit: false }, tools: [], sections: [] },
   ])('omits disabled tools and their guidance: $config', async ({ config, tools, sections }) => {
     const { ctx } = await setup(config)
@@ -171,9 +171,9 @@ describe('registration', () => {
     expect((await ToolFs.Config['~standard'].validate(config)).issues).toBeDefined()
   })
 
-  it('registers text reads, writes, and both edit tools', async () => {
+  it('registers text and notebook reads, writes, and both edit tools', async () => {
     const { ctx } = await setup()
-    expect(ctx.tools.schemas().map(s => s.name).sort()).toEqual(['edit', 'notebook_edit', 'read', 'write'])
+    expect(ctx.tools.schemas().map(s => s.name).sort()).toEqual(['edit', 'notebook_edit', 'notebook_read', 'read', 'write'])
   })
 
   it.each([
@@ -246,7 +246,7 @@ describe('registration', () => {
     await ctx.plugin(FsPolicy)
     const fiber = await ctx.plugin(ToolFs)
     // Disposal withdraws all schemas and the read/write/edit guidance.
-    expect(ctx.tools.schemas()).toHaveLength(4)
+    expect(ctx.tools.schemas()).toHaveLength(5)
     const sectionNames = (a: { sections: { name: string }[] }) => a.sections.map(s => s.name).sort()
     expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual(['deployment:persona-prefix', 'deployment:persona-suffix', 'harness:identity', 'tool:edit', 'tool:read', 'tool:write'])
     await fiber.dispose()
@@ -1167,7 +1167,7 @@ describe('scope-aware filesystem guidance', () => {
       expect(text(denied)).toContain('unknown tool "write"')
       scope.ctx.tools.register(write)
       const assembly = await ctx.systemPrompt.assemble({ scope: key })
-      expect(assembly.tools.map(tool => tool.name)).toEqual(['read', 'write'])
+      expect(assembly.tools.map(tool => tool.name)).toEqual(['notebook_read', 'read', 'write'])
       expect(renderPrompt(assembly)).toBe(withPersona(originalGuidance.read,
         originalGuidance.write.replace(' and prefer edit for targeted changes', '')))
     } finally {

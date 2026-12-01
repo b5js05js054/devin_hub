@@ -66,9 +66,15 @@ In-process spawn accepts an independent `agentPreset`; fork and external backend
 
 ### Messaging, interrupting, and discovering
 
-A workflow that collects a cold-resumed child's result can subscribe to `subagent/end` before calling `sendMessage()` with `{ signal, resumeDelivery: 'caller' }`. The call returns the accepted message id and the parent receives no completion notice. By default a cold resume sends one parent notice. Further messages to a resident child keep that activation's result recipient.
+Agent-authored follow-ups carry an `agent-message` relay source identifying the actual sender. Their user-role representation is not a human instruction or new permission grant. The initial task keeps the core `user` source as a delegation request, not new human authorization. The returned message id acknowledges inbox acceptance only, not reading, processing, or completion.
+
+A workflow that collects a cold-resumed child's result can subscribe to `subagent/end` before calling `sendMessage()` with `{ signal, resumeDelivery: 'caller' }`. The call returns the accepted message id and the parent receives no completion notice. The first accepted message of a cold activation selects its recipient, the parent by default. A command can restore a child for maintenance without sending any parent notice. A message accepted during that maintenance selects the recipient for the ensuing turn. Further messages retain that selection.
 
 Every exact live Agent can use `sendMessage()` with a direct continuable child; a resident continuable child can also use it with its direct parent. A working target receives the Agent message through Steer at its nearest step; an idle target starts a turn, and only a direct child can be cold-resumed. The parent can also interrupt a running descendant or list its children at any time. A browser continuation prompt independently selects Queue or Steer and may carry image parts: the Host admits and persists each image batch through the attachment store before the child inbox accepts the message, and refuses delivery when the child's declared model does not accept image input. Direct-child discovery reads the parent-owned `subagentCatalog` projection. `listChildren(parentSessionId, signal?)` owns a live-preferred Session observation and returns the catalog asynchronously without reading child logs. It forwards cancellation and releases the observation after materialization. Materialization preserves parent event order in O(D) time for D facts. External entries are leaves and require no child Session observation. Descendant discovery recursively reads local child catalogs in parent event order, observing each reachable Session once. It skips branches whose catalogs cannot be read and returns diagnostics for them; neither path loads or resumes a child Agent.
+
+### Host result finalization
+
+Hosts can register a parent-scoped `subagent/result` waterfall to finalize a result after child resources are disposed but before the result promise and parent settlement notice are published. The listener receives `{ provider, id, parent, session }`; `session` is the closed local Session, or `undefined` for an external child. Always `await next()` before adding host-owned diagnostics. Without listeners the captured result is unchanged. If a listener throws, output is retained, `stopReason` becomes `error`, a finalization diagnostic is appended, and activation disposal rejects rather than hiding the failure.
 
 ### Failure and recovery
 
@@ -99,7 +105,12 @@ This section explains how the service is built and where the observable behavior
 | [`src/manager.ts`](src/manager.ts) | Unified startup, message admission, cold resume, parent ownership, settlement, and disposal |
 | [`src/activation.ts`](src/activation.ts) | Execution records, capacity slots, child locks, and local output capture |
 | [`src/continuation-messages.ts`](src/continuation-messages.ts) | Adjacent-Agent messages, return guidance, and settlement notices |
-| [`src/internal.ts`](src/internal.ts) | Host-only Queue and Steer adapters plus standard adjacent-Agent messaging markers |
+| [`src/internal.ts`](src/internal.ts) | Internal host adapters, adjacent-Agent tool markers, and shared delegation selection exports |
+| [`src/model-selection.ts`](src/model-selection.ts) | Exact-route allowlists, option merging, and live route preflight |
+| [`src/model-selection-state.ts`](src/model-selection-state.ts) | Durable policy event and Host-only projection shared by delegation consumers |
+| [`src/preset-selection.ts`](src/preset-selection.ts) | Shared configured preset references and model-selected allowlist enforcement |
+| [`src/model-discovery.ts`](src/model-discovery.ts) | Runtime-owned reference lifecycle for discovery per ToolRuntime realm and exact scope |
+| [`src/list-models.ts`](src/list-models.ts) | Model discovery definition and allowlist-filtered catalog output |
 | [`src/structured.ts`](src/structured.ts) | Activation-scoped structured capture and guards |
 | [`src/types.ts`](src/types.ts) | Public request, result, and provider contracts |
 | [`src/descriptor.ts`](src/descriptor.ts) | Versioned `subagent/descriptor` session-event vocabulary |
@@ -118,7 +129,7 @@ External providers mint a fresh `SubagentRun.id` for each execution in the runti
 
 ### Activation settlement
 
-The manager reserves child identity and capacity, materializes a local Agent or external execution, and accepts the initial task. Local admission closes after Agent activity, pending input, and owned descendants finish, with activity revalidated after the final Session flush. Both local and external activations deliver their result after handle cleanup, capacity release, and settlement notifications. Host waits join progressing descendants and their cleanup, including failed executions; idle parked subtrees remain resident without delaying host completion. Closing admission and disposing the handle prevent late work from entering a released Agent. Parent delivery emits its notice after settlement; caller delivery leaves collection to the awaiting workflow. Headless hosts repeat `agent.whenIdle()` and `waitForChildren(agent)` until no child work remains and the parent stays idle with an unchanged Session sequence across the child check, so completion notices can produce the final parent answer.
+The manager reserves child identity and capacity, materializes a local Agent or external execution, and accepts the initial task. Local admission closes after Agent activity, pending input, and owned descendants finish, with activity revalidated after the final Session flush. Both local and external activations finalize their result through the parent-scoped `subagent/result` waterfall after handle cleanup, then release capacity and publish settlement notifications. Host waits join progressing descendants and their cleanup, including failed executions; idle parked subtrees remain resident without delaying host completion. Closing admission and disposing the handle prevent late work from entering a released Agent. Parent delivery emits its notice after settlement; caller delivery leaves collection to the awaiting workflow. Headless hosts repeat `agent.whenIdle()` and `waitForChildren(agent)` until no child work remains and the parent stays idle with an unchanged Session sequence across the child check, so completion notices can produce the final parent answer.
 
 A local Agent failure without a subsequently committed `turn/end` settles as `error` after its owned descendants finish. Unclaimed input cannot keep that failed activation resident. A later committed turn ending supersedes the live failure and supplies the recovered outcome.
 
@@ -212,7 +223,7 @@ These limits define when the seam is a poor fit or needs special operational car
 - **Process-local residency** — the Activation inbox and ownership graph do not coordinate two harness processes; concurrent access to one persistence store needs a durable mailbox and cross-process lease protocol.
 - **No replay of accepted-but-unlogged messages** — a crash can lose an accepted prompt that never reached the child's session log; the lost message is not replayed automatically.
 - **No durable parent mailbox** — child-to-parent messages require a resident continuable child and live direct parent, and provide acceptance identity rather than exactly-once delivery.
-- **Lifecycle events are observe-only** — a run-affecting `subagent/end` continuation or decision API waits for a concrete consumer.
+- **Lifecycle events are observe-only** — `subagent/end` remains observational; `subagent/result` can shape a terminal result but does not authorize or resume a child run.
 
 <a id="dev-note"></a>
 ### Dev Note

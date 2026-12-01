@@ -1,0 +1,23 @@
+- id: llm-replay
+  config:
+    providers:
+      - id: deepseek-official
+        name: DeepSeek
+        models:
+          - id: deepseek-v4-flash
+        retryPolicy:
+          mode: normal
+          maxRetries: 0
+- insert:
+    - id: agent-preset-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: parent
+    - id: parent-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: parent
+        name: Parent
+        plugins: []
+    - id: desktop-expert-batch
+      name: './fixture.mjs'

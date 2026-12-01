@@ -29,11 +29,11 @@ kind: "package-reference"
 
 ### 何时选择
 
-当模型应该自行创建与协调 teammate、而不是由人来操作 subagent 控件时，选择它。当同名的旧全局 subagent 工具必须继续可用时，请不要选择：团队工具会为团队成员取代它们，因此想同时使用两者的组合必须禁用旧定义。
+当模型应该自行创建与协调 teammate、而不是由人来操作 subagent 控件时，选择它。Team 控制工具只在 Team member 作用域覆盖旧全局控制工具。普通委派工具可通过不同名称并存；启用的消费者在每个成员作用域共享一份路由发现定义。
 
 ### 最小工作示例
 
-对现有组合的最小增量是 [agent-team README](../agent-team/README.zh.md#smallest-working-setup) 中的两包片段：持久会话存储、团队领域包与本包。插件本身只有两个可选设置：
+对现有组合的最小增量是 [agent-team README](../agent-team/README.zh.md#smallest-working-setup) 中的两包片段：持久会话存储、团队领域包与本包。在这里配置 teammate 后端与可选的子级选择：
 
 ```yaml
 - id: tool-agent-team
@@ -47,10 +47,22 @@ kind: "package-reference"
 |---|---|---|
 | `freshProvider` | `spawn` | 启动 fresh teammate 的提供方 |
 | `forkProvider` | `fork` | 启动 fork teammate 的提供方 |
+| `interrupt` | `true` | 注册 Lead 专用的中断工具与指引 |
+| `modelSelectionSettings` | `false` | 复用普通 subagent 的宿主偏好与持久 Session 路由白名单 |
+| `agentOptions` | — | fresh teammate 的 LLM 默认值；省略字段继承兼容的父级值 |
+| `agentPreset` | — | fresh teammate 默认使用的独立 preset |
+| `allowedAgentPresets` | — | 暴露为 `agent_preset` 的非空 preset 白名单；配置默认值时必须包含它 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-experimental-tool-agent-team)是每个受支持字段及其 JSDoc 的穷尽式真源。
 
 试试这样要求 Lead 模型：「创建一个名为 reviewer 的 teammate 检查 diff，再把变更摘要发给 reviewer」。模型会调用创建工具，然后调用消息工具。
+
+<a id="child-model-and-preset-selection"></a>
+### 子级模型与 preset 选择
+
+`modelSelectionSettings: true` 要求与[普通 subagent](../../subagent/tool-subagent/README.zh.md#selecting-a-child-llm) 相同的宿主设置服务。全新 root 只捕获一次精确 provider/model 白名单；子级继承该记录策略，没有策略的历史 Session 保持固定路由。后续宿主偏好修改不会改变已记录的决定。启用的 Session 暴露 `provider`、`model`、`reasoning_effort` 与 `list_subagent_models`。provider 和 model 必须同时提供。调用在预留 teammate 名称前执行白名单与有效路由、推理等级预检；禁用时强行传入隐藏选择字段也会拒绝。目录成员资格仍仅供参考。
+
+fresh teammate 可以使用 `agentOptions`、配置的 `agentPreset`，或模型从白名单选择的 `agent_preset`。工具发布前会校验 preset 引用；选择不能绕过配置白名单。fork teammate 继承 Lead 的 preset，拒绝显式 preset 覆盖，不应用 fresh 专用默认值。模型选择策略和校验通过 subagent runtime 与普通委派共享，不另建一套 Team 策略。
 
 ### 模型能做什么
 
@@ -65,7 +77,7 @@ kind: "package-reference"
 
 ### 成功与失败的表现
 
-`send_message` 在收件箱接收消息后返回 `{ "sent": true }`，不暴露消息 ID。成功不表示接收方已处理消息，也不保证同步刷新到存储；发送失败会作为工具错误报告。当没有其他成员 running 或 provisioning 时，`wait_agent` 会立即返回 `noProgress`，提示调用方先唤醒 teammate；否则它会等待下一次变化，调用方随后重新读取状态。基于过期 revision 的任务编辑会被拒绝，而不是覆盖更新的成果。
+`send_message` 返回 `{ "sent": true, "messageId": "<accepted inbox id>" }`，使用领域服务返回的真实目标收件箱身份。它仅确认接收，不代表已读、已处理、任务完成或同步存储 flush；发送失败会作为工具错误报告，不返回成功回执。Peer 内容保留发送者的 `agent-message` 来源，属于 agent 编写的输入，不是人类指令或权限授予。当没有其他成员 running 或 provisioning 时，`wait_agent` 会立即返回 `noProgress`，提示调用方先唤醒 teammate；否则它会等待下一次变化，调用方随后重新读取状态。基于过期 revision 的任务编辑会被拒绝，而不是覆盖更新的成果。
 
 -----
 
@@ -95,7 +107,7 @@ kind: "package-reference"
 
 ### 策略与工具
 
-member scope 上的一个 `team:policy` 段落说明共享的协作规则；固定文本与九个工具注册都声明在 [`src/index.ts`](src/index.ts)。九个工具 schema 注册在发布时被识别为 Team member 的 scope 中。与旧全局 continuable-subagent 控件同名的 scoped 注册只会为团队成员覆盖这些全局控件。
+member scope 上的一个 `team:policy` 段落说明共享的协作规则；固定文本与九个工具注册都声明在 [`src/index.ts`](src/index.ts)。九个工具 schema 注册在发布时被识别为 Team member 的 scope 中。与旧全局 continuable-subagent 控件同名的 scoped 注册只会为团队成员覆盖这些全局控件。共享选择辅助函数、持久策略 projection 与引用计数的发现能力属于 subagent runtime；普通与 Team 消费者可按任意顺序加载，卸载任一方后，发现能力会保留到最后一个消费者释放。
 
 ### 按作用域注册与拆除
 
@@ -128,7 +140,7 @@ member scope 上的一个 `team:policy` 段落说明共享的协作规则；固�
 
 #### Token 影响
 
-每次 Team member 请求都有固定策略与 schema 成本。身份是完整 runtime-context 快照的一部分。保留的快照未变化时不追加消息；context 变化或被移除时，loop 追加包含身份的完整快照。工具调用会增加紧凑 JSON roster、task、wait 或 receipt 结果。Peer 内容由 Team 领域保留在 target 历史中。
+每次 Team member 请求都有固定策略与 schema 成本；启用模型或 preset 选择时，仅增加配置的字段与发现 schema。身份是完整 runtime-context 快照的一部分。保留的快照未变化时不追加消息；context 变化或被移除时，loop 追加包含身份的完整快照。工具调用会增加紧凑 JSON roster、task、wait 或 receipt 结果，包括获准 inbox 的 `messageId`。agent 编写的 peer 内容保留在 target 历史中，不授予人类权限。
 
 #### KV Cache 影响
 

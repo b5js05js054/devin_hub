@@ -10,7 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
+import Include from '@deepseek-ai/cordis-plugin-include'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
@@ -659,5 +662,59 @@ describe('current working directory', () => {
     } finally {
       await ctx.fiber.dispose()
     }
+  })
+})
+
+describe('notebook reader Loader composition', () => {
+  it('loads YAML and returns historical cell outputs before a version-guarded edit', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'dsh-notebook-loader-'))
+    const path = join(dir, 'loaded.ipynb')
+    const contents = JSON.stringify({
+      nbformat: 4, nbformat_minor: 5, metadata: {}, cells: [{
+        cell_type: 'code', id: 'loaded', metadata: {}, source: ['print(42)'], execution_count: 3,
+        outputs: [{ output_type: 'stream', name: 'stdout', text: ['42\n'] }],
+      }],
+    })
+    await writeFile(path, contents)
+    const configPath = join(dir, 'cordis.yml')
+    await writeFile(configPath, [
+      '- name: cordis:systemPrompt',
+      '- name: cordis:tools',
+      '- name: cordis:filesystem',
+      `  config: { cwd: ${JSON.stringify(dir)} }`,
+      '- name: cordis:observations',
+      '- name: cordis:fileTools',
+      '',
+    ].join('\n'))
+    ctx = new Context()
+    provideWorkingDirectoryFixture(ctx)
+    ctx.baseUrl = pathToFileURL(dir).href + '/'
+    await ctx.plugin(Loader)
+    Object.assign(ctx.loader.builtins, {
+      include: Include, systemPrompt: SystemPrompt, tools: ToolRuntime,
+      filesystem: LocalFileSystem, observations: FsPolicy, fileTools: ToolFs,
+    })
+    const entryId = await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
+    await ctx.loader.await()
+    const loadedFiber = ctx.loader.resolve(entryId).fiber
+    if (loadedFiber === undefined) throw new Error('Loader did not activate notebook composition')
+    fiber = loadedFiber
+    const unloaded = [...ctx.loader.entries()].filter(entry => entry.fiber === undefined && !entry.disabled)
+    expect(unloaded.map(entry => entry.options.name)).toEqual([])
+    const result = await call('notebook_read', { file_path: 'loaded.ipynb', offset: 0, limit: 1 })
+    expect(result).toMatchObject({ isError: false, value: { path, executed: false, cells: [{
+      cell_index: 0, cell_id: 'loaded', source: 'print(42)', execution_count: 3,
+      outputs: [{ output_type: 'stream', name: 'stdout', text: '42\n' }],
+    }] } })
+    expect(text(result)).toContain('cells were not executed')
+    expect(await readFile(path, 'utf8')).toBe(contents)
+    expect(await call('notebook_edit', { file_path: 'loaded.ipynb', edit_mode: 'replace', cell_id: 'loaded', new_source: 'pass' }))
+      .toMatchObject({ isError: false, value: { cell_id: 'loaded', cell_index: 0 } })
+    const changed: unknown = JSON.parse(await readFile(path, 'utf8'))
+    expect(changed).toMatchObject({ cells: [{ source: ['pass'], execution_count: null, outputs: [] }] })
+    const tools = ctx.tools
+    await fiber.dispose()
+    expect(tools.get('notebook_read')).toBeUndefined()
+    await ctx.fiber.dispose()
   })
 })

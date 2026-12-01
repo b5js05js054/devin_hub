@@ -115,6 +115,25 @@ function hostOf(initial: { text: string; version: string } | undefined, watch = 
 }
 
 describe('ideFace', () => {
+  it('resumes restored tabs without replacing a live dirty draft and ignores reads from the previous tracker', async () => {
+    const { host, handle, face, file } = hostOf({ text: 'one', version: 'v1' })
+    handle.actions.rooted('/w', 's')
+    face.openFile(PATH, 'a.ts')
+    await vi.waitFor(() => { expect(file()?.status).toBe('ready') })
+    handle.actions.edited(PATH, 'unsaved')
+    face.closeDirs()
+    handle.actions.rooted('/different', 's')
+    face.syncTabs([])
+    expect(handle.getSnapshot().tabs).toEqual([])
+    handle.actions.rooted('/w', 's')
+    host.file = { text: 'new disk', version: 'v2' }
+    face.syncTabs(Object.values(handle.getSnapshot().files))
+    await vi.waitFor(() => { expect(file()?.disk).toBe('new disk') })
+    expect(file()?.draft).toBe('unsaved')
+    expect(file()?.error).toBe('stale')
+    face.closeDirs()
+  })
+
   it.each([
     ['one\n', 'first\nlast\n'],
     ['one\n', 'last'],

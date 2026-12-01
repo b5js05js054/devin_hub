@@ -3,7 +3,7 @@ import type { ClientRemote } from '@deepseek-ai/dsh-api-remotes/client'
 import type { BoundActions } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceSearchRequest, WorkspaceSearchResult } from '@deepseek-ai/dsh-api-workspace-files/types'
-import type { createIdeStore } from './store.ts'
+import type { createIdeStore, OpenFile } from './store.ts'
 
 /** Store write set as the face and components receive it. */
 export type IdeActions = BoundActions<ReturnType<typeof createIdeStore>>
@@ -16,6 +16,8 @@ export interface IdeInjected {
   readonly search: (request: WorkspaceSearchRequest, signal: AbortSignal) => Promise<WorkspaceSearchResult>
   /** Stop every directory watch, as when the workspace root changes or the page unmounts. */
   readonly closeDirs: () => void
+  /** Resume watches for the current workspace's retained or restored files without replacing drafts. */
+  readonly syncTabs: (files: readonly OpenFile[]) => void
   /** Open a tab; read and watch the file when it is not already open. */
   readonly openFile: (path: string, name: string) => void
   readonly closeFile: (path: string) => void
@@ -88,6 +90,7 @@ interface Tracked {
   /** Whether a read of this file has reached the store; until then a successful load is its first. */
   read: boolean
   watch: AbortController
+  writing?: boolean
 }
 
 /**
@@ -108,6 +111,8 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
   const dirTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
   async function load(path: string): Promise<void> {
+    const entry = tracked.get(path)
+    if (entry === undefined) return
     const seq = (loadSeq.get(path) ?? 0) + 1
     loadSeq.set(path, seq)
     // A Host that cannot be reached fails the read like one that refused it.
@@ -116,8 +121,7 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
       error: { code: 'client/read-failed', message: error instanceof Error ? error.message : String(error) },
     }))
     if (loadSeq.get(path) !== seq) return
-    const entry = tracked.get(path)
-    if (entry === undefined) return
+    if (tracked.get(path) !== entry) return
     if (!result.ok) { actions.fileFailed(path, 'error' in result ? result.error : undefined); return }
     const { text, version } = result.value
     if (entry.read) {
@@ -131,8 +135,10 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
   }
 
   async function loadImage(path: string, name: string, mediaType: string): Promise<void> {
+    const entry = tracked.get(path)
+    if (entry === undefined) return
     const result = await remote.workspaceFiles.readBytes(sessionId, path, {}, new AbortController().signal)
-    if (!tracked.has(path)) return
+    if (tracked.get(path) !== entry) return
     if (!result.ok) { actions.fileFailed(path, result.error); return }
     const url = URL.createObjectURL(new Blob([result.value.data], { type: mediaType }))
     images.set(path, url)
@@ -202,8 +208,7 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
   const closeUnder = (path: string): void => {
     for (const open of [...tracked.keys()]) {
       if (open === path || open.startsWith(`${path}/`) || open.startsWith(`${path}\\`)) {
-        tracked.get(open)?.watch.abort()
-        tracked.delete(open)
+        stopTracking(open)
         actions.closed(open)
       }
     }
@@ -219,6 +224,24 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
     }
   }
 
+  const stopTracking = (path: string): void => {
+    const entry = tracked.get(path)
+    if (entry?.writing) actions.saving(path, false, 'save')
+    entry?.watch.abort()
+    tracked.delete(path)
+    const url = images.get(path)
+    if (url !== undefined) URL.revokeObjectURL(url)
+    images.delete(path)
+  }
+  const track = (path: string, name: string, read: boolean): void => {
+    if (tracked.has(path)) return
+    const watch = new AbortController()
+    tracked.set(path, { name, read, watch })
+    const mediaType = imageMediaType(name)
+    if (mediaType !== undefined) { void loadImage(path, name, mediaType); return }
+    void load(path)
+    follow(path, watch.signal)
+  }
   const face: IdeInjected = {
     search: async (request, signal) => {
       const result = await remote.workspaceFiles.search(sessionId, request, signal)
@@ -249,6 +272,9 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
       })
     },
     closeDirs: () => {
+      for (const listing of listings.values()) listing.abort()
+      listings.clear()
+      for (const path of tracked.keys()) stopTracking(path)
       for (const watch of dirWatches.values()) watch.abort()
       dirWatches.clear()
       for (const timer of dirTimers.values()) clearTimeout(timer)
@@ -256,20 +282,15 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
     },
     openFile: (path, name) => {
       actions.opened(path, name)
-      if (tracked.has(path)) return
-      const watch = new AbortController()
-      tracked.set(path, { name, read: false, watch })
-      const mediaType = imageMediaType(name)
-      if (mediaType !== undefined) { void loadImage(path, name, mediaType); return }
-      void load(path)
-      follow(path, watch.signal)
+      track(path, name, false)
+    },
+    syncTabs: (files) => {
+      const paths = new Set(files.map(file => file.path))
+      for (const path of tracked.keys()) if (!paths.has(path)) stopTracking(path)
+      for (const file of files) track(file.path, file.name, file.status === 'ready')
     },
     closeFile: (path) => {
-      tracked.get(path)?.watch.abort()
-      tracked.delete(path)
-      const url = images.get(path)
-      if (url !== undefined) URL.revokeObjectURL(url)
-      images.delete(path)
+      stopTracking(path)
       actions.closed(path)
     },
     acceptPaths: (paths) => {
@@ -279,15 +300,18 @@ export function ideFace(remote: ClientRemote, sessionId: SessionId, actions: Ide
     write: async (path, text, version, replaces) => {
       const entry = tracked.get(path)
       if (entry === undefined) return false
+      entry.writing = true
       actions.saving(path, replaces === undefined ? 'review' : 'draft')
       let result
       try {
         result = await remote.workspaceFiles.write(sessionId, path, text, version, new AbortController().signal)
       } catch {
         // A transport failure leaves the draft in the tab that started the save.
+        entry.writing = false
         if (tracked.get(path) === entry) actions.saving(path, false, 'save')
         return false
       }
+      entry.writing = false
       if (tracked.get(path) !== entry) return false
       if (!result.ok) {
         const stale = (result.error.code as string) === 'workspace-file/stale-version'

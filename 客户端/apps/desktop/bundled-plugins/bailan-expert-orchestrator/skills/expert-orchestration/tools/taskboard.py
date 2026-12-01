@@ -50,10 +50,10 @@ m 票布尔共识（v2.7，WP-5/S3，用户裁决 Q3=3A）：create --kind revie
 检查点：progress <id> "<说明>" 向任务追加带时间戳的检查点记录（新字段 checkpoints，旧板无此字段兼容）；长任务/多阶段委派每完成一个阶段记一次，专家失败重试前编排者先读取它组装续跑任务书，禁止无检查点直接从头重跑。
 指标：metrics 按 owner 聚合 任务数/累计返工/换人次数（新字段 rework/switched，旧板无此字段兼容）；done 支持 --rework N / --switched 记录返工与换人，--by 记录实际执行者（新字段 executors，旧板无此字段兼容），供项目收口时反哺专家路由表。
 并发正确性（v2.6）：
-  进程互斥与原子写：除 boards 外所有命令全程持有 <board>.lock 文件的 fcntl.flock 独占锁，CAS 校验在锁内
-    针对最新落盘状态进行、与写入原子（无 TOCTOU）；无 fcntl 平台（如 Windows）或设 TASKBOARD_DISABLE_FLOCK=1
-    时降级为无锁——写入仍走唯一 tmp（pid+uuid 后缀）+ os.replace 原子替换，不会互相截断板文件，
-    但校验-写入的强一致仅 POSIX 保证。
+  进程互斥与原子写：锁内命令持有 <board>.lock 独占锁，POSIX 用 fcntl.flock，Windows 用 msvcrt.locking
+    锁住 [0,1) 字节；CAS 校验针对最新落盘状态进行、与写入原子（无 TOCTOU），进程退出自动释放。
+    Windows 获取锁使用 LK_LOCK 的有限重试，失败拒绝执行；无锁后端时报 lock_unavailable。显式设置非空
+    TASKBOARD_DISABLE_FLOCK 时保持无锁降级（仅唯一 tmp + os.replace 原子替换，不保证校验-写入原子性）。
   CAS 乐观锁：板级 revision 随每次写自增；除 boards/archive 外所有命令末行输出 revision=N，写命令可带
     --expected-revision N，与当前不符返回具名错误 {"error":"stale_revision",...} 且不落盘；不带该参数行为与旧版一致。
   attempt 代际：claim --attempt <id> 建立派工代际；reassign <id> <新attempt> 转派先撤销旧代际（记入 attempt_revoked），
@@ -161,10 +161,15 @@ per-(任务,专家) 工具调用硬预算（v2.8 M8-2，#16，T27；默认关闭
 import argparse, collections, contextlib, copy, datetime, decimal, glob, hashlib, json, os, re, subprocess, sys, time, uuid
 
 try:
-    # POSIX 标准库；Windows 等无 fcntl 平台降级（见 board_lock）
+    # POSIX 标准库；Windows 使用下方 msvcrt 后端。
     import fcntl
 except ImportError:
     fcntl = None
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 
 class BoardError(Exception):
@@ -268,7 +273,7 @@ def now_ms():
 
 
 class _NullBoardLock:
-    """无 fcntl 平台（或 TASKBOARD_DISABLE_FLOCK=1）的降级锁：不提供进程间互斥。"""
+    """显式 TASKBOARD_DISABLE_FLOCK 非空时的降级锁：不提供进程间互斥。"""
 
     def __enter__(self):
         return self
@@ -298,18 +303,58 @@ class _FlockBoardLock:
         return False
 
 
+class _MsvcrtBoardLock:
+    """Windows 独占 [0,1) 字节；LK_LOCK 有限重试，关闭文件或进程退出即释放。"""
+
+    def __init__(self, lock_path):
+        self.lock_path = lock_path
+        self.f = None
+
+    def __enter__(self):
+        try:
+            self.f = open(self.lock_path, 'a+b', buffering=0)
+            self.f.seek(0)
+            msvcrt.locking(self.f.fileno(), msvcrt.LK_LOCK, 1)
+            # Windows 允许锁住 EOF 之外的范围；先锁后初始化，避免并发写入尚未持有的字节。
+            if os.fstat(self.f.fileno()).st_size == 0:
+                self.f.write(b'\0')
+            self.f.seek(0)
+        except BaseException as error:
+            if self.f is not None:
+                self.f.close()
+                self.f = None
+            if isinstance(error, OSError):
+                raise BoardError('lock_failed', path=self.lock_path, reason=str(error)) from error
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.f.seek(0)
+            msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError as error:
+            raise BoardError('lock_failed', path=self.lock_path, reason=str(error)) from error
+        finally:
+            self.f.close()
+            self.f = None
+        return False
+
+
 def board_lock(path):
-    """进程间互斥：main 中 load -> CAS 校验 -> 命令写入（save）必须整体在锁内完成（TOCTOU 防护）。
-    - POSIX（有 fcntl）：fcntl.flock 独占锁 <board>.lock。
-    - 无 fcntl（如 Windows）或设 TASKBOARD_DISABLE_FLOCK=1：降级为无锁——写入仍走唯一 tmp（pid+uuid
-      后缀）+ os.replace 原子替换，不会互相截断板文件；但 CAS 校验与写入不再原子（强一致仅 POSIX 保证）。
+    """main 中 load -> CAS 校验 -> 命令写入（save）整体互斥（TOCTOU 防护）。
+    POSIX 用 flock；Windows 用 msvcrt 锁住 <board>.lock 的 [0,1)，持锁时文件至少一字节。
+    非空 TASKBOARD_DISABLE_FLOCK 保持显式无锁降级（CAS 不再原子）；无后端则拒绝执行。
     """
-    if fcntl is None or os.environ.get('TASKBOARD_DISABLE_FLOCK'):
+    if os.environ.get('TASKBOARD_DISABLE_FLOCK'):
         return _NullBoardLock()
+    if fcntl is None and msvcrt is None:
+        raise BoardError('lock_unavailable', path=path + '.lock', reason='无可用的 fcntl/msvcrt 文件锁后端')
     d = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
-    return _FlockBoardLock(path + '.lock')
+    if fcntl is not None:
+        return _FlockBoardLock(path + '.lock')
+    return _MsvcrtBoardLock(path + '.lock')
 
 
 def _unrecoverable(path, reason):

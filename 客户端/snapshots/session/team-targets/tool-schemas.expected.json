@@ -87,6 +87,32 @@
             "type": "boolean",
             "description": "Replace all matches. Defaults to false; when false, old_string must appear exactly once."
           },
+          "more_edits": {
+            "type": "array",
+            "description": "Further replacements in the same file, applied in order after the first one, each against the text the previous step produced. All succeed or none is written.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "old_string": {
+                  "type": "string",
+                  "description": "Literal text to replace."
+                },
+                "new_string": {
+                  "type": "string",
+                  "description": "Literal replacement text."
+                },
+                "replace_all": {
+                  "type": "boolean",
+                  "description": "Replace all matches. Defaults to false."
+                }
+              },
+              "required": [
+                "old_string",
+                "new_string"
+              ]
+            }
+          },
           "sandbox_permissions": {
             "type": "string",
             "description": "The narrowest wider sandbox mode for a one-shot retry of the exact operation the sandbox just denied; the retry asks the user for approval.",
@@ -133,7 +159,7 @@
     },
     {
       "name": "glob",
-      "description": "Find files, not directories, whose paths match a glob pattern, including hidden and ignored files. Returns up to 100 paths in modification-time order; a larger result keeps the first paths and reports where the complete list was saved.",
+      "description": "Find files, not directories, whose paths match a glob pattern, including hidden and ignored files but skipping VCS metadata, node_modules, dist, and target. Returns up to 100 paths, most recently modified first; a larger result keeps the first paths and reports where the complete list was saved.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -153,7 +179,7 @@
     },
     {
       "name": "grep",
-      "description": "Search file contents with a ripgrep regular expression. Returns matching lines with line numbers, grouped by file. Returns up to 250 matches; a larger result reports where the complete match list was saved.",
+      "description": "Search file contents with a ripgrep regular expression, including hidden and ignored files but skipping VCS metadata, node_modules, dist, and target. Returns matching lines with line numbers, grouped by file. Returns up to 250 matches; a larger result reports where the complete match list was saved.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -166,8 +192,39 @@
             "description": "File or directory to search. Defaults to the session workspace; a relative path resolves against it."
           },
           "include": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "description": "One glob or an array of globs for which files to search (e.g. \"*.ts\", [\"*.ts\", \"*.tsx\"]). Negation and comma-separated strings are not supported."
+          },
+          "ignoreCase": {
+            "type": "boolean",
+            "description": "Match case-insensitively. Defaults to false."
+          },
+          "multiline": {
+            "type": "boolean",
+            "description": "Let the pattern match across line breaks (\".\" also matches a newline). Defaults to false."
+          },
+          "contextLines": {
+            "type": "integer",
+            "description": "Unmatched lines to show before and after each match (0-10); shown as \"Line N- text\". Defaults to 0."
+          },
+          "outputMode": {
             "type": "string",
-            "description": "One glob filter for which files to search (e.g. \"*.ts\", \"*.{js,jsx}\"). Not a list; negation is not supported."
+            "description": "content returns matching lines (default), files returns each matching file once, count returns each file and its match count.",
+            "enum": [
+              "content",
+              "files",
+              "count"
+            ]
           }
         },
         "required": [
@@ -252,6 +309,88 @@
       }
     },
     {
+      "name": "notebook_edit",
+      "description": "Edit one code or Markdown cell in a Jupyter v4 .ipynb file. Read the notebook first. Replacing code clears its outputs and execution count. Cells are never executed.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "Path to the existing .ipynb file."
+          },
+          "edit_mode": {
+            "type": "string",
+            "description": "Operation on the selected cell or insertion position.",
+            "enum": [
+              "insert",
+              "replace",
+              "delete"
+            ]
+          },
+          "cell_id": {
+            "type": "string",
+            "description": "Existing cell id. Supply exactly one of cell_id or cell_index. Insert places the new cell before this id."
+          },
+          "cell_index": {
+            "type": "integer",
+            "description": "Zero-based cell index. Insert at index 0 to prepend or at the cell count to append."
+          },
+          "cell_type": {
+            "type": "string",
+            "description": "Required for insert. Replace defaults to the existing type. Omit for delete.",
+            "enum": [
+              "code",
+              "markdown"
+            ]
+          },
+          "new_source": {
+            "type": "string",
+            "description": "Full cell source for insert or replace, including any newlines. An empty string creates an empty source. Omit for delete."
+          },
+          "sandbox_permissions": {
+            "type": "string",
+            "description": "The narrowest wider sandbox mode for a one-shot retry of the exact operation the sandbox just denied; the retry asks the user for approval.",
+            "enum": [
+              "workspace-write",
+              "danger-full-access"
+            ]
+          },
+          "justification": {
+            "type": "string",
+            "description": "Required with sandbox_permissions: one sentence for the user explaining why this exact file operation needs the wider access. Use the language of the user’s current request."
+          }
+        },
+        "required": [
+          "file_path",
+          "edit_mode"
+        ]
+      }
+    },
+    {
+      "name": "notebook_read",
+      "description": "Read a bounded cell window from a Jupyter v4 .ipynb notebook, including source, stored execution counts, and historical text/error outputs. Cells are never executed; stored outputs may be stale. Images and other rich data are described, not returned as base64.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "Path to the .ipynb file, resolved by the filesystem backend."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Zero-based first cell to return. Defaults to 0."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cells to return. Defaults to 2000; must not exceed 2000."
+          }
+        },
+        "required": [
+          "file_path"
+        ]
+      }
+    },
+    {
       "name": "read",
       "description": "Read a UTF-8 text file and return line-numbered content.",
       "parameters": {
@@ -293,7 +432,7 @@
     },
     {
       "name": "send_message",
-      "description": "Send one message to another Team member. A running target receives it at the nearest step boundary; an inactive target starts or resumes a turn.",
+      "description": "Send one message to another Team member. A running target receives it at the nearest step boundary; an inactive target starts or resumes a turn. Returns an accepted inbox messageId, not a read, processing, or completion receipt.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -348,7 +487,7 @@
           },
           "context": {
             "type": "string",
-            "description": "fresh starts without Lead history; fork inherits completed Lead turns. Defaults to fresh.",
+            "description": "fresh starts without Lead history; fork inherits completed Lead turns and cannot select another preset. Defaults to fresh.",
             "enum": [
               "fresh",
               "fork"

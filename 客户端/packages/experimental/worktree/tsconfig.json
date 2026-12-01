@@ -21,6 +21,15 @@
       "path": "../../core/agent"
     },
     {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../subagent/subagent"
+    },
+    {
       "path": "../../fs/fs"
     },
     {

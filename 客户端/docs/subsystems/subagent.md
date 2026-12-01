@@ -125,6 +125,16 @@ interface ResolvedSubagentStartRequest extends SubagentStartRequest {
 }
 ```
 
+When model selection is enabled, ordinary delegation tools and Team tools share the Session's list of permitted provider/model pairs. `ctx.subagentModelDiscovery` registers one `list_subagent_models` definition for consumers in the same tool registry and scope. A conflicting route list is rejected, and releasing the last registration removes the definition.
+
+```ts type-equiv
+/** Route-selection authority captured by one delegation definition. */
+interface ModelSelectionPolicy {
+  /** Exact provider/model routes authorized for explicit selection. */
+  readonly routes: readonly AllowedModelRoute[]
+}
+```
+
 ## Local children and activations
 
 Spawn alone supports an independent `agentPreset`; omission and fork inherit the parent's active composition. The [child preset rules](../../packages/subagent/subagent/README.md#restoring-child-composition) define explicit selection, event ordering, and historical restoration.
@@ -237,6 +247,22 @@ type SubagentInterruptAuthority =
 
 SubagentResult is available to program consumers. The activation registry retains the external backend handle until disposal completes. A cleanup failure does not replace a captured execution result: the activation result and parent notice retain it, while dispose rejects and the live subagent/end event reports error. Backend-owned diagnostics must satisfy the safe-detail requirements below.
 
+After child cleanup, the parent-scoped `subagent/result` waterfall lets the host add diagnostics before delivery. Listeners await `next()` and preserve the child's output. If a listener throws, the caller receives the captured output with `stopReason: 'error'` and a finalization diagnostic. Activation disposal rejects. With parent delivery, the runtime includes the diagnostic in its settlement notice.
+
+```ts type-equiv
+/** Host-owned context available after child cleanup and before result delivery. */
+interface SubagentResultInfo {
+  /** Provider recorded when the activation was admitted. */
+  readonly provider: string
+  /** Durable child identity. */
+  readonly id: SessionId
+  /** Exact direct parent authorizing the activation and scoped result listeners. */
+  readonly parent: Agent
+  /** Closed local Session, when the provider used an in-process child. */
+  readonly session: Session | undefined
+}
+```
+
 ```ts type-equiv
 /**
  * The terminal outcome of a subagent run, resolved by {@link SubagentRun.result}.
@@ -259,10 +285,10 @@ interface SubagentResult {
    */
   readonly structured?: unknown
   /**
-   * Provider-authored, non-assistant failure detail for a non-`completed`
-   * result. Providers keep this text free of tool inputs, file contents,
-   * environment values, credentials, and raw protocol payloads, and limit it
-   * to 4096 UTF-8 bytes. Consumers present it separately from {@link output}.
+   * Provider failure details or Host cleanup notes, including checkout outcomes
+   * for completed runs. Providers limit their failure detail to 4096 UTF-8 bytes.
+   * Diagnostics exclude tool inputs, file contents, environment values, credentials,
+   * and raw protocol payloads. Consumers present them separately from {@link output}.
    */
   readonly diagnostic?: string
   /** Why the run ended. A non-`completed` reason means `output` may be partial. */
@@ -405,21 +431,39 @@ type SubagentDescendantListEntry = SubagentListEntry & {
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
-<a id="ctxsubagentmodelselection--subagentmodelselectionconfig"></a>
+<a id="ctxsubagentmodeldiscovery--subagentmodeldiscovery"></a>
 
-### `ctx.subagentModelSelection` — `SubagentModelSelectionConfig`
+### `ctx.subagentModelDiscovery` — `SubagentModelDiscovery`
 
-Singleton settings owner read when delegation tools are composed for a Session.
+Shared discovery registrations keyed by ToolRuntime isolation label and exact scope.
 
 ```ts cordis-catalog
 /**
- * Read a detached selection preference for the next eligible Session composition.
- * @returns the enabled state and exact allowed routes.
+ * Share one discovery definition until its last delegation consumer leaves.
+ * @param consumer - consumer context whose fiber owns this reference, with tools injected.
+ * @param policy - immutable Session route policy; conflicting same-scope policies reject.
+ * @returns the exact effect disposer that releases the consumer's reference.
+ */
+acquire(consumer: Context, policy: ModelSelectionPolicy): () => void
+```
+
+Source: [`packages/subagent/subagent/src/model-discovery.ts`](../../packages/subagent/subagent/src/model-discovery.ts)
+
+<a id="ctxsubagentmodelselection--subagentmodelselectionpreference"></a>
+
+### `ctx.subagentModelSelection` — `SubagentModelSelectionPreference`
+
+Read-only Host preference consumed only while composing delegation definitions.
+
+```ts cordis-catalog
+/**
+ * Read the Host preference for the next eligible Session composition.
+ * @returns a detached snapshot of the enabled state and exact allowed routes.
  */
 current(): SubagentModelSelectionSettings
 ```
 
-Source: [`packages/subagent/tool-subagent/src/model-selection-settings.ts`](../../packages/subagent/tool-subagent/src/model-selection-settings.ts)
+Source: [`packages/subagent/subagent/src/model-selection-state.ts`](../../packages/subagent/subagent/src/model-selection-state.ts)
 
 <a id="ctxsubagents--subagentruntime"></a>
 
@@ -663,6 +707,28 @@ A provider left the registry. Accepted runs remain holder-owned.
  */
 'subagent/provider-removed'(name: string): void
 ```
+
+Source: [`packages/subagent/subagent/src/index.ts`](../../packages/subagent/subagent/src/index.ts)
+
+<a id="subagentresult--waterfall"></a>
+
+#### `subagent/result` — waterfall
+
+Finalize a result after owned resources close, before the parent receives it. Listeners await next() and preserve the child output and authority. A failed contribution becomes a visible error diagnostic without discarding output.
+
+```ts cordis-catalog
+/**
+ * Finalize a result after owned resources close, before the parent receives it.
+ * Listeners await next() and preserve the child output and authority. A failed
+ * contribution becomes a visible error diagnostic without discarding output.
+ * @param info - child identity, direct parent, and closed local Session.
+ * @param next - the next result contribution or the captured execution result.
+ * @mode waterfall
+ */
+'subagent/result'(this: Scoped<SubagentRuntime>, info: SubagentResultInfo, next: () => Promise<SubagentResult>): Promise<SubagentResult>
+```
+
+Types: [Scoped](scope.md)
 
 Source: [`packages/subagent/subagent/src/index.ts`](../../packages/subagent/subagent/src/index.ts)
 

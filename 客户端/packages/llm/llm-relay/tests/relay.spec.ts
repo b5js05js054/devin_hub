@@ -112,6 +112,21 @@ describe('llm-relay', () => {
     expect(ctx.llm.providerRetryPolicy('relay')).toMatchObject({ mode: 'normal', retryableCodes: expect.arrayContaining([code]) as unknown })
   })
 
+  it.each([
+    [{}, 'CONTEXT_WINDOW_EXCEEDED'],
+    [{ purpose: 'session-title' }, 'CONTEXT_WINDOW_EXCEEDED'],
+    [{ purpose: 'compaction' }, 'SESSION_TURN_LIMIT_EXCEEDED'],
+  ] as const)('reports the relayed session turn limit for %j as %s', async (options, code) => {
+    await boot()
+    const message = '第三方接口 HTTP 400: {"error":{"code":"session_turn_limit_exceeded","message":"本会话已达到 100 轮模型调用，请使用 /compact 或 /new。"}}'
+    reply = [sse[0]!, JSON.stringify({ error: { message, type: 'server_error', code: 'upstream_error', upstream_status: 400 } }), '[DONE]']
+    const failures = []
+    for await (const chunk of ctx.llm.stream({ provider: 'relay', model: 'relay-large', messages: [], ...options })) {
+      if (chunk.type === 'finish') failures.push(chunk.reason)
+    }
+    expect(failures).toEqual([{ kind: 'error', failure: { message, code } }])
+  })
+
   it('leaves an upstream rejection the relay only forwards non-retryable', async () => {
     await boot()
     const message = '第三方接口 HTTP 400: {"error":{"message":"gpt-6.1-sol requires Responses for tool calls; this account only supports Chat Completions","type":"invalid_request_error"}}'

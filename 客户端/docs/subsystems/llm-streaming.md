@@ -1170,6 +1170,24 @@ The provider topology changed: an adapter registered or unregistered routes, or 
 
 Source: [`packages/llm/llm/src/types.ts`](../../packages/llm/llm/src/types.ts)
 
+<a id="llmauxiliary-dispatch--waterfall"></a>
+
+#### `llm/auxiliary-dispatch` — waterfall
+
+Intercept an auxiliary call after stream routing and before adapter preparation.
+
+```ts cordis-catalog
+/**
+ * Intercept an auxiliary call after stream routing and before adapter preparation.
+ * @param route - final provider, model, purpose, session identity and cancellation signal.
+ * @param next - dispatch this call and read its adapter chunks.
+ * @mode waterfall
+ */
+'llm/auxiliary-dispatch'(this: LlmRuntime, route: Readonly<Pick<GenerateOptions, 'provider' | 'model' | 'purpose' | 'sessionId' | 'signal'>>, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk>
+```
+
+Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
+
 <a id="llmstream--waterfall"></a>
 
 #### `llm/stream` — waterfall

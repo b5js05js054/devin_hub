@@ -74,6 +74,17 @@ declare module '@deepseek-ai/cordis' {
      */
     'llm/stream'(this: LlmRuntime, options: GenerateOptions, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk>
 
+    /**
+     * Intercept an auxiliary call after stream routing and before adapter preparation.
+     * @param route - final provider, model, purpose, session identity and cancellation signal.
+     * @param next - dispatch this call and read its adapter chunks.
+     * @mode waterfall
+     */
+    'llm/auxiliary-dispatch'(
+      this: LlmRuntime,
+      route: Readonly<Pick<GenerateOptions, 'provider' | 'model' | 'purpose' | 'sessionId' | 'signal'>>,
+      next: () => AsyncIterable<StreamChunk>,
+    ): AsyncIterable<StreamChunk>
   }
 }
 
@@ -1175,8 +1186,15 @@ export class LlmRuntime extends TypertRemoteService {
       this,
       'llm/stream',
       options,
-      () => this.adapterStream(options, prepared),
+      () => options.purpose === undefined
+        ? this.adapterStream(options, prepared)
+        : this.auxiliaryStream(options, prepared),
     )
+  }
+
+  /** Routing middleware may update the target until the adapter stream is first iterated. */
+  private async * auxiliaryStream(options: GenerateOptions, prepared?: PreparedDispatch): AsyncGenerator<StreamChunk> {
+    yield* this.ctx.waterfall(this, 'llm/auxiliary-dispatch', options, () => this.adapterStream(options, prepared))
   }
 }
 

@@ -42,7 +42,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import { Remote, RemoteError, TypertRemoteService, principalOf, type Principal } from '@deepseek-ai/dsh-typert-protocol'
 import {
-  rejectPrompt, validateControlRequest,
+  rejectControl, validateControlRequest,
 } from './control.ts'
 import type {
   SubagentDelivery,
@@ -61,6 +61,8 @@ import type {
   SubagentProvider,
   SubagentRunEndInfo,
   SubagentRunInfo,
+  SubagentResult,
+  SubagentResultInfo,
   SubagentSendMessageOptions,
   SubagentStartRequest,
 } from './types.ts'
@@ -69,13 +71,14 @@ import { assertSubagentMaxDepth } from './depth.ts'
 import { createActivationObserver, createLifecycleEmitter } from './lifecycle.ts'
 import type { ActivationObserver, LifecycleEmitter } from './lifecycle.ts'
 import SubagentManager from './manager.ts'
+import { SubagentModelDiscovery } from './model-discovery.ts'
 import { listChildren as listSubagentChildren, listDescendants as listSubagentDescendants } from './list-children.ts'
 import type { SubagentDescendantListEntry } from './list-children.ts'
 import { installSubagentArchiveAdmission } from './archive-admission.ts'
 import type { SubagentCatalogEntry } from './projection-types.ts'
 import { subagentIdentityProjectionDefinition, subagentTimingProjectionDefinition } from './projection.ts'
 import { subagentCatalogProjectionDefinition } from './catalog.ts'
-import { deliverSubagentPrompt } from './internal.ts'
+import { deliverSubagentPrompt, withContinuableChild } from './internal.ts'
 
 export type {} from './catalog.ts'
 export * from './out-of-process.ts'
@@ -125,7 +128,7 @@ export type { ChildComposition, DelegatedPolicyOverrides } from './child-agent.t
 export type { AgentMessageSource, SubagentSettledMessageSource } from './continuation-messages.ts'
 export type * from './control-types.ts'
 export type { SubagentDescendantListEntry } from './list-children.ts'
-export type { SubagentRunEndInfo, SubagentRunInfo } from './types.ts'
+export type { SubagentRunEndInfo, SubagentRunInfo, SubagentResultInfo } from './types.ts'
 export type { SubagentCatalogEntry, SubagentIdentityProjection, SubagentTimingProjection } from './projection-types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -164,6 +167,15 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'subagent/end'(this: Scoped<SubagentRuntime>, info: SubagentRunEndInfo): void
+    /**
+     * Finalize a result after owned resources close, before the parent receives it.
+     * Listeners await next() and preserve the child output and authority. A failed
+     * contribution becomes a visible error diagnostic without discarding output.
+     * @param info - child identity, direct parent, and closed local Session.
+     * @param next - the next result contribution or the captured execution result.
+     * @mode waterfall
+     */
+    'subagent/result'(this: Scoped<SubagentRuntime>, info: SubagentResultInfo, next: () => Promise<SubagentResult>): Promise<SubagentResult>
   }
 }
 
@@ -208,6 +220,7 @@ export class SubagentRuntime extends TypertRemoteService {
 
   constructor(ctx: Context, private config: Config) {
     super(ctx, 'subagents')
+    ctx.plugin(SubagentModelDiscovery)
     this.emitLifecycle = createLifecycleEmitter(this.ctx, parent => scopeTarget(this, parent))
     ctx.inject(['agents'], (childCtx: Context) => {
       const manager = new SubagentManager(childCtx, {
@@ -217,6 +230,9 @@ export class SubagentRuntime extends TypertRemoteService {
         },
         prepareContinuable: (name, request) => this.prepareContinuable(name, request),
         observeActivation: (provider, childId, parent) => this.observeActivation(provider, childId, parent),
+        finalizeResult: (info, result) => this.ctx.waterfall(
+          scopeTarget(this, info.parent), 'subagent/result', info, () => Promise.resolve(result),
+        ),
       }, () => this.config.maxActiveSubagents.get())
       this.manager = manager
       childCtx.effect(() => () => {
@@ -342,6 +358,26 @@ export class SubagentRuntime extends TypertRemoteService {
   }
 
   /**
+   * Run a host operation under the direct parent's continuation authority.
+   * @param parentSessionId - live direct parent authorizing this operation.
+   * @param childId - durable local child receiving the operation.
+   * @param signal - caller cancellation.
+   * @param run - start the operation on the resolved child.
+   * @returns the operation's result.
+   */
+  async [withContinuableChild]<T>(
+    parentSessionId: SessionId, childId: SessionId, signal: AbortSignal, run: (agent: Agent) => Promise<T>,
+  ): Promise<T> {
+    const parent = this.liveControlParent(parentSessionId)
+    try {
+      return await this.requireManager().withContinuableChild(parent, childId, signal, run)
+    } catch (error: unknown) {
+      if (error instanceof RemoteError) throw error
+      return rejectControl(error, childId, signal, 'command')
+    }
+  }
+
+  /**
    * Interrupt one live child's current execution under a human parent
    * address or an exact live ancestor Agent. Fire-and-return: the cancel
    * signal is issued before this returns, but the target may keep running
@@ -458,14 +494,7 @@ export class SubagentRuntime extends TypertRemoteService {
         { value: clientTimeZone },
       )
     }
-    const parent = this.ctx.get('agents')?.get(parentSessionId)
-    if (parent === undefined) {
-      throw new RemoteError(
-        'subagent/parent-unavailable',
-        `parent session "${parentSessionId}" is not live`,
-        { parentSessionId },
-      )
-    }
+    const parent = this.liveControlParent(parentSessionId)
     const principal = principalOf(this.ctx.invocation)
     const source: BrowserPromptSource = {
       kind: 'user',
@@ -495,7 +524,7 @@ export class SubagentRuntime extends TypertRemoteService {
         ),
       }
     } catch (error: unknown) {
-      return rejectPrompt(error, childSessionId, signal)
+      return rejectControl(error, childSessionId, signal, 'prompt')
     }
   }
 
@@ -602,6 +631,14 @@ export class SubagentRuntime extends TypertRemoteService {
       throw new SubagentError(`no subagent provider registered for "${name}"`, 'NO_PROVIDER')
     }
     return provider
+  }
+
+  private liveControlParent(parentSessionId: SessionId): Agent {
+    const parent = this.ctx.get('agents')?.get(parentSessionId)
+    if (parent === undefined) {
+      throw new RemoteError('subagent/parent-unavailable', `parent session "${parentSessionId}" is not live`, { parentSessionId })
+    }
+    return parent
   }
 
   /** Resolve the subagent manager or fail loud. */

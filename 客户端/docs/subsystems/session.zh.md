@@ -942,6 +942,15 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
 @Remote('prompt') async prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<SessionPromptValue>
 
 /**
+ * Run the installed first-party compact command in the addressed child's composition.
+ * @param parentSessionId - live direct parent authorizing access to its child.
+ * @param childSessionId - continuable child whose command lifecycle is recorded.
+ * @param signal - caller cancellation through command settlement.
+ * @returns the child's logged execution, or undefined when the built-in command is unavailable.
+ */
+@Remote async compactSubagent( parentSessionId: SessionId, childSessionId: SessionId, signal: AbortSignal, ): Promise<CommandExecution | undefined>
+
+/**
  * Read one image proven reachable from the addressed Session log.
  * @param request - Session and attachment identities used for authorization.
  * @returns the durable attachment reference and base64-encoded bytes.

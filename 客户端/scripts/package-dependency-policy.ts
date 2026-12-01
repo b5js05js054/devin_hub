@@ -18,6 +18,10 @@ const HOST_DEPENDENCY_PACKAGES: readonly string[] = [
 /** Required Cordis services whose Host imports are type-only. */
 const REQUIRED_SERVICE_PEERS = {
   '@deepseek-ai/dsh-api-terminal-controller': ['@deepseek-ai/dsh-subprocess'],
+  '@deepseek-ai/dsh-client-ui-editor': [
+    '@deepseek-ai/dsh-fs', '@deepseek-ai/dsh-sandbox-policy',
+    '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-subprocess',
+  ],
 } as const satisfies Readonly<Record<string, readonly string[]>>
 
 /** Development-only package relationships not represented by source imports. */
@@ -66,6 +70,9 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-scope': ['carrierKeyOf', 'createScope', 'scopeOf', 'scopeTarget'],
   '@deepseek-ai/dsh-session': ['SESSION_FORMAT_VERSION'],
   '@deepseek-ai/dsh-session-persistence': ['SessionPersistenceNotFoundError'],
+  // Timeout recognition shares the TimeoutReason identity created by deadline().
+  '@deepseek-ai/dsh-timeout': ['deadline', 'timeoutOf'],
+  '@deepseek-ai/dsh-sandbox': ['classifyRunnerFailure'],
 } as const satisfies HostDependencyExports
 
 /** Exact import specifier to reviewed runtime exports. */

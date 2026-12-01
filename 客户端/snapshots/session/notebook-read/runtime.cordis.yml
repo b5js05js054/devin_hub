@@ -1,0 +1,3 @@
+- insert:
+    - id: notebook-read-session-fixture
+      name: './fixture.mjs'

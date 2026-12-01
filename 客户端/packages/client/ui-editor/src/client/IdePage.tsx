@@ -7,7 +7,7 @@ import {
 import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots'
-import type { ConversationViewsProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { CodeReference, CodeReferenceResult, ConversationViewsProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { WorkspaceDirectoryEntry, WorkspaceSearchRequest, WorkspaceSearchResult } from '@deepseek-ai/dsh-api-workspace-files/types'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-terminal/client'
@@ -16,6 +16,9 @@ import type { AgentReferences } from './agents.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { createIdeStore, IdeState, OpenFile } from './store.ts'
 import { acceptHunk, computeHunks, rejectHunk, type Hunk } from './hunks.ts'
+import type { IdeLocation, IdeSelection } from './ide-types.ts'
+import { isAbsoluteWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
+import type { IdeCommandResolver } from './shortcuts.ts'
 import css from './Ide.module.css'
 
 const CodeEditor = lazy(async () => ({ default: (await import('./CodeEditor.tsx')).CodeEditor }))
@@ -27,6 +30,12 @@ export interface IdeFace extends IdeInjected {
   readonly mentionFiles: (sessionId: string, files: readonly { readonly path: string; readonly directory: boolean }[]) => boolean
   /** Show one path in the Host file manager; false when the Host refused or is unreachable. */
   readonly revealPath: (path: string) => Promise<boolean>
+  /** Append a frozen unsaved snapshot to an addressed Agent draft without submitting. */
+  readonly insertCodeReference: (sessionId: string, reference: CodeReference) => CodeReferenceResult
+  /** Bind this mounted page's live targets to the application commands. */
+  readonly bindCommands: (resolve: IdeCommandResolver) => () => void
+  /** Reveal an explicit file-resource location in this Session's editor. */
+  readonly revealLocation: (location: IdeLocation) => void
   readonly newAgent: () => void
   readonly closeAgent: (id: string) => void
   readonly hooks: { readonly theme: HostObservable<ThemeSnapshot>; readonly agents: HostObservable<AgentReferences> }
@@ -41,7 +50,7 @@ export type IdePageProps =
   & PropsStore<ReturnType<typeof createIdeStore>>
   & InjectFace<IdeFace>
   & PropsRenderFactories
-  & PropsRenderSlots<'ide.agent'>
+  & PropsRenderSlots<'ide.agent' | 'ide.workspace.auxiliary'>
 /** Props of the thin `main` page that hosts the workspace. */
 export type IdeMainProps = PropsRuntime<'main'> & PropsRenderSlots<'ide.workspace'>
 
@@ -340,6 +349,24 @@ export function IdePage(props: IdePageProps): ReactNode {
   const sessionsById = useSessions(sessions => sessions.byId)
   const cwd = sessionsById[sessionId]?.cwd
   const theme = useTheme(value => value.active.colorScheme)
+  const editorRef = useRef<HTMLElement>(null)
+  const [temporaryPanel, setTemporaryPanel] = useState<'files' | 'agent' | undefined>(undefined)
+  const [editorOnly, setEditorOnly] = useState(false)
+  const panelTrigger = useRef<HTMLElement | null>(null)
+  const focusEditor = (): void => {
+    setTemporaryPanel(undefined)
+    setEditorOnly(value => !value)
+    editorRef.current?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')?.focus()
+  }
+  const showTemporaryPanel = (panel: 'files' | 'agent', trigger: HTMLElement): void => {
+    if (temporaryPanel === panel) {
+      setTemporaryPanel(undefined)
+      panelTrigger.current?.focus()
+    } else {
+      panelTrigger.current = trigger
+      setTemporaryPanel(panel)
+    }
+  }
   const agentRefs = props.useAgents(value => value)
   const agentIds = [undefined, ...state.agents]
   const [dropState, setDropState] = useState<'idle' | 'over'>('idle')
@@ -353,12 +380,20 @@ export function IdePage(props: IdePageProps): ReactNode {
   const [closingTab, setClosingTab] = useState<{ path: string; phase: 'confirm' | 'writing' | 'saved' }>()
   const closeTarget = closingTab === undefined ? undefined : state.files[closingTab.path]
   const [search, setSearch] = useState<SearchMode | undefined>(undefined)
-  const [revealLine, setRevealLine] = useState<{ path: string; line: number; column: number; revision: number } | undefined>(undefined)
-  const revealRevision = useRef(0)
+  const selection = useRef<IdeSelection | undefined>(undefined)
+  const [referenceResult, setReferenceResult] = useState<CodeReferenceResult>()
+  const [tabMenu, setTabMenu] = useState(false)
+  const closeQueue = useRef<string[]>([])
+  const sendSelection = (target = state.agent ?? sessionId, captured = selection.current): void => {
+    if (captured === undefined || captured.path !== state.active || captured.kind === 'empty') { setReferenceResult('empty'); return }
+    if (captured.kind === 'too-large') { setReferenceResult('too-large'); return }
+    const { kind: _kind, ...reference } = captured
+    setReferenceResult(props.insertCodeReference(target, reference))
+  }
   const [closingTerminals, setClosingTerminals] = useState<ReadonlySet<string>>(new Set())
   const openSearchResult = (match: WorkspaceSearchResult['matches'][number]): void => {
     props.openFile(match.absolutePath, match.path.split('/').pop() ?? match.path)
-    if (match.line !== undefined) setRevealLine({ path: match.absolutePath, line: match.line, column: match.column ?? 1, revision: ++revealRevision.current })
+    if (match.line !== undefined) actions.revealed({ path: match.absolutePath, line: match.line, column: match.column ?? 1 })
     setSearch(undefined)
   }
   const requestClose = (path: string): void => {
@@ -368,6 +403,27 @@ export function IdePage(props: IdePageProps): ReactNode {
     actions.activated(path)
     setClosingTab({ path, phase: 'confirm' })
   }
+  const continueClose = (paths: readonly string[]): void => {
+    closeQueue.current = []
+    for (let index = 0; index < paths.length; index++) {
+      const path = paths[index]!
+      const target = state.files[path]
+      if (target === undefined) continue
+      if (target.draft !== target.disk || target.saving) {
+        closeQueue.current = paths.slice(index + 1)
+        requestClose(path)
+        return
+      }
+      closeFile(path)
+    }
+  }
+  const closeAndContinue = (path: string): void => {
+    closeFile(path)
+    const remaining = closeQueue.current
+    closeQueue.current = []
+    continueClose(remaining)
+  }
+  const cancelClose = (): void => { closeQueue.current = []; setClosingTab(undefined) }
   const openMenu = (event: MouseEvent, path: string, kind: 'entry' | 'create' = 'entry'): void => {
     event.preventDefault()
     event.stopPropagation()
@@ -406,22 +462,28 @@ export function IdePage(props: IdePageProps): ReactNode {
   }
 
   useEffect(() => {
-    if (cwd === undefined) return
-    actions.rooted(cwd)
-    loadDir(cwd)
+    actions.rooted(cwd, sessionId)
+    if (cwd !== undefined) loadDir(cwd)
     return props.closeDirs
   }, [cwd, sessionId])
 
-
   useEffect(() => {
-    const listener = (event: KeyboardEvent): void => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
-      if (event.key.toLowerCase() === 'p' && !event.shiftKey) { event.preventDefault(); setSearch('files') }
-      if (event.key.toLowerCase() === 'f' && event.shiftKey) { event.preventDefault(); setSearch('content') }
+    if (state.root === cwd) props.syncTabs(state.tabs.flatMap(path => state.files[path] === undefined ? [] : [state.files[path]!]))
+  }, [state.root, state.tabs, cwd, props.syncTabs])
+
+  useEffect(() => props.bindCommands((command) => {
+    if (command === 'quickOpen' || command === 'searchContent') return cwd === undefined ? { status: 'blocked', reason: t('noWorkspace') } : { status: 'handled', run: () => { setSearch(command === 'quickOpen' ? 'files' : 'content') } }
+    const target = state.active === undefined ? undefined : state.files[state.active]
+    if (command === 'sendSelection') {
+      const agent = state.agent ?? sessionId
+      const captured = selection.current
+      return { status: 'handled', run: () => { sendSelection(agent, captured) } }
     }
-    window.addEventListener('keydown', listener)
-    return () => { window.removeEventListener('keydown', listener) }
-  }, [])
+    if (target === undefined) return { status: 'blocked', reason: t('noEditor') }
+    if (command === 'close') return { status: 'handled', run: () => { requestClose(target.path) } }
+    if (target.status !== 'ready' || target.image !== undefined || target.saving || target.error === 'stale') return { status: 'blocked', reason: t(target.error === 'stale' ? 'staleConflict' : 'noEditor') }
+    return { status: 'handled', run: () => { save(target.path) } }
+  }), [props.bindCommands, state, cwd, sessionId, t])
 
   const save = (path: string): void => {
     const current = state.files[path]
@@ -433,7 +495,7 @@ export function IdePage(props: IdePageProps): ReactNode {
     if (closingTab?.phase !== 'confirm' || closeTarget === undefined || closeTarget.saving || closeTarget.error === 'stale') return
     if (closeTarget.draft === closeTarget.disk) {
       setClosingTab(undefined)
-      closeFile(closeTarget.path)
+      closeAndContinue(closeTarget.path)
       return
     }
     const pending = { path: closeTarget.path, phase: 'writing' as const }
@@ -441,6 +503,7 @@ export function IdePage(props: IdePageProps): ReactNode {
     const saved = await write(closeTarget.path, closeTarget.draft, closeTarget.version, closeTarget.disk)
     setClosingTab((current) => {
       if (current !== pending) return current
+      if (!saved) closeQueue.current = []
       return saved ? { path: pending.path, phase: 'saved' } : undefined
     })
   }
@@ -449,7 +512,8 @@ export function IdePage(props: IdePageProps): ReactNode {
   useEffect(() => {
     if (closingTab?.phase !== 'saved') return
     setClosingTab(undefined)
-    if (closeTarget !== undefined && !closeTarget.saving && closeTarget.draft === closeTarget.disk) closeFile(closingTab.path)
+    if (closeTarget !== undefined && !closeTarget.saving && closeTarget.draft === closeTarget.disk) closeAndContinue(closingTab.path)
+    else closeQueue.current = []
   }, [closingTab, closeTarget, closeFile])
 
   const overwrite = (path: string): void => {
@@ -515,18 +579,30 @@ export function IdePage(props: IdePageProps): ReactNode {
     }
   }
 
-  const columns = [
-    state.filesCollapsed ? '32px' : `${state.filesWidth}px`,
-    '0',
-    'minmax(0, 1fr)',
-    '0',
-    state.agentCollapsed ? '32px' : `${state.agentWidth}px`,
-  ].join(' ')
+  const columns = { '--ide-files-width': state.filesCollapsed ? '32px' : `${state.filesWidth}px`, '--ide-agent-width': state.agentCollapsed ? '32px' : `${state.agentWidth}px` } as CSSProperties
+  const stepChange = (direction: -1 | 1): void => {
+    if (file === undefined || pendingHunks.length === 0) return
+    const line = state.views[file.path]?.line ?? (state.reveal?.path === file.path ? state.reveal.line : 1)
+    const lines = pendingHunks.map(hunk => Math.max(1, hunk.modifiedStart))
+    const next = direction === 1 ? lines.find(value => value > line) ?? lines[0]! : lines.findLast(value => value < line) ?? lines.at(-1)!
+    actions.revealed({ path: file.path, line: next, column: 1 })
+  }
+  const openLocation = (location: IdeLocation): void => {
+    if (state.root === undefined) return
+    const root = state.root.replaceAll('\\', '/').replace(/\/+$/, '')
+    const path = (isAbsoluteWorkspacePath(location.path) ? location.path : `${root}/${location.path}`).replaceAll('\\', '/')
+    const compare = (value: string): string => /^[a-z]:/i.test(root) || root.startsWith('//') ? value.toLowerCase() : value
+    if (!compare(path).startsWith(`${compare(root)}/`) || path.split('/').some(part => part === '.' || part === '..') || /[\u0000-\u001f]/.test(path)) return
+    props.openFile(path, path.split('/').at(-1) ?? path)
+    actions.revealed({ ...location, path })
+  }
 
   return (
-    <div className={css.root} style={{ gridTemplateColumns: columns }} data-ide="">
+    <div className={css.viewport}>
+    <div className={css.root} style={columns} data-ide="" data-temporary-panel={temporaryPanel} data-editor-only={editorOnly ? '' : undefined}
+      onKeyDown={event => { if (event.key === 'Escape' && temporaryPanel !== undefined) { setTemporaryPanel(undefined); panelTrigger.current?.focus() } }}>
       <section className={clsx(css.column, css.filesCol)} aria-label={t('files')} data-ide-column="files">
-        {state.filesCollapsed
+        {state.filesCollapsed && temporaryPanel !== 'files'
           ? (
             <div className={css.rail}>
               <Button variant="ghost" size="sm" aria-label={t('expandFiles')} icon={<IconPanelLeftOutlineRegular size={16} />} onClick={() => { actions.layout({ filesCollapsed: false }) }} />
@@ -650,7 +726,30 @@ export function IdePage(props: IdePageProps): ReactNode {
         className={css.handle} role="separator" tabIndex={0} aria-valuenow={state.filesWidth} aria-valuemin={MIN} aria-valuemax={FILES_MAX} aria-orientation="vertical" aria-label={t('resizeFiles')}
         onKeyDown={event => { resizeKey(event, state.filesWidth, value => actions.layout({ filesWidth: value }), MIN, FILES_MAX) }} {...filesDrag}
       />
-      <section className={css.center} data-ide-column="editor">
+      <section ref={editorRef} className={css.center} data-ide-column="editor">
+        <div className={css.editorTools}>
+          <Button variant="ghost" size="sm" aria-label={t('expandFiles')} aria-expanded={temporaryPanel === 'files'} onClick={event => { showTemporaryPanel('files', event.currentTarget) }} icon={<IconFolderCloseRegular size={16} />} />
+          <Button variant="ghost" size="sm" aria-label={t('expandAgent')} aria-expanded={temporaryPanel === 'agent'} onClick={event => { showTemporaryPanel('agent', event.currentTarget) }} icon={<IconPanelLeftOutlineRegular size={16} />} />
+          <Button variant="ghost" size="sm" title={t('temporaryLayout')} aria-pressed={editorOnly} onClick={focusEditor}>{t('focusEditor')}</Button>
+          <Menu open={tabMenu} portal compact autoFocus side="right" onClose={() => { setTabMenu(false) }}
+            anchor={<Button variant="ghost" size="sm" aria-haspopup="menu" aria-expanded={tabMenu} aria-label={t('tabActions')} onClick={() => { setTabMenu(value => !value) }} icon={<IconChevronDownOutlineRegular size={16} />} />}
+            items={[
+              { id: 'close', label: t('closeActiveTab'), disabled: state.active === undefined },
+              { id: 'others', label: t('closeOthers'), disabled: state.tabs.length < 2 },
+              { id: 'right', label: t('closeRight'), disabled: state.active === undefined || state.tabs.at(-1) === state.active },
+              { id: 'reopen', label: t('reopenTab'), disabled: state.recentlyClosed.length === 0 },
+            ]}
+            onSelect={id => {
+              setTabMenu(false)
+              if (id === 'reopen') { const path = state.recentlyClosed.at(-1); if (path !== undefined) props.openFile(path, path.split(/[/\\]/).at(-1) ?? path) }
+              else if (id === 'close' && state.active !== undefined) requestClose(state.active)
+              else continueClose(id === 'right' ? state.tabs.slice(state.tabs.indexOf(state.active!) + 1) : state.tabs.filter(path => path !== state.active))
+            }} />
+          <Button variant="ghost" size="sm" aria-label={t('navigateBack')} disabled={state.historyIndex < 1} onClick={() => { actions.historyStepped(-1) }}>←</Button>
+          <Button variant="ghost" size="sm" aria-label={t('navigateForward')} disabled={state.historyIndex >= state.history.length - 1} onClick={() => { actions.historyStepped(1) }}>→</Button>
+          <Button variant="ghost" size="sm" disabled={file?.status !== 'ready' || file.image !== undefined} onClick={() => { sendSelection() }}>{t('sendSelection')}</Button>
+        </div>
+        {referenceResult !== undefined && <div className={css.referenceStatus} role="status">{t(referenceResult === 'inserted' ? 'selectionInserted' : referenceResult === 'empty' ? 'selectionEmpty' : referenceResult === 'too-large' ? 'selectionTooLarge' : 'selectionUnavailable')}</div>}
         <div className={css.tabs} role="tablist">
           {state.tabs.map((path) => {
             const open = state.files[path]
@@ -671,7 +770,10 @@ export function IdePage(props: IdePageProps): ReactNode {
                   event.preventDefault()
                   const index = state.tabs.indexOf(path)
                   const next = event.key === 'Home' ? state.tabs[0] : event.key === 'End' ? state.tabs.at(-1) : state.tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + state.tabs.length) % state.tabs.length]
-                  if (next !== undefined) { actions.activated(next); document.querySelector<HTMLElement>(`[data-ide-tab="${next}"]`)?.focus() }
+                  if (next === undefined) return
+                  actions.activated(next)
+                  const tabs = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[data-ide-tab]')
+                  tabs?.[state.tabs.indexOf(next)]?.focus()
                 }}
               >
                 <span>{open?.name ?? path}</span>
@@ -705,6 +807,8 @@ export function IdePage(props: IdePageProps): ReactNode {
             {pendingHunks.length > 0 && (
               <div className={css.review} data-ide-review="">
                 <strong>{t('reviewTitle')}</strong>
+                <Button variant="ghost" size="sm" aria-label={t('previousChange')} onClick={() => { stepChange(-1) }}>↑</Button>
+                <Button variant="ghost" size="sm" aria-label={t('nextChange')} onClick={() => { stepChange(1) }}>↓</Button>
                 <span>{t('hunks', { count: pendingHunks.length })}</span>
                 <span className={css.spacer} />
                 <Button variant="outline" size="sm" onClick={() => { accept(file.path) }}>{t('acceptAll')}</Button>
@@ -743,14 +847,17 @@ export function IdePage(props: IdePageProps): ReactNode {
             <Suspense fallback={<div className={css.empty}>{t('loading')}</div>}>
               <CodeEditor
                 path={editorFile.path} baseline={editorFile.baseline} text={editorFile.draft} reviewing={pendingHunks.length > 0} hunks={hunks} dark={theme === 'dark'}
-                reveal={file === editorFile && revealLine?.path === editorFile.path ? revealLine : undefined}
+                reveal={file === editorFile && state.reveal?.path === editorFile.path ? state.reveal : undefined}
+                initialView={state.views[editorFile.path]}
+                onSelection={value => { selection.current = value }}
+                onView={value => { actions.viewed(editorFile.path, value) }}
                 onChange={(text) => { actions.edited(editorFile.path, text) }}
-                onSave={() => { save(editorFile.path) }}
                 renderHunkActions={hunk => <HunkStrip hunk={hunk} path={editorFile.path} accept={accept} reject={reject} t={t} />}
               />
             </Suspense>
           </div>
         )}
+        {props.renderSlot('ide.workspace.auxiliary', { path: file?.path, cursor: file === undefined ? undefined : state.views[file.path], dirty: file !== undefined && file.draft !== file.disk, openLocation })}
         {state.terminalOpen && (
           <div className={css.termHandle} role="separator" tabIndex={0} aria-valuenow={state.terminalHeight} aria-valuemin={MIN} aria-valuemax={TERMINAL_MAX} aria-orientation="horizontal" aria-label={t('resizeTerminal')} onKeyDown={event => { resizeKey(event, state.terminalHeight, value => actions.layout({ terminalHeight: value }), MIN, TERMINAL_MAX, true) }} {...terminalDrag} />
         )}
@@ -795,7 +902,7 @@ export function IdePage(props: IdePageProps): ReactNode {
         className={clsx(css.column, css.agentCol)} data-ide-column="agent" data-drop={dropState === 'over' ? '' : undefined}
         {...dropHandlers}
       >
-        {state.agentCollapsed
+        {state.agentCollapsed && temporaryPanel !== 'agent'
           ? (
             <div className={css.rail}>
               <Button variant="ghost" size="sm" aria-label={t('expandAgent')} icon={<IconPanelLeftOutlineRegular size={16} />} onClick={() => { actions.layout({ agentCollapsed: false }) }} />
@@ -842,12 +949,12 @@ export function IdePage(props: IdePageProps): ReactNode {
       </section>
       {closingTab !== undefined && closeTarget !== undefined && closingTab.phase !== 'saved' && (
         <Modal open title={t('closeUnsavedTitle')} description={t('closeUnsavedMessage', { name: closeTarget.name })}
-          closeLabel={t('closeDialog')} onClose={() => { setClosingTab(undefined) }} footer={(
+          closeLabel={t('closeDialog')} onClose={cancelClose} footer={(
             <>
-              <Button onClick={() => { setClosingTab(undefined) }}>{t('cancel')}</Button>
+              <Button onClick={cancelClose}>{t('cancel')}</Button>
               <Button variant="outline" disabled={Boolean(closeTarget.saving) || closingTab.phase === 'writing'} onClick={() => {
                 setClosingTab(undefined)
-                closeFile(closeTarget.path)
+                closeAndContinue(closeTarget.path)
               }}>{t('discard')}</Button>
               <Button variant="primary" data-modal-autofocus disabled={Boolean(closeTarget.saving) || closingTab.phase === 'writing' || closeTarget.error === 'stale'}
                 onClick={() => { void saveAndClose() }}>{t(closeTarget.saving || closingTab.phase === 'writing' ? 'saving' : 'saveAndClose')}</Button>
@@ -870,6 +977,7 @@ export function IdePage(props: IdePageProps): ReactNode {
         </form>
       )}
       {search !== undefined && <WorkspaceSearch key={search} open initialMode={search} search={props.search} openMatch={openSearchResult} onClose={() => { setSearch(undefined) }} t={t} />}
+    </div>
     </div>
   )
 }

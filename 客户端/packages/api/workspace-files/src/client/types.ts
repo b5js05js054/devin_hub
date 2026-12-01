@@ -21,6 +21,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 export interface WorkspaceFileParams {
   /** 1-based line to scroll into view; absent leaves the position alone. */
   readonly line?: number
+  /** 1-based UTF-16 column; omission reveals the start of the line. */
+  readonly column?: number
+  /** Optional 1-based selection endpoint line; the endpoint is exclusive. */
+  readonly endLine?: number
+  /** Optional 1-based UTF-16 selection endpoint column; the endpoint is exclusive. */
+  readonly endColumn?: number
 }
 
 declare module '@deepseek-ai/dsh-typert-protocol' {

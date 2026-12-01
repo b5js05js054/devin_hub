@@ -54,6 +54,21 @@
       - listitem:
         - button "Edit shortcut for Close current page or window"
         - text: Close current page or window Ctrl + Alt + W
+      - listitem:
+        - button "Edit shortcut for Close active tab"
+        - text: Close active tab Ctrl + Alt + Shift + W
+      - listitem:
+        - button "Edit shortcut for Open file by name"
+        - text: Open file by name Ctrl + Alt + Shift + P
+      - listitem:
+        - button "Edit shortcut for Save"
+        - text: Save Ctrl + Alt + S
+      - listitem:
+        - button "Edit shortcut for Search file contents"
+        - text: Search file contents Ctrl + Alt + Shift + F
+      - listitem:
+        - button "Edit shortcut for Reference selection in Agent draft"
+        - text: Reference selection in Agent draft Ctrl + Alt + L
   - region "Message input":
     - heading "Message input" [level=3]
     - list:

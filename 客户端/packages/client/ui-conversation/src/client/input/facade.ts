@@ -332,6 +332,17 @@ export class SessionInputShell implements SessionInput {
       || this.detachedDrafts.size > 0 || this.attachmentFlights.size > 0
   }
 
+  /**
+   * Append an exact plain-text snapshot after the document, preserving reference chips.
+   * @param text - complete text to append, already bounded by its caller.
+   * @returns false during admission or after disposal; never sends the draft.
+   */
+  appendText(text: string): boolean {
+    if (this.disposed || this.snapshot.phase === 'adjudicating' || this.snapshot.phase === 'submitting') return false
+    const end = this.projection.detectText.length
+    return this.draftEditor.replaceText({ start: end, end }, text)
+  }
+
   /** Append ordered attachment ids unless an admission transaction is locked. */
   addAttachments(ids: readonly DraftAttachmentId[]): boolean {
     if (this.snapshot.phase === 'adjudicating' || this.snapshot.phase === 'submitting') return false

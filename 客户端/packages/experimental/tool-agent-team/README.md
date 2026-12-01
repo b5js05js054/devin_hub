@@ -29,11 +29,11 @@ Mount this package over `@deepseek-ai/dsh-experimental-agent-team` to install th
 
 ### When to choose it
 
-Choose it when the model should create and coordinate teammates by itself rather than a human driving subagent controls. Avoid it when the legacy global subagent tools with the same names must stay available: the team tools replace them for team members, so a composition that wants both must disable the legacy definitions.
+Choose it when the model should create and coordinate teammates by itself rather than a human driving subagent controls. Team controls shadow legacy global controls only in Team member scopes. Ordinary delegation tools may coexist under distinct names; enabled consumers share one route-discovery definition per member scope.
 
 ### Smallest working example
 
-The smallest addition to an existing composition is the two-package fragment from the [agent-team README](../agent-team/README.md#smallest-working-setup): durable session storage, the team domain package, and this package. The plugin itself takes two optional settings:
+The smallest addition to an existing composition is the two-package fragment from the [agent-team README](../agent-team/README.md#smallest-working-setup): durable session storage, the team domain package, and this package. Configure teammate backends and optional child selections here:
 
 ```yaml
 - id: tool-agent-team
@@ -47,10 +47,22 @@ The smallest addition to an existing composition is the two-package fragment fro
 |---|---|---|
 | `freshProvider` | `spawn` | Provider that starts fresh teammates |
 | `forkProvider` | `fork` | Provider that starts fork teammates |
+| `interrupt` | `true` | Register the Lead-only interrupt tool and its guidance |
+| `modelSelectionSettings` | `false` | Reuse the ordinary subagent Host preference and durable Session route allowlist |
+| `agentOptions` | — | Fresh teammate LLM defaults; omitted values inherit compatible parent values |
+| `agentPreset` | — | Default independent preset for fresh teammates |
+| `allowedAgentPresets` | — | Non-empty allowed preset ids exposed as `agent_preset`; include the default when configured |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-experimental-tool-agent-team) is the exhaustive source for every accepted field and its JSDoc.
 
 Try it by asking the Lead model: "create a teammate named reviewer to check the diff, then send reviewer the change summary". The model calls the creation tool and then the messaging tool.
+
+<a id="child-model-and-preset-selection"></a>
+### Child model and preset selection
+
+`modelSelectionSettings: true` requires the same Host settings service as [ordinary subagents](../../subagent/tool-subagent/README.md#selecting-a-child-llm). A fresh root captures its exact provider/model allowlist once; children inherit that recorded policy, and historical Sessions without it stay fixed-route. Later Host preference edits do not change an existing recorded decision. Enabled Sessions expose `provider`, `model`, and `reasoning_effort` plus `list_subagent_models`. Provider and model must be supplied together. Calls enforce the allowlist and preflight the effective route and effort before reserving a teammate name; forcing hidden selection fields while disabled also rejects. Catalog membership remains advisory.
+
+Fresh teammates may use `agentOptions`, a configured `agentPreset`, or an allowed model-selected `agent_preset`. Preset references are validated before tool publication; selection cannot escape the configured allowlist. Fork teammates inherit the Lead's preset, reject explicit preset overrides, and do not apply fresh-only defaults. Model-selection policy and validation are shared with ordinary delegation through the subagent runtime, not through a second Team policy.
 
 ### What the model can do
 
@@ -65,7 +77,7 @@ Copy the `target` from `list_agents` into `send_message` or the task tools’ `o
 
 ### What success and failure look like
 
-`send_message` returns `{ "sent": true }` after inbox acceptance, without exposing the message ID. Success does not confirm recipient processing or a synchronous storage flush; send failures are reported as tool errors. `wait_agent` returns `noProgress` right away when no other member is running or provisioning, telling the caller to wake a teammate first; otherwise it waits for the next change and the caller re-reads state afterward. Task edits based on an outdated revision are rejected rather than overwriting newer work.
+`send_message` returns `{ "sent": true, "messageId": "<accepted inbox id>" }` using the domain service's actual target-inbox identity. It acknowledges acceptance, not reading, processing, task completion, or a synchronous storage flush; send failures are tool errors with no success receipt. Peer content retains its sender's `agent-message` source and is agent-authored input, not a human instruction or permission grant. `wait_agent` returns `noProgress` right away when no other member is running or provisioning, telling the caller to wake a teammate first; otherwise it waits for the next change and the caller re-reads state afterward. Task edits based on an outdated revision are rejected rather than overwriting newer work.
 
 -----
 
@@ -95,7 +107,7 @@ The [Agent Teams Agent Note](../../../.agents/notes/implemented/feature/2026-08-
 
 ### Policy and tools
 
-One `team:policy` section on the member scope states the shared coordination rules; the fixed text and the nine tool registrations are declared in [`src/index.ts`](src/index.ts). The nine tool schemas are registered in scopes recognized as Team members at publication. Scoped registrations with the same names as the legacy global continuable-subagent controls shadow those globals for team members only.
+One `team:policy` section on the member scope states the shared coordination rules; the fixed text and the nine tool registrations are declared in [`src/index.ts`](src/index.ts). The nine tool schemas are registered in scopes recognized as Team members at publication. Scoped registrations with the same names as the legacy global continuable-subagent controls shadow those globals for team members only. Shared selection helpers, the durable policy projection, and reference-counted discovery belong to the subagent runtime; ordinary and Team consumers may load in either order, and unloading either leaves discovery available until its final consumer releases it.
 
 ### Scoped registration and teardown
 
@@ -128,7 +140,7 @@ The shared policy covers the task board, file coordination, message delivery and
 
 #### Token effect
 
-Fixed policy and schema cost on every Team member request. Identity is part of the complete runtime-context snapshot. An unchanged retained snapshot adds no message; changed or removed context causes the loop to append a complete snapshot, including identity. Tool calls add compact JSON roster, task, wait, or receipt results. Peer content is retained by the Team domain in the target's history.
+Fixed policy and schema cost on every Team member request; enabled model or preset selection adds only its configured fields and discovery schemas. Identity is part of the complete runtime-context snapshot. An unchanged retained snapshot adds no message; changed or removed context causes the loop to append a complete snapshot, including identity. Tool calls add compact JSON roster, task, wait, or receipt results, including the accepted inbox `messageId`. Agent-authored peer content remains in the target's history without granting human authority.
 
 #### KV Cache effect
 

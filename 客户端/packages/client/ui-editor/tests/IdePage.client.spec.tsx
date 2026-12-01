@@ -9,9 +9,15 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { IdePage } from '../src/client/IdePage.tsx'
 import { createIdeStore } from '../src/client/store.ts'
 import { zh } from '../src/client/locales.ts'
+import type { CodeEditorProps } from '../src/client/CodeEditor.tsx'
 
 vi.mock('../src/client/CodeEditor.tsx', () => ({
-  CodeEditor: ({ path }: { path: string }) => <textarea aria-label={`editor ${path}`} />,
+  CodeEditor: ({ path, onSelection, reveal }: CodeEditorProps) => <textarea aria-label={`editor ${path}`} data-reveal={JSON.stringify(reveal)} onSelect={event => {
+    const input = event.currentTarget
+    onSelection?.(input.selectionStart === input.selectionEnd ? { kind: 'empty', path, line: 1, column: 1 } : {
+      kind: 'selected', path, startLine: 1, startColumn: input.selectionStart + 1, endLine: 1, endColumn: input.selectionEnd + 1, text: input.value.slice(input.selectionStart, input.selectionEnd),
+    })
+  }} />,
 }))
 
 const t = makeTranslate(zh)
@@ -24,7 +30,7 @@ const source = {
 function mount(overrides: Partial<ComponentProps<typeof IdePage>> = {}, root: string | null = 'C:/repo') {
   const store = createIdeStore().create()
   if (root !== null) {
-    store.actions.rooted(root)
+    store.actions.rooted(root, sessionId)
     store.actions.loaded(root, [{ name: 'a.ts', type: 'file' }, { name: 'src', type: 'directory' }, { name: 'z.ts', type: 'file' }], false)
     store.actions.loaded(`${root.replace(/[/\\]+$/, '')}/src`, [{ name: 'nested.ts', type: 'file' }], false)
   }
@@ -34,6 +40,9 @@ function mount(overrides: Partial<ComponentProps<typeof IdePage>> = {}, root: st
     closeAgent: vi.fn(),
     revealPath: vi.fn(async () => true),
     mentionFiles: vi.fn(() => true),
+    insertCodeReference: vi.fn(() => 'inserted'),
+    bindCommands: vi.fn(() => () => {}),
+    syncTabs: vi.fn(),
     createEntry: vi.fn(async () => true),
     renameEntry: vi.fn(async () => true),
     trashEntry: vi.fn(async () => true),
@@ -277,6 +286,21 @@ describe('IdePage file interaction', () => {
     expect(screen.getByText('将 a.ts 移到回收站？')).not.toBeNull()
   })
 
+  it('moves keyboard focus to a tab whose filename contains a quote', () => {
+    const { store } = mount({}, '/repo')
+    act(() => {
+      store.actions.opened('/repo/a.ts', 'a.ts')
+      store.actions.opened('/repo/quoted"file.ts', 'quoted"file.ts')
+      store.actions.activated('/repo/a.ts')
+    })
+    const first = screen.getByRole('tab', { name: /^a[.]ts/ })
+    const second = screen.getByRole('tab', { name: /^quoted"file[.]ts/ })
+    first.focus()
+    fireEvent.keyDown(first, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(second)
+    expect(second.getAttribute('aria-selected')).toBe('true')
+  })
+
   it('closes a tab with Delete and resizes panels with separator arrows', () => {
     const { store } = mount()
     act(() => {
@@ -421,9 +445,65 @@ describe('IdePage file interaction', () => {
     expect(props.reload).toHaveBeenCalledWith('C:/repo/a.ts')
   })
 
+  it('copies an unsaved selection to the currently selected Agent draft only on request', async () => {
+    const { store, props } = mount()
+    act(() => {
+      store.actions.opened('C:/repo/a.ts', 'a.ts')
+      store.actions.fileRead({ path: 'C:/repo/a.ts', name: 'a.ts', status: 'ready', baseline: 'disk', disk: 'disk', draft: 'unsaved selection', version: '1', diskVersion: '1', saving: false })
+      store.actions.agentAdded('selected-agent')
+    })
+    const input = await screen.findByRole('textbox', { name: 'editor C:/repo/a.ts' }) as HTMLTextAreaElement
+    fireEvent.click(screen.getByRole('button', { name: '引用选区到 Agent 草稿' }))
+    expect(screen.getByRole('status').textContent).toBe('请先选择代码；空选区不会引用整行或整文件。')
+    fireEvent.change(input, { target: { value: 'unsaved selection' } })
+    input.setSelectionRange(0, 7)
+    fireEvent.select(input)
+    expect(props.insertCodeReference).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '引用选区到 Agent 草稿' }))
+    expect(props.insertCodeReference).toHaveBeenCalledExactlyOnceWith('selected-agent', { path: 'C:/repo/a.ts', startLine: 1, startColumn: 1, endLine: 1, endColumn: 8, text: 'unsaved' })
+    expect(props.write).not.toHaveBeenCalled()
+    expect(screen.getByRole('status').textContent).toBe('已追加到 Agent 草稿，尚未发送。')
+  })
+
+  it('closes other tabs through the unsaved guard and reopens only their path', async () => {
+    const { store } = mount()
+    act(() => {
+      for (const name of ['a', 'b', 'c']) {
+        store.actions.opened(`C:/repo/${name}.ts`, `${name}.ts`)
+        store.actions.fileRead({ path: `C:/repo/${name}.ts`, name: `${name}.ts`, status: 'ready', baseline: name, disk: name, draft: name === 'b' ? 'dirty b' : name, version: '1', diskVersion: '1', saving: false })
+      }
+    })
+    fireEvent.click(screen.getByRole('button', { name: '标签操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '关闭其他标签' }))
+    expect(await screen.findByRole('dialog', { name: '关闭前保存更改？' })).not.toBeNull()
+    expect(store.getSnapshot().files['C:/repo/b.ts']?.draft).toBe('dirty b')
+    fireEvent.click(screen.getByRole('button', { name: '放弃改动' }))
+    await waitFor(() => { expect(store.getSnapshot().tabs).toEqual(['C:/repo/c.ts']) })
+    fireEvent.click(screen.getByRole('button', { name: '标签操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '重新打开关闭的标签' }))
+    expect(store.getSnapshot().files['C:/repo/b.ts']?.draft).toBe('')
+  })
+
+  it('steps review changes and restores focus without changing saved panel preferences', async () => {
+    const { store } = mount()
+    act(() => {
+      store.actions.opened('C:/repo/a.ts', 'a.ts')
+      store.actions.fileRead({ path: 'C:/repo/a.ts', name: 'a.ts', status: 'ready', baseline: 'a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk', disk: 'A\nb\nc\nd\ne\nf\ng\nh\ni\nj\nK', draft: 'A\nb\nc\nd\ne\nf\ng\nh\ni\nj\nK', version: '1', diskVersion: '1', saving: false })
+    })
+    await screen.findByRole('textbox', { name: 'editor C:/repo/a.ts' })
+    fireEvent.click(screen.getByRole('button', { name: '下一处改动' }))
+    expect(store.getSnapshot().reveal).toMatchObject({ path: 'C:/repo/a.ts', line: 11 })
+    fireEvent.click(screen.getByRole('button', { name: '上一处改动' }))
+    expect(store.getSnapshot().reveal).toMatchObject({ line: 1 })
+    const before = { filesWidth: store.getSnapshot().filesWidth, agentWidth: store.getSnapshot().agentWidth }
+    fireEvent.click(screen.getByRole('button', { name: '聚焦编辑器' }))
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'editor C:/repo/a.ts' }))
+    expect(store.getSnapshot()).toMatchObject(before)
+  })
+
   it('searches across the workspace and opens a content match', async () => {
     const { store, props } = mount()
-    fireEvent.keyDown(window, { key: 'p', ctrlKey: true })
+    fireEvent.click(screen.getByRole('button', { name: '搜索工作区' }))
     const input = await screen.findByRole('textbox', { name: '搜索工作区' })
     fireEvent.change(input, { target: { value: 'one' } })
     await waitFor(() => { expect(props.search).toHaveBeenCalledWith({ kind: 'files', query: 'one' }, expect.any(AbortSignal)) })

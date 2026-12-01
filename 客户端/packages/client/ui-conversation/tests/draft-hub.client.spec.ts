@@ -289,6 +289,55 @@ it('reconnects a replacement lexicon source on an explicit subscription refresh'
   expect(draft.references).toEqual(saved.references)
 })
 
+it('appends a bounded code snapshot to only the addressed draft, preserving chips until explicit submit', async () => {
+  const b = await fixture(saved)
+  const otherId = SessionId(`other-code-${randomUUID()}`)
+  await b.sessions.add({ id: otherId })
+  const other = b.sessions.retain(otherId)
+  onTestFinished(() => { other.release() })
+  await other.ready
+  const otherShell = b.hub.shellFor(other.binding)
+  otherShell.setDraft('another Agent draft')
+  await b.ctx.plugin(TriggerProvider, { controller: controller(() => createSnapshotStore(new Map())) }).await()
+  const sent: string[] = []
+  b.ctx.provide('conversation', {
+    sendSession: async (_session: unknown, text: string) => { sent.push(text); return { kind: 'success' as const } },
+  } as never)
+  const code = { path: '/repo/main.ts', startLine: 2, startColumn: 3, endLine: 3, endColumn: 8, text: 'const unsaved = 2\nreturn unsaved' }
+  expect(b.hub.insertCodeReference(b.id, code)).toBe('inserted')
+  expect(b.shell.draftSnapshot.text).toBe(`/saved ${mention}\n\n/repo/main.ts:2:3-3:8\n\`\`\`\nconst unsaved = 2\nreturn unsaved\n\`\`\`\n`)
+  expect(b.shell.draftSnapshot.references).toEqual(saved.references)
+  expect(otherShell.draftSnapshot.text).toBe('another Agent draft')
+  expect(sent).toEqual([])
+  b.shell.submit()
+  await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+  expect(sent[0]).toContain('const unsaved = 2\nreturn unsaved')
+  expect(sent[0]).toContain('/repo/main.ts:2:3-3:8')
+})
+
+it('refuses empty, oversized and unavailable code references without changing the draft', async () => {
+  const b = await fixture(saved)
+  const code = { path: '/repo/a.ts', startLine: 1, startColumn: 1, endLine: 1, endColumn: 2, text: '' }
+  expect(b.hub.insertCodeReference(b.id, code)).toBe('empty')
+  expect(b.hub.insertCodeReference(b.id, { ...code, text: '中'.repeat(12_000) })).toBe('too-large')
+  expect(b.hub.insertCodeReference(SessionId('absent'), { ...code, text: 'one' })).toBe('unavailable')
+  expect(b.shell.draftSnapshot).toEqual(saved)
+})
+
+it('keeps backticks in a code snapshot inside a longer fence and blocks insertion during adjudication', async () => {
+  const b = await fixture('/pending')
+  const code = { path: '/a.ts', startLine: 1, startColumn: 1, endLine: 1, endColumn: 4, text: '```' }
+  expect(b.hub.insertCodeReference(b.id, code)).toBe('inserted')
+  expect(b.shell.draftSnapshot.text).toContain('\n````\n```\n````\n')
+  const pending = Promise.withResolvers<'handled'>()
+  const triggers = controller(() => createSnapshotStore(new Map()))
+  triggers.adjudicate = () => pending.promise
+  await b.ctx.plugin(TriggerProvider, { controller: triggers }).await()
+  b.shell.submit()
+  expect(b.hub.insertCodeReference(b.id, { ...code, text: 'late' })).toBe('unavailable')
+  pending.resolve('handled')
+})
+
 it('unsubscribes the lexicon and refuses the old binding after Session disposal', async () => {
   const b = await fixture(saved)
   const source = catalog(['saved'])

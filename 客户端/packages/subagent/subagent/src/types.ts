@@ -12,7 +12,7 @@
 import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { ContentBlock, MessageId } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 
 /** Identifies one accepted subagent run across its lifecycle event pair. */
@@ -251,6 +251,18 @@ export interface SubagentStopReasonMap {
 /** The union over {@link SubagentStopReasonMap} — widens automatically as backends merge in variants. */
 export type SubagentStopReason = SubagentStopReasonMap[keyof SubagentStopReasonMap]
 
+/** Host-owned context available after child cleanup and before result delivery. */
+export interface SubagentResultInfo {
+  /** Provider recorded when the activation was admitted. */
+  readonly provider: string
+  /** Durable child identity. */
+  readonly id: SessionId
+  /** Exact direct parent authorizing the activation and scoped result listeners. */
+  readonly parent: Agent
+  /** Closed local Session, when the provider used an in-process child. */
+  readonly session: Session | undefined
+}
+
 /**
  * The terminal outcome of a subagent run, resolved by {@link SubagentRun.result}.
  */
@@ -272,10 +284,10 @@ export interface SubagentResult {
    */
   readonly structured?: unknown
   /**
-   * Provider-authored, non-assistant failure detail for a non-`completed`
-   * result. Providers keep this text free of tool inputs, file contents,
-   * environment values, credentials, and raw protocol payloads, and limit it
-   * to 4096 UTF-8 bytes. Consumers present it separately from {@link output}.
+   * Provider failure details or Host cleanup notes, including checkout outcomes
+   * for completed runs. Providers limit their failure detail to 4096 UTF-8 bytes.
+   * Diagnostics exclude tool inputs, file contents, environment values, credentials,
+   * and raw protocol payloads. Consumers present them separately from {@link output}.
    */
   readonly diagnostic?: string
   /** Why the run ended. A non-`completed` reason means `output` may be partial. */

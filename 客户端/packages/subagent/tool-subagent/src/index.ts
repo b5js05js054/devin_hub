@@ -12,9 +12,7 @@ import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import {
   assertSubagentMaxDepth,
@@ -31,16 +29,13 @@ import {
 } from './model-selection.ts'
 import type { DelegationModelRequest, ModelSelectionPolicy } from './model-selection.ts'
 import { registerListSubagentModels } from './list-models.ts'
-import { SubagentPresetSelection, type PresetSelectionConfig, type PresetSelectionRequest } from './preset-selection.ts'
+import { SubagentPresetSelection, type PresetSelectionRequest } from './preset-selection.ts'
+import type { PresetSelectionConfig } from '@deepseek-ai/dsh-subagent/internal'
 import type {} from './model-selection-settings.ts'
-import {
-  recordSubagentModelSelection,
-  subagentModelSelectionProjectionDefinition,
-  subagentModelSelectionPolicy,
-} from './model-selection-state.ts'
+import { captureSubagentModelSelection, ChildAgentOptionsSchema, subagentModelSelectionProjectionDefinition } from '@deepseek-ai/dsh-subagent/internal'
 
 export const name = 'tool-subagent'
-export const inject = ['tools', 'subagents', 'systemPrompt', 'sessionProjections']
+export const inject = ['tools', 'subagents', 'systemPrompt', 'sessionProjections', 'subagentModelDiscovery']
 
 // Definition identity keeps shared guidance scoped to the actual visible tools,
 // including scoped overrides and independently loaded tool registries.
@@ -81,18 +76,7 @@ export const Config: z<Config> = z.object({
   provider: z.string().required(),
   toolName: z.string().default('subagent'),
   modelSelectionSettings: z.boolean().default(false),
-  // Prevent Schemastery from materializing omitted agentOptions as `{}`.
-  agentOptions: z.object({
-    provider: z.string(),
-    model: z.string(),
-    reasoningEffort: z.string().min(1) as z<ReturnType<typeof ReasoningEffortId>>,
-    maxTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
-  }).default(undefined as unknown as {
-    provider: string
-    model: string
-    reasoningEffort: ReturnType<typeof ReasoningEffortId>
-    maxTokens: number
-  }),
+  agentOptions: ChildAgentOptionsSchema,
   agentPreset: z.string().min(1),
   allowedAgentPresets: (z.array(z.string().min(1)).min(1) as z<string[] | undefined>).default(undefined),
   maxDepth: z.union([z.natural().max(Number.MAX_SAFE_INTEGER), z.const('provider-managed' as const)]),
@@ -410,35 +394,8 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
       + '@deepseek-ai/dsh-tool-subagent/model-selection-settings in the Host scope',
     )
   }
-  const selectForSession = (target: Session): ModelSelectionPolicy | undefined => {
-    if (!modelSelectionCapable || settings === undefined) return undefined
-    const freshSession = target.firstLiveSeq === 0
-      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-      && target.eventAt(SessionSeq(0))?.type !== 'session/end-seed'
-    let allowedModels = subagentModelSelectionPolicy(ctx.sessionProjections, target)
-    if (allowedModels === undefined) {
-      const parentId = target.header.origin === 'subagent'
-        ? target.header.parentSession
-        : undefined
-      if (parentId !== undefined) {
-        const sessions = ctx.get('sessions')
-        if (sessions === undefined) {
-          throw new Error('tool-subagent: child model-selection inheritance requires the Session registry')
-        }
-        const parent = sessions.get(parentId)
-        allowedModels = parent === undefined
-          ? undefined
-          : subagentModelSelectionPolicy(ctx.sessionProjections, parent)
-      } else if (freshSession) {
-        const current = settings.current()
-        allowedModels = current.enabled ? current.allowedModels : undefined
-      }
-    }
-    if (allowedModels !== undefined) {
-      recordSubagentModelSelection(ctx.sessionProjections, target, allowedModels)
-    }
-    return allowedModels === undefined ? undefined : { routes: allowedModels }
-  }
+  const selectForSession = (target: Session): ModelSelectionPolicy | undefined =>
+    captureSubagentModelSelection(ctx, target, modelSelectionCapable ? settings : undefined)
 
   if (session !== undefined) {
     install(ctx, selectForSession(session))
@@ -451,7 +408,12 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
   const agents = ctx.get('agents')
   /* v8 ignore next -- shipped preset compositions always include the Agent registry. */
   if (agents === undefined) throw new Error('tool-subagent: standing `modelSelectionSettings` requires the Agent registry')
-  const scopedInstalls = new WeakMap<Agent, ReturnType<Context['inject']>>()
+  const scopedInstalls = new Map<Agent, ReturnType<Context['inject']>>()
+  ctx.effect(() => async () => {
+    const fibers = [...scopedInstalls.values()]
+    scopedInstalls.clear()
+    await Promise.all(fibers.map(fiber => fiber.dispose()))
+  }, 'tool-subagent.scopedInstalls()')
   const installing = new WeakSet<Agent>()
   const belongsToComposition = (candidate: Agent): boolean =>
     scopeChainOf(scopeOf(candidate.ctx)).includes(compositionScope)
@@ -465,7 +427,7 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
     let fiber: ReturnType<Context['inject']>
     try {
       const policy = selectForSession(candidate.session)
-      fiber = candidate.ctx.inject(['tools', 'subagents', 'systemPrompt'], async (runtimeCtx) => {
+      fiber = candidate.ctx.inject(['tools', 'subagents', 'systemPrompt', 'subagentModelDiscovery'], async (runtimeCtx) => {
         if (presets.configured) await presets.validate(ctx)
         install(runtimeCtx, policy)
       })

@@ -11,6 +11,29 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type SubagentRuntime from './index.ts'
 import type { SubagentDelivery } from './control-types.ts'
 
+export {
+  AllowedModelRouteSchema,
+  ChildAgentOptionsSchema,
+  assertAllowedModelRoutes,
+  assertAllowedModelSelection,
+  hasConfiguredLlmSelection,
+  hasDelegationModelRequest,
+  modelRouteKey,
+  preflightChildLlmRoute,
+  requestedAgentOptions,
+} from './model-selection.ts'
+export type { AllowedModelRoute, DelegationModelRequest, ModelSelectionPolicy } from './model-selection.ts'
+export { SubagentPresetSelection } from './preset-selection.ts'
+export type { PresetSelectionConfig, PresetSelectionRequest } from './preset-selection.ts'
+export {
+  captureSubagentModelSelection,
+  recordSubagentModelSelection,
+  subagentModelSelectionPolicy,
+  subagentModelSelectionProjectionDefinition,
+} from './model-selection-state.ts'
+export type { SubagentModelSelectionPreference, SubagentModelSelectionSettings } from './model-selection-state.ts'
+export { registerListSubagentModels, SubagentModelDiscovery } from './model-discovery.ts'
+
 /** Process-stable identity carried only by the standard adjacent-Agent messaging tool. */
 export const adjacentAgentSendMessageTool = Symbol.for('dsh.subagent.adjacentAgentSendMessageTool')
 
@@ -40,6 +63,9 @@ export function isAdjacentAgentSendMessageTool(definition: ToolDefinition | unde
  * @internal
  */
 export const deliverSubagentPrompt = Symbol.for('dsh.subagent.deliverPrompt')
+
+/** Host-only operation on an authorized continuable child, shared across package entries. */
+export const withContinuableChild = Symbol.for('dsh.subagent.withContinuableChild')
 
 /** Runtime face required by the host-only prompt adapters. */
 export interface HostPromptDeliverer {

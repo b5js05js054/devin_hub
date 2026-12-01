@@ -531,6 +531,42 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-shortcuts -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-editor -->
+<a id="deepseek-aidsh-client-ui-editor"></a>
+
+## `@deepseek-ai/dsh-client-ui-editor`
+
+- `inject`: `fs` · `subprocess` · `sandboxPolicy` · `sessions`
+- `source`: [`packages/client/ui-editor/src/index.ts:23`](../packages/client/ui-editor/src/index.ts)
+
+```ts config-catalog
+/** IDE Host configuration accepted by the Loader. */
+export type Config = HostConfig
+
+/** Resource bounds resolved by the owning function plugin before service registration. */
+export interface HostConfig {
+  /** Git executable in the shared filesystem/subprocess execution world. */
+  readonly gitExecutable: string
+  /** Whole Git call deadline, including lookup, policy and filesystem validation. */
+  readonly gitTimeoutMs: number
+  /** Managed subprocess termination grace. */
+  readonly gitGraceMs: number
+  /** Inclusive cap per captured Git output stream, without a spill file. */
+  readonly gitMaxOutputBytes: number
+  /** Largest number of status entries returned. */
+  readonly gitMaxEntries: number
+  /** Inclusive UTF-8 JSON byte cap on a complete status or diff result. */
+  readonly gitMaxResultBytes: number
+  /** Whole saved-file language query deadline. */
+  readonly languageTimeoutMs: number
+  /** Largest number of language locations or diagnostics returned. */
+  readonly languageMaxResults: number
+  /** Inclusive UTF-8 JSON byte cap on a complete language result. */
+  readonly languageMaxResultBytes: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-editor -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-plugin-manager -->
 <a id="deepseek-aidsh-client-ui-plugin-manager"></a>
 
@@ -841,7 +877,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-experimental-agent-team`
 
 - `inject`: `agents` · `sessions` · `sessionPersistence` · `sessionProjections` · `subagents`
-- `source`: [`packages/experimental/agent-team/src/types.ts:153`](../packages/experimental/agent-team/src/types.ts)
+- `source`: [`packages/experimental/agent-team/src/types.ts:154`](../packages/experimental/agent-team/src/types.ts)
 
 ```ts config-catalog
 /** Team-service deployment limits. */
@@ -1266,18 +1302,23 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-experimental-tool-agent-team`
 
-- `inject`: `agents` · `agentTeams` · `tools` · `systemPrompt`
-- `source`: [`packages/experimental/tool-agent-team/src/index.ts:17`](../packages/experimental/tool-agent-team/src/index.ts)
+- `inject`: `agents` · `agentTeams` · `tools` · `systemPrompt` · `subagents` · `sessionProjections` · `subagentModelDiscovery`
+- `refs`: [`AgentOptions`](subsystems/core.md) · `PresetSelectionConfig` (`@deepseek-ai/dsh-subagent/internal`)
+- `source`: [`packages/experimental/tool-agent-team/src/index.ts:32`](../packages/experimental/tool-agent-team/src/index.ts)
 
 ```ts config-catalog
 /** Tool routing configuration. */
-export interface Config {
+export interface Config extends PresetSelectionConfig {
   /** Register `interrupt_agent` and its policy guidance. Defaults to true; false leaves the domain API available. */
   readonly interrupt?: boolean
   /** Continuable-subagent provider used for fresh teammates. */
   readonly freshProvider?: string
   /** Continuable-subagent provider used for completed-prefix fork teammates. */
   readonly forkProvider?: string
+  /** Child LLM defaults for fresh teammates; omitted fields inherit compatible parent values. */
+  readonly agentOptions?: AgentOptions
+  /** Sample the same Host route-selection preference used by ordinary subagents for each Session. */
+  readonly modelSelectionSettings?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-tool-agent-team -->
@@ -1327,7 +1368,7 @@ export type PaidTranslationProvider = 'deepseek-account' | 'deepseek-official'
 ## `@deepseek-ai/dsh-experimental-worktree`
 
 - `inject`: `workingDirectory` · `fs` · `subprocess` · `sandbox` · `sandboxPolicy`
-- `source`: [`packages/experimental/worktree/src/index.ts:19`](../packages/experimental/worktree/src/index.ts)
+- `source`: [`packages/experimental/worktree/src/index.ts:20`](../packages/experimental/worktree/src/index.ts)
 
 ```ts config-catalog
 /** Worktree location, generated names, executables, and subprocess resource limits. */
@@ -1346,6 +1387,8 @@ export interface Config {
   graceMs?: number
   /** Maximum captured bytes per subprocess output stream. */
   maxOutputBytes?: number
+  /** Local subagent provider names whose new children use isolated worktrees; empty disables integration. */
+  subagentProviders?: string[]
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-worktree -->
@@ -3325,7 +3368,7 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 - `inject`: `workingDirectory`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/subagent/subagent/src/index.ts:186`](../packages/subagent/subagent/src/index.ts)
+- `source`: [`packages/subagent/subagent/src/index.ts:198`](../packages/subagent/subagent/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration for continuable subagent capacity. */
@@ -3803,26 +3846,26 @@ export type BrowserRestore = 'off' | 'session' | 'shared'
 ## `@deepseek-ai/dsh-tool-fs`
 
 - `inject`: `tools` · `fs` · `systemPrompt` · `workingDirectory`
-- `source`: [`packages/fs/tool-fs/src/index.ts:26`](../packages/fs/tool-fs/src/index.ts)
+- `source`: [`packages/fs/tool-fs/src/index.ts:28`](../packages/fs/tool-fs/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config (all optional — `Config` supplies the defaults). */
 export interface Config {
-  /** Register `read` and its guidance. Defaults to true. */
+  /** Register `read`, its guidance, and `notebook_read`. Defaults to true. */
   read?: boolean
   /** Register `read_image` while an attachment store is mounted. Defaults to true. */
   readImage?: boolean
   /** Register `write` and its guidance. Defaults to true. */
   write?: boolean
-  /** Register `edit` and its guidance. Defaults to true. */
+  /** Register `edit`, its guidance, and `notebook_edit`. Defaults to true. */
   edit?: boolean
-  /** Default and maximum number of lines returned by one `read` call. */
+  /** Default and maximum lines for `read`, or cells for `notebook_read`. */
   readLimit?: number
-  /** Maximum characters returned for a single line before truncation. */
+  /** Maximum characters per text line, or per notebook source and aggregate stored-output text. */
   readMaxLineLength?: number
-  /** Maximum bytes returned for the selected lines of one `read` call. */
+  /** Maximum selected text bytes, or complete notebook canonical/rendered/metadata result bytes. */
   readMaxBytes?: number
-  /** Files at or above this size stream instead of loading whole into memory. */
+  /** Text streaming threshold and inclusive notebook acquisition byte cap. */
   readStreamMinSize?: number
 }
 ```
@@ -4092,9 +4135,9 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-tool-subagent`
 
-- `inject`: `tools` · `subagents` · `systemPrompt` · `sessionProjections`
-- `refs`: [`AgentOptions`](subsystems/core.md)
-- `source`: [`packages/subagent/tool-subagent/src/index.ts:50`](../packages/subagent/tool-subagent/src/index.ts)
+- `inject`: `tools` · `subagents` · `systemPrompt` · `sessionProjections` · `subagentModelDiscovery`
+- `refs`: [`AgentOptions`](subsystems/core.md) · `PresetSelectionConfig` (`@deepseek-ai/dsh-subagent/internal`)
+- `source`: [`packages/subagent/tool-subagent/src/index.ts:45`](../packages/subagent/tool-subagent/src/index.ts)
 
 ```ts config-catalog
 /** Config: which registered provider this tool delegates to, plus child defaults. */
@@ -4126,14 +4169,6 @@ export interface Config extends PresetSelectionConfig {
    * the current Host subagent depth setting (default `1`) at each delegation.
    */
   maxDepth?: number | 'provider-managed'
-}
-
-/** Optional default and model-selectable preset ids for a spawn tool. */
-export interface PresetSelectionConfig {
-  /** Default independent preset; omission inherits the parent when the model makes no selection. */
-  agentPreset?: string
-  /** Non-empty allowlist exposing agent_preset to the model; omission disables model selection. */
-  allowedAgentPresets?: string[] | undefined
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-subagent -->

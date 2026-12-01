@@ -23,10 +23,9 @@
 // 件后**新 summon 即生效**、恢复文件即回滚到原值；档案在 summon 入口一次性快照，
 // 在途 summon/run 不被任何机制触碰（热改只影响新 summon，边界成立是构造性的）。
 //
-// 容错（对齐 expert-files.js S1④）：文件缺失 = 正常态（静默、零变化）；单条目/
-// 单字段非法 → stderr 告警 + 跳过该条目/字段（该专家退回无档案行为），绝不炸
-// summon 主流程。零第三方依赖。
-import { existsSync, readFileSync } from 'node:fs'
+// 文件缺失保留默认策略。普通召唤将解析告警升级为拒绝，避免损坏权限放宽；
+// 独立解析调用可注入告警处理。strictExpert 对导入专家额外合并两层权限。
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -89,6 +88,9 @@ export function parseExpertProfile(raw, warn = defaultWarn) {
   }
   if (raw.tools !== undefined) {
     if (isPlainObject(raw.tools)) {
+      for (const field of Object.keys(raw.tools)) {
+        if (field !== 'allow' && field !== 'deny') warn(`专家档案不支持 tools.${field}，请使用 allow 或 deny`)
+      }
       const tools = {}
       if (raw.tools.allow !== undefined) {
         const allow = nameList(raw.tools.allow)
@@ -125,7 +127,7 @@ export function parseExpertProfile(raw, warn = defaultWarn) {
 /** 单层档案文件读取：缺失 → undefined（正常态静默）；损坏/顶层形状非法 → null
  *  （告警后视同该层缺失）；合法 → { 专家名(trim): profile } 平面对象。 */
 function loadProfilesLayer(path, warn, strictExpert) {
-  if (typeof path !== 'string' || !path || (strictExpert === undefined && !existsSync(path))) return undefined
+  if (typeof path !== 'string' || !path) return undefined
   const report = strictExpert === undefined ? warn : message => { throw new Error(`${path}：${message}`) }
   let raw = null
   try {
@@ -148,7 +150,7 @@ function loadProfilesLayer(path, warn, strictExpert) {
   }
   const experts = raw.experts
   if (!isPlainObject(experts)) {
-    if (experts !== undefined) report(`专家档案文件 experts 键须为对象，整层按缺失处理：${path}`)
+    if (experts !== undefined || strictExpert === undefined) report(`专家档案文件 experts 键须为对象，整层按缺失处理：${path}`)
     return null
   }
   const out = Object.create(null)

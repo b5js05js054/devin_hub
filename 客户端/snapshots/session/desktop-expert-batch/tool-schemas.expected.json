@@ -1,0 +1,71 @@
+{
+  "initial": [
+    {
+      "name": "read",
+      "description": "Read a UTF-8 text file and return line-numbered content.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "Path to read, resolved by the filesystem backend."
+          },
+          "offset": {
+            "type": "number",
+            "description": "1-based first line to return. Defaults to 1."
+          },
+          "limit": {
+            "type": "number",
+            "description": "Maximum number of lines to return. Defaults to 2000."
+          }
+        },
+        "required": [
+          "file_path"
+        ]
+      }
+    },
+    {
+      "name": "summon_experts",
+      "description": "Delegate distinct tasks with { experts: [{ expert, task }] }. Up to 8 experts run with concurrency 4. Read each returned result, including failures alongside successful answers. If the receipt contains jobId, collect job_output after notification or use job_kill to cancel the team job. Report a safety interruption or refusal for the affected expert and stop its delegation.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "background": {
+            "type": "boolean",
+            "description": "Choose background job delivery. Omit to preserve native synchronous/PTC background behavior."
+          },
+          "experts": {
+            "type": "array",
+            "description": "The experts to summon, each with an expert name and its own task.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "expert": {
+                  "type": "string",
+                  "description": "Expert name to summon."
+                },
+                "task": {
+                  "type": "string",
+                  "description": "The complete, self-contained task for this expert."
+                },
+                "readOnly": {
+                  "type": "boolean",
+                  "description": "Declare this item read-only: it will not contend for the per-cwd write lock."
+                }
+              },
+              "required": [
+                "expert",
+                "task"
+              ]
+            }
+          }
+        },
+        "required": [
+          "experts"
+        ]
+      }
+    }
+  ],
+  "changes": []
+}

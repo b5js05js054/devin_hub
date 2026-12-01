@@ -12,6 +12,8 @@ The default destination is `<current checkout root>/.agents/worktrees/<name>`. `
 
 Leaving through `working_directory({ cd: path })` retains the checkout and branch. Cancellation or failure can also retain partial artifacts; the error identifies their location. The service aborts and drains pending operations on disposal. The [package README](../../packages/experimental/worktree/README.md) owns configuration and Git requirements.
 
+An opted-in local subagent owns a separate checkout. Its Session records the path, branch, base commit, and checkout state (`active`, `retained`, or `removed`). Cold resume verifies the recorded path, Git registration, and branch. A removed or replaced checkout requires starting a new child. See the [experimental record catalog](../experimental-persistence-catalog.md) and the [opt-in and cleanup rules](../../packages/experimental/worktree/README.md#use-this-package).
+
 ## Request and result
 
 The request selects only the new name and local revision. The result identifies the created checkout and exact commit; it does not change the Session's original project or write permissions.

@@ -4,6 +4,8 @@
  * @module @deepseek-ai/dsh-llm/error
  */
 
+import type { GenerateOptions } from './types.ts'
+
 /**
  * Base class for all harness errors. Carries a `code` (stable, programmatic —
  * e.g. `NO_ADAPTER`, `INVALID_ARGS`) distinct from the
@@ -21,8 +23,14 @@ export class HarnessError extends Error {
   }
 }
 
-/** Canonical provider-neutral code for a model request rejected because its context window was exceeded. */
+/** Recoverable provider rejection of the request history by context capacity or a session turn limit. */
 export const CONTEXT_WINDOW_EXCEEDED_CODE = 'CONTEXT_WINDOW_EXCEEDED'
+
+/** The provider rejected a compaction call because the session reached its turn limit. */
+export const SESSION_TURN_LIMIT_EXCEEDED_CODE = 'SESSION_TURN_LIMIT_EXCEEDED'
+
+/** Provider code indicating that the route owns compression and refuses a native summary call. */
+export const COMPACTION_REFUSED_CODE = 'dsh_compaction_refused'
 
 /** Canonical provider-neutral code for an exhausted account quota or balance. */
 export const QUOTA_EXCEEDED_CODE = 'QUOTA'
@@ -73,19 +81,57 @@ const EXCEEDS_MODEL_CONTEXT = new RegExp(
   'i',
 )
 
+const SESSION_TURN_LIMIT_CODE = 'session_turn_limit_exceeded'
+
+/** Read the provider code when an SDK retained only the HTTP error text. */
+function hasSerializedTurnLimit(detail: string): boolean {
+  if (!detail.includes(SESSION_TURN_LIMIT_CODE)) return false
+  const body = detail.trim().replace(/^(?:[^{}\d\r\n]*?\bHTTP\s+)?400\b\s*:?\s*/iu, '')
+  if (body === SESSION_TURN_LIMIT_CODE || body.startsWith(SESSION_TURN_LIMIT_CODE + ':')) return true
+  if (!body.startsWith('{')) return false
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch (_invalidJson) {
+    return false
+  }
+  if (typeof parsed !== 'object' || parsed === null) return false
+  const error = 'error' in parsed ? parsed.error : parsed
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === SESSION_TURN_LIMIT_CODE
+}
+
+type ProviderErrorFields = { code: unknown; status: number | undefined }
+
 /**
- * Recognize the context-overflow wording used by OpenAI-compatible providers
- * and library adapters. Adapters pass all available provider code, type, and
- * message text so both thrown and in-band delivery styles share one classifier.
- * @param detail - provider error code/type/message text joined into one string.
- * @returns true when the detail identifies a request exceeding the model context window.
+ * Classify a context rejection, preserving an explicit session turn limit for compaction calls.
+ * @param detail - error text used for context-capacity wording or SDK-serialized errors.
+ * @param purpose - auxiliary request kind, when set.
+ * @param providerError - decoded code and HTTP status when the adapter has the original response.
+ * @returns the provider-neutral failure code, or undefined for an unrelated rejection.
  */
-export function isContextWindowExceededError(detail: string): boolean {
-  return STRUCTURED_CONTEXT_OVERFLOW.test(detail)
+export function contextOverflowCode(
+  detail: string, purpose?: GenerateOptions['purpose'], providerError?: ProviderErrorFields,
+): typeof CONTEXT_WINDOW_EXCEEDED_CODE | typeof SESSION_TURN_LIMIT_EXCEEDED_CODE | undefined {
+  const turnLimit = providerError === undefined
+    ? hasSerializedTurnLimit(detail)
+    : (providerError.status === 400 || providerError.status === undefined) && providerError.code === SESSION_TURN_LIMIT_CODE
+  if (turnLimit) return purpose === 'compaction' ? SESSION_TURN_LIMIT_EXCEEDED_CODE : CONTEXT_WINDOW_EXCEEDED_CODE
+  const overflow = STRUCTURED_CONTEXT_OVERFLOW.test(detail)
     || /\b(?:maximum|max)(?:\s+(?:allowed|supported))?\s+context\s+(?:length|window)\b/i.test(detail)
     || TOO_LARGE_FOR_CONTEXT.test(detail)
     || /\b(?:input|prompt|request)\s+(?:is\s+)?too\s+(?:long|large)\s+for\s+(?:this|the)\s+model\b/i.test(detail)
     || EXCEEDS_MODEL_CONTEXT.test(detail)
+  return overflow ? CONTEXT_WINDOW_EXCEEDED_CODE : undefined
+}
+
+/**
+ * Recognize provider context-capacity failures and explicit session turn limits.
+ * @param detail - error text used for context-capacity wording or SDK-serialized errors.
+ * @param providerError - decoded code and HTTP status when the adapter has the original response.
+ * @returns whether the failure is eligible for context compaction.
+ */
+export function isContextWindowExceededError(detail: string, providerError?: ProviderErrorFields): boolean {
+  return contextOverflowCode(detail, undefined, providerError) !== undefined
 }
 
 /**

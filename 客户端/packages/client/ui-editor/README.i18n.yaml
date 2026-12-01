@@ -24,17 +24,23 @@
   en: 129ae8264b633c76
   zh: f70f3db960a4b422
 /deepseek-ai-dsh-client-ui-editor/use-this-package/search-and-quick-open:
-  en: 1a11a25618f3deea
-  zh: be07d6b6fa9e4dfa
+  en: 45947d9eae38dd7d
+  zh: ae0b59b825424666
 /deepseek-ai-dsh-client-ui-editor/use-this-package/keyboard:
-  en: ed38512a7ab2967a
-  zh: 9440211a0d830e5a
+  en: c3662db7b35a62b9
+  zh: f67c176aa8079577
+/deepseek-ai-dsh-client-ui-editor/use-this-package/selection-references-and-navigation:
+  en: d89cdb7d81cc3cd7
+  zh: f4c1bd476cf1855e
 /deepseek-ai-dsh-client-ui-editor/use-this-package/review-the-agent-s-edits:
-  en: 30a86f9bd2d97e3f
-  zh: d47e9a518ecc7ba7
+  en: 0973f83f84b2a663
+  zh: da4d5074848ab4e2
+/deepseek-ai-dsh-client-ui-editor/use-this-package/git-and-language-tools:
+  en: 08d4a4b25b0fb1f2
+  zh: 7789e24f3a84efcd
 /deepseek-ai-dsh-client-ui-editor/use-this-package/layout-and-conversation:
-  en: 407a7531100c11f8
-  zh: b711393c0dffb616
+  en: 53e1727caccc1ea1
+  zh: fd86e64911a017ad
 /deepseek-ai-dsh-client-ui-editor/use-this-package/terminal:
   en: dfbcb1b5938cf0e2
   zh: fcdee9d413370f8e
@@ -45,8 +51,8 @@
   en: 0f6f55e42fc3f8a8
   zh: 583e7e7adf7035cf
 /deepseek-ai-dsh-client-ui-editor/understand-the-implementation/state-and-i-o:
-  en: d399cee19ad82259
-  zh: cf38104d27b684f9
+  en: d9678b29ff76ccb1
+  zh: 54bd0781fcfbe717
 /deepseek-ai-dsh-client-ui-editor/understand-the-implementation/review:
   en: 8942eb39be55257e
   zh: ac1e65d0ad8f90b4
@@ -60,14 +66,14 @@
   en: f6922e02df9c9525
   zh: 2a31b0850fefc0d5
 /deepseek-ai-dsh-client-ui-editor/model-experience:
-  en: cfcdc4616737ec0d
-  zh: 6e1b22138074b4b0
+  en: c2e969cfce07b859
+  zh: 10b975521347c007
 /deepseek-ai-dsh-client-ui-editor/model-experience/kv-cache-effect:
-  en: ca75c51c89c2c9b0
-  zh: 2064958b0754647e
+  en: 49431d2913544082
+  zh: 0f4621454a99c98c
 /deepseek-ai-dsh-client-ui-editor/known-limitations-and-deferred-work:
-  en: 28084a38befc15d5
-  zh: 0cbf308e9c090d88
+  en: f84c81e495184c3e
+  zh: 1c4e50500d9e49c1
 /deepseek-ai-dsh-client-ui-editor/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

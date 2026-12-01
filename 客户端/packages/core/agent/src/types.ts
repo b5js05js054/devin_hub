@@ -4,12 +4,25 @@
  * @module @deepseek-ai/dsh-agent/types
  */
 
+import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm/brand'
 import type { UserMessage } from '@deepseek-ai/dsh-llm/types'
 // Type-only: the Workspace registry's archive-admission family map this registry merges `turn` into.
 import type {} from '@deepseek-ai/dsh-workspace/types'
 import type { OptionalSessionSeq, SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { TypertContext, TypertLookup } from '@deepseek-ai/dsh-typert-protocol'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+
+/** Merge-extensible agent creation options. Persona belongs to system-prompt sections. */
+export interface AgentOptions {
+  /** Provider route (must have a registered adapter at call time). */
+  provider?: string
+  /** Model id interpreted by the selected provider adapter. */
+  model?: string
+  /** Adapter-owned reasoning effort for the selected provider/model route. */
+  reasoningEffort?: ReasoningEffortId
+  /** Maximum output tokens for each conversation-model request. */
+  maxTokens?: number
+}
 
 /** Public live-agent handle; the runtime face augments its live capabilities. */
 export interface Agent {

@@ -5,5 +5,19 @@
     "outDir": "lib/types",
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
-  "files": ["src/index.ts"]
+  "files": ["src/index.ts"],
+  "include": ["src/host/**/*.ts"],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../api/workspace-files/tsconfig.host.json" },
+    { "path": "../../fs/fs" },
+    { "path": "../../lsp/lsp" },
+    { "path": "../../sandbox/sandbox" },
+    { "path": "../../sandbox/sandbox-policy" },
+    { "path": "../../core/session" },
+    { "path": "../../subprocess/subprocess" },
+    { "path": "../../util/timeout" },
+    { "path": "../../typert/protocol" }
+  ]
 }

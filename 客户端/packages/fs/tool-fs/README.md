@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use `dsh-tool-fs` to let a model read UTF-8 files with line numbers, read supported images, create or atomically replace files, apply literal edits, and edit Jupyter notebook cells. Add `dsh-fs-observation-policy` to require a prior read. Notebook mutations also check the version used to prepare the cell edit. Image reads require durable attachment storage and an image-capable routed model. Choose the sibling discovery package for glob or grep searches.
+Use `dsh-tool-fs` to let a model read UTF-8 files with line numbers, read supported images, create or atomically replace files, apply literal edits, and read or edit Jupyter notebook cells. Add `dsh-fs-observation-policy` to require a prior read. Notebook mutations also check the version used to prepare the cell edit. Image reads require durable attachment storage and an image-capable routed model. Choose the sibling discovery package for glob or grep searches.
 
 ## Table of Contents
 
@@ -46,9 +46,12 @@ Without the policy plugin, `write` and literal `edit` use the bare provider with
 | Tool | Arguments | Behavior |
 |---|---|---|
 | `read` | `file_path`, `offset?`, `limit?` | Line-numbered UTF-8 content with a pagination footer; `offset` is 1-based and `limit` defaults to and caps at the configured `readLimit` |
+| `notebook_read` | `file_path`, `offset?`, `limit?` | Bounded historical cell source and text/error outputs; zero-based `offset`, default/maximum cells from `readLimit`; never executes cells |
 | `read_image` | `file_path` | Reads and persists a PNG/JPEG/WebP/GIF source; an extension-less path (normalized attachment object paths included) is identified from its file signature; normalization can downscale it before the next model request, so the model need not create a thumbnail first |
 | `write` | `file_path`, `content` | Creates or fully replaces a file; with the policy plugin, overwriting requires a prior `read` at the unchanged version, creating does not |
 | `edit` | `file_path`, `old_string`, `new_string`, `replace_all?` | Literal replacement requiring a unique match unless `replace_all` is true; with the policy plugin, requires a prior `read` and an unchanged file |
+
+`notebook_read` returns each cell's index, optional ID, type, source, and stored code execution count, plus stdout/stderr, plain-text results, and error text. Stored outputs may be stale; reading never executes cells. Rich data is represented only by MIME type and encoded byte count; notebook metadata and base64 are not returned. Source and aggregate output text each use `readMaxLineLength`; `readMaxBytes` includes canonical JSON, rendered content, metadata, and wrappers. Oversized content is truncated with flags and a cell continuation offset; a budget too small for a minimal cell fails with `FS_TOO_LARGE`. The complete file must fit `readStreamMinSize`, even when provider size is unknown. Strict v4 JSON, cell identities, UTF-8, and code output fields are validated before a successful observation; a version change during reading fails stale. A successful bounded page can authorize `notebook_edit` at that version.
 
 `notebook_edit` takes `file_path`, `edit_mode` (`insert`, `replace`, `delete`), and exactly one of `cell_id` or zero-based `cell_index`. Insert before an existing cell or append at the cell count. Insert requires `cell_type` (`code` or `markdown`) and `new_source`. Replace takes `new_source` and defaults to the existing type. Delete takes only the path, mode, and selector. The result identifies the affected cell and its index at the time of the edit.
 
@@ -64,14 +67,14 @@ All keys are optional. The `read`, `readImage`, `write`, and `edit` switches def
 
 | Key | Default | Meaning |
 |---|---|---|
-| `read` | `true` | Register `read` and its guidance |
+| `read` | `true` | Register `read`, its guidance, and `notebook_read` |
 | `readImage` | `true` | Register `read_image` while an attachment store is mounted |
 | `write` | `true` | Register `write` and its guidance |
 | `edit` | `true` | Register `edit`, its guidance, and `notebook_edit` |
-| `readLimit` | `2000` | Default and maximum lines returned by one `read` call |
-| `readMaxLineLength` | `2000` | Characters kept per line before truncation |
-| `readMaxBytes` | `51200` | Byte cap on one `read` call's selected lines; overflow ends the window with a capped footer |
-| `readStreamMinSize` | `10485760` | Files at or above this size (or of unknown size) stream instead of loading whole into memory |
+| `readLimit` | `2000` | Default and maximum lines for `read`, or cells for `notebook_read` |
+| `readMaxLineLength` | `2000` | Characters kept per text line, or per notebook source and aggregate output text |
+| `readMaxBytes` | `51200` | Selected text-line byte cap, or complete notebook canonical/rendered/metadata result cap |
+| `readStreamMinSize` | `10485760` | Text streaming threshold; inclusive notebook acquisition byte cap |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-fs) is the exhaustive source for every accepted field and its JSDoc.
 
@@ -79,7 +82,7 @@ With `fs-observation-policy` mounted and `read` disabled, `write` can still crea
 
 ### Policy and sandbox behavior
 
-Path authorization for `read` and `read_image` belongs entirely to `ctx.fs`; media-type declarations and file signatures only decide whether `read_image` accepts the bytes returned by that backend.
+Path authorization for `read`, `notebook_read`, and `read_image` belongs entirely to `ctx.fs`; explicit denial of `read` also denies `notebook_read`. Media-type declarations and file signatures only decide whether `read_image` accepts the bytes returned by that backend.
 
 With the policy plugin mounted, `write`, `edit`, and `notebook_edit` obtain their guard from the `fs/*` intent slots, so an unread target or a stale observation fails with `FS_NOT_OBSERVED` or `FS_STALE_VERSION` and a recovery instruction. Under a confining backend (`fs-sandbox`), all three additionally advertise `sandbox_permissions` and `justification`; a denied mutation returns the `[sandbox: file access denied under <mode> mode]` marker with the same-turn escalation hint, and an approved retry may stamp a strictly wider mode for that one call. The justification asks the model to use the language of the current user request.
 
@@ -112,6 +115,7 @@ The tools are the executor; policy is an event gate. The tools inject no policy 
 | [`src/read-image.ts`](src/read-image.ts) | `read_image` executor: route and media-type gates, bounded bytes, attachment save |
 | [`src/write.ts`](src/write.ts) | `write` executor: intent waterfall, atomic write, observation |
 | [`src/edit.ts`](src/edit.ts) | `edit` executor: intent waterfall, literal edit, observation |
+| [`src/notebook-read.ts`](src/notebook-read.ts), [`src/notebook-read-output.ts`](src/notebook-read-output.ts) | Bounded cell reads, stored-output validation, version checks, rendering and complete-result cap |
 | [`src/notebook-edit.ts`](src/notebook-edit.ts), [`src/notebook.ts`](src/notebook.ts) | Notebook tool registration, guarded mutation, and edits at JSON source positions |
 | [`src/read-render.ts`](src/read-render.ts) | Cordis-free windowing and envelope formatting |
 | [`src/sandbox.ts`](src/sandbox.ts) | Per-session policy resolution and sandbox denial messages for file mutations |
@@ -124,7 +128,7 @@ Each tool resolves the path against the calling session’s cwd. `read` and `rea
 
 ### Observation and concurrency
 
-`fs/observed` fires after the operation succeeded via a plain `ctx.emit`; a listener is contractually a synchronous, side-effect-only recorder, so async or fallible observation does not belong on this event. `read` opts into concurrent scheduling because its only mutation is the synchronous version recorder; recorder races fail closed when a later mutation rechecks the version under its target lock. Mutation tools remain exclusive.
+`fs/observed` fires after the operation succeeded via a plain `ctx.emit`; a listener is contractually a synchronous, side-effect-only recorder, so async or fallible observation does not belong on this event. `read` and `notebook_read` opt into concurrent scheduling because its only mutation is the synchronous version recorder; recorder races fail closed when a later mutation rechecks the version under its target lock. Mutation tools remain exclusive. `notebook_read` additionally compares provider versions before and after acquisition, parsing, and output budgeting; only an unchanged successful result emits its observation.
 
 </details>
 
@@ -221,6 +225,20 @@ The image is billed on every later request until compaction. Each call is indepe
 
 Append-only; newly visible content follows the reusable request prefix and does not invalidate existing KV-cache entries.
 
+### Notebook read result
+
+#### What the model sees
+
+`notebook_read` returns the path, a zero-based cell window, cell identities, source, stored execution counts, and historical outputs. It states `Historical notebook contents; cells were not executed. Stored outputs may be stale.` Truncation markers distinguish shortened source/output text or omitted outputs; `Continue with offset=<next>.` identifies the next cell. The same bounded window is retained as replayable result metadata. Rich media is described without image blocks or encoded data.
+
+#### Token effect
+
+`readLimit`, `readMaxLineLength`, and the complete-result `readMaxBytes` bound each success. Stored history is resent until compaction; `readStreamMinSize` separately bounds acquired notebook bytes.
+
+#### KV Cache effect
+
+Append-only; newly visible content follows the reusable request prefix.
+
 ### Write and edit results
 
 #### What the model sees
@@ -262,6 +280,7 @@ These limits define when the tool suite is a poor fit or needs special operation
 - **Object paths re-enter source admission** — `read_image` on a normalized attachment object re-admits its bytes as a new source, so a deployment whose `maxImageBytes`/`maxMessageImageBytes` sit below the normalized-image byte budget can refuse an object path that `ctx.attachments.readImage` still serves; shipped defaults keep the normalized budget (4 MiB) far under the source caps (20 MiB).
 - **Inline image preview rides the UI composition** — the tool-result card renders the image through the browser's `tool.call.images` slot, which the attachment presentation plugin fills; a UI without that plugin shows the result's envelope text instead.
 - **No attachment-region tool** — an agent may crop an image through another available tool when it has a filesystem path; a pasted or dragged image without a path cannot be re-read at higher resolution.
+- **Historical notebook contents only** — `notebook_read` neither executes cells nor verifies that outputs match source. It requires the whole v4 JSON file within the acquisition cap; output cell pagination cannot read a larger file. Embedded images and rich formats are summaries, not native attachments. Truncated text within one cell has no character-offset continuation.
 - **No timeout surface** — `read`/`write`/`edit` take no timeout argument and declare no timeout budget; cancellation rides `exec.signal` only ([provider rationale](../README.md)).
 
 <a id="dev-note"></a>

@@ -5,7 +5,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { CommandDefinitionId } from '@deepseek-ai/dsh-commands/brand'
-import { ManualCompactionError } from '@deepseek-ai/dsh-compaction'
+import { isCompactionRefused, ManualCompactionError } from '@deepseek-ai/dsh-compaction'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 
 export const name = 'command-compact'
@@ -35,7 +35,15 @@ function expectedFailure(error: ManualCompactionError): CommandResult {
         kind: 'error',
         text: 'The history selected for compaction changed before it could be replaced. The attempt is recorded in the session log.',
       }
+    case 'session-turn-limit':
+      return { kind: 'error', text: error.message }
     case 'summary':
+      if (isCompactionRefused(error.cause)) {
+        return {
+          kind: 'error',
+          text: 'The current summary route manages context compression. To create a local checkpoint, select a route that supports native compaction.',
+        }
+      }
       return {
         kind: 'error',
         text: 'Compaction could not produce a useful summary. The attempt is recorded in the session log.',

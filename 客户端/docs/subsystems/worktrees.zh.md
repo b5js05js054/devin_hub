@@ -12,6 +12,8 @@
 
 通过 `working_directory({ cd: path })` 离开时，会保留检出目录与分支。取消或失败也可能留下部分产物；错误会指出它们的位置。服务销毁时会中止待完成操作并等待它们结束。[包 README](../../packages/experimental/worktree/README.zh.md)拥有配置与 Git 要求。
 
+启用隔离的本地 subagent 拥有独立的检出目录。它的 Session 记录路径、分支、基线提交和检出状态（`active`、`retained` 或 `removed`）。冷恢复时，服务核对记录的路径、Git 注册信息和分支。如果检出目录已被移除或替换，就需要启动新的 subagent。参见[实验性记录目录](../experimental-persistence-catalog.zh.md)和[启用隔离与清理规则](../../packages/experimental/worktree/README.zh.md#use-this-package)。
+
 ## 请求与结果
 
 请求只选择新名称与本地版本。结果标识创建的检出目录与确切提交；它不会改变 Session 的原始项目或写权限。

@@ -9,8 +9,8 @@
   en: 6cc2cd9ced70bb09
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: e827f57a78d256d3
-  zh: bc2483269bd872e9
+  en: f100240c32e7fd77
+  zh: 33a1601b160c50f6
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
@@ -134,6 +134,9 @@
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs/notebook-edit:
   en: d0799cb2a36b1867
   zh: a647ad23cb4d3eb1
+/tool-schema-catalog/deepseek-ai-dsh-tool-fs/notebook-read:
+  en: 5093ebdd6cc8bcd1
+  zh: 4c63f7d94408966b
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs/read:
   en: 94bfc5b03c63baef
   zh: 339338a0e74696c3
@@ -240,11 +243,11 @@
   en: 841abe0dd5913ea7
   zh: 841abe0dd5913ea7
 /tool-schema-catalog/deepseek-ai-dsh-tool-subagent/list-subagent-models:
-  en: c89084b31ffccbce
-  zh: d7b3b7000f2d2be9
+  en: 3d899d39bb35b932
+  zh: e1bc81807e266ce3
 /tool-schema-catalog/deepseek-ai-dsh-tool-subagent/subagent:
-  en: 9270966e03a2a62b
-  zh: 0544ac614aed3144
+  en: d19d891bce3c68fc
+  zh: f63867ff63c27c6a
 /tool-schema-catalog/deepseek-ai-dsh-tool-subagent-control:
   en: ab82e130c3413f04
   zh: ab82e130c3413f04
@@ -279,8 +282,8 @@
   en: 18c1496f938d07f0
   zh: 82aba5290ef217da
 /tool-schema-catalog/deepseek-ai-dsh-experimental-tool-agent-team/send-message:
-  en: ec50e6a0b86aecc6
-  zh: 29c8728536a5adf1
+  en: 33404ddbd009ef82
+  zh: 9aa239f94a0be701
 /tool-schema-catalog/deepseek-ai-dsh-experimental-tool-agent-team/spawn-teammate:
   en: 02d6cc746e234b99
   zh: 49bc60ac098bca48
@@ -297,8 +300,8 @@
   en: 2eac7360ba68b1bd
   zh: b5d676bf288c245e
 /tool-schema-catalog/deepseek-ai-dsh-experimental-tool-agent-team/wait-agent:
-  en: b0d8cf14e31a9e4e
-  zh: 5daaa6aa4a9230a3
+  en: a5d79bf13d582989
+  zh: 13a48948efcdaee7
 /tool-schema-catalog/deepseek-ai-dsh-tool-todo:
   en: dea62d26fb18ff68
   zh: dea62d26fb18ff68

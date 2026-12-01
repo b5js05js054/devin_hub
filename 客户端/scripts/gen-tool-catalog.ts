@@ -13,8 +13,9 @@ import LlmRuntime from '@deepseek-ai/dsh-llm'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createScope } from '@deepseek-ai/dsh-scope'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SqliteSessionQueryEngine from '@deepseek-ai/dsh-session-query-sqlite'
 import GoalService from '@deepseek-ai/dsh-goal'
@@ -37,6 +38,8 @@ import * as WebSearchExa from '@deepseek-ai/dsh-web-search-exa'
 import * as WebFetchLocal from '@deepseek-ai/dsh-web-fetch-http'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type { SubagentProvider } from '@deepseek-ai/dsh-subagent'
+import { registerListSubagentModels } from '@deepseek-ai/dsh-subagent/internal'
+import * as SubagentSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import * as ToolSubagentControl from '@deepseek-ai/dsh-tool-subagent-control'
 import * as ToolSubagentListAgents from '@deepseek-ai/dsh-tool-subagent-control/list-agents'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
@@ -66,7 +69,7 @@ import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import BrowserUseRegistry from '@deepseek-ai/dsh-browser-use'
 import * as ToolBrowser from '@deepseek-ai/dsh-tool-browser'
 import * as StagehandBrowserTools from '@deepseek-ai/dsh-experimental-browser-use-stagehand-native'
-import type TeamService from '@deepseek-ai/dsh-experimental-agent-team'
+import TeamService from '@deepseek-ai/dsh-experimental-agent-team'
 import * as ToolTeam from '@deepseek-ai/dsh-experimental-tool-agent-team'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
 import type PluginManager from '@deepseek-ai/dsh-plugin-manager'
@@ -76,7 +79,6 @@ import * as PluginMarketTools from '@deepseek-ai/dsh-plugin-market/tools'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import McpResources from '@deepseek-ai/dsh-mcp-resources'
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
-import { registerListSubagentModels } from '../packages/subagent/tool-subagent/src/list-models.ts'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
 import WorkflowEngine from '@deepseek-ai/dsh-workflow'
 import type { WorkflowRun, WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
@@ -538,21 +540,26 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@deepseek-ai/dsh-tool-subagent',
     dir: 'tool-subagent',
     source: {
-      list_subagent_models: 'packages/subagent/tool-subagent/src/list-models.ts',
+      list_subagent_models: 'packages/subagent/subagent/src/list-models.ts',
       subagent: 'packages/subagent/tool-subagent/src/index.ts',
     },
-    requires: ['ctx.tools', 'ctx.subagents', 'ctx.systemPrompt', 'ctx.llm for model discovery and selected-route validation'],
+    requires: [...ToolSubagent.inject.map(key => `ctx.${key}`), 'ctx.llm for model discovery and selected-route validation'],
     writes: ['tool/call', 'tool/result', 'child session events through the chosen provider'],
     shippedNames: ['subagent', 'subagent_fork'],
     async mount(ctx) {
       await ctx.plugin(SubagentRuntime)
       await ctx.plugin(LlmRuntime)
-      registerCatalogSubagentProvider(ctx, 'mock')
-      await ctx.plugin(ToolSubagent, { provider: 'mock' })
-      registerListSubagentModels(ctx, { routes: [{ provider: 'mock', model: 'mock' }] })
+      await ctx.plugin(SubagentSpawn)
+      await ctx.plugin(ToolSubagent, { provider: 'spawn' })
+      // Include the enabled Session's discovery companion alongside the default delegation schema.
+      registerListSubagentModels(ctx, { routes: [{ provider: 'catalog', model: 'catalog' }] })
     },
     note:
-      'The registered delegation name is the load-time `toolName` config (default `subagent`); the default schema above has model selection off, while the discovery schema is shown as the fixed companion available in an enabled Session. Web presets sample the Plugins preference for each new top-level Session and preserve that decision for its child Sessions; `subagent_fork` remains fixed-route. Each instance selects its backend through `provider` and reads model-selection settings through `modelSelectionSettings`. Every delegation returns a child id promptly; local children accept follow-ups, while external backends report their single execution automatically.',
+      '`toolName` defaults to `subagent`. The catalog shows the `spawn` backend with model selection off. '
+      + 'Web presets use `modelSelectionSettings` to sample the Host preference for each new top-level Session. Child Sessions inherit that decision. '
+      + 'An enabled Session adds `provider`, `model`, and `reasoning_effort` to the delegation tool and exposes the shared `list_subagent_models`. '
+      + 'The shipped `subagent_fork` uses a fixed route. On spawn, `allowedAgentPresets` adds `agent_preset`. '
+      + 'Each instance selects its backend through `provider`. Delegation returns a child id promptly. Local children accept follow-ups, and external backends report their single execution automatically.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-subagent-control',
@@ -592,39 +599,26 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@deepseek-ai/dsh-experimental-tool-agent-team',
     dir: 'tool-agent-team',
     source: 'packages/experimental/tool-agent-team/src/index.ts',
-    requires: ['ctx.tools', 'ctx.systemPrompt', 'ctx.agentTeams', 'an exact live Team member Agent'],
+    requires: [...ToolTeam.inject.map(key => `ctx.${key}`), 'an exact live Team member Agent', 'ctx.llm for model discovery and selected-route validation'],
     writes: ['tool/call', 'team/member', 'team/task', 'agent/inbox/spliced', 'user/message on inbox claim', 'tool/result'],
     async mount(ctx) {
       await ctx.plugin(AgentRegistry)
       await ctx.plugin(SessionStore)
-      const session = ctx.sessions.create(SessionId('tool-catalog-team-lead'))
-      let agent!: Agent
-      const membership = {
-        get root() { return agent },
-        id: session.id,
-        role: 'lead' as const,
-        name: 'lead',
-      }
-      ctx.provide('agentTeams', {
-        tryMembership: (candidate: Agent) => candidate === agent ? membership : undefined,
-        membership: () => membership,
-      } as unknown as TeamService)
-      await ctx.plugin(Object.assign(async (inner: Context) => {
-        agent = {
-          id: session.id,
-          session,
-          options: {},
-          status: 'idle',
-        } as unknown as Agent
-        Object.assign(agent, { ctx: createScope(inner, agent).ctx })
-        await inner.agents.register(agent)
-      }, { inject: ['tools', 'systemPrompt', 'agents', 'agentTeams'] }))
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(SubagentRuntime)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      // Create the idle Lead before mounting Team storage so its Session stays in memory.
+      const lead = await ctx.agentLoop.create(SessionId('tool-catalog-team-lead'))
+      await ctx.plugin(JsonlSessionPersistence, { root: resolve(root, '.tmp/tool-catalog/sessions') })
+      await ctx.plugin(TeamService)
       await ctx.plugin(ToolTeam)
-      catalogChildScopes.set(ctx, agent)
+      catalogChildScopes.set(ctx, lead)
     },
     scope: ctx => catalogChildScopes.get(ctx) as Agent,
     note:
-      'The tools are scoped to the Lead, formal teammates, and local subagents in each enabled Team tree. The shipped dsh-base bundle keeps the package disabled; the documented Agent Teams profile patch enables it while disabling the legacy continuable-child control names.',
+      'The opt-in Agent Teams profile patch installs these tools for the Lead, formal teammates, and local subagents and disables the base profile’s ordinary delegation and control tools. '
+      + 'Enabling model selection for a Session adds `provider`, `model`, and `reasoning_effort` to `spawn_teammate` and exposes the shared `list_subagent_models` tool. '
+      + '`allowedAgentPresets` exposes `agent_preset` for fresh teammates. Forks inherit the Lead preset.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-todo',

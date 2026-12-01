@@ -1593,6 +1593,11 @@
     },
     {
       "doc": "docs/subsystems/subagent.md",
+      "symbol": "ModelSelectionPolicy",
+      "source": "packages/subagent/subagent/src/model-selection.ts"
+    },
+    {
+      "doc": "docs/subsystems/subagent.md",
       "symbol": "AgentMessageSource",
       "source": "packages/subagent/subagent/src/continuation-messages.ts"
     },
@@ -1619,6 +1624,11 @@
     {
       "doc": "docs/subsystems/subagent.md",
       "symbol": "ContinuableCreateSpec",
+      "source": "packages/subagent/subagent/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/subagent.md",
+      "symbol": "SubagentResultInfo",
       "source": "packages/subagent/subagent/src/types.ts"
     },
     {
@@ -2244,7 +2254,7 @@
     {
       "doc": "docs/subsystems/core.md",
       "symbol": "AgentOptions",
-      "source": "packages/core/agent/src/runtime-types.ts"
+      "source": "packages/core/agent/src/types.ts"
     },
     {
       "doc": "docs/subsystems/feedback.md",

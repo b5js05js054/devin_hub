@@ -125,6 +125,16 @@ interface ResolvedSubagentStartRequest extends SubagentStartRequest {
 }
 ```
 
+启用模型选择后，普通委派工具与 Team 工具共用此 Session 允许的提供方与模型组合。对于使用同一工具注册表且处于同一作用域的消费方，`ctx.subagentModelDiscovery` 只注册一份 `list_subagent_models` 定义。路由列表冲突时服务会拒绝注册，最后一个消费方释放注册后，服务会移除该定义。
+
+```ts type-equiv
+/** Route-selection authority captured by one delegation definition. */
+interface ModelSelectionPolicy {
+  /** Exact provider/model routes authorized for explicit selection. */
+  readonly routes: readonly AllowedModelRoute[]
+}
+```
+
 ## 本地子代理与 activation
 
 只有 spawn 支持独立的 `agentPreset`；省略选择与 fork 都继承父方的活跃组装。[子级 preset 规则](../../packages/subagent/subagent/README.zh.md#restoring-child-composition)定义显式选择、事件顺序和历史恢复行为。
@@ -237,6 +247,22 @@ type SubagentInterruptAuthority =
 
 SubagentResult 供程序消费方读取。activation 注册表保留外部后端句柄，直到释放完成。清理失败不会覆盖已捕获的执行结果：activation 结果与父级通知保留该结果，dispose 拒绝，而在线 subagent/end 事件报告 error。后端提供的诊断必须满足下述安全信息要求。
 
+子级资源清理后，宿主可以通过父级作用域中的 `subagent/result` waterfall（瀑布式事件）在结果投递前补充诊断信息。监听器须等待 `next()` 并保留子级输出。如果监听器抛错，调用方会收到已捕获的输出、`stopReason: 'error'` 和结果处理失败的诊断信息。此时释放 activation 的操作也会失败。采用父级投递时，运行时会把诊断信息写入结束通知。
+
+```ts type-equiv
+/** Host-owned context available after child cleanup and before result delivery. */
+interface SubagentResultInfo {
+  /** Provider recorded when the activation was admitted. */
+  readonly provider: string
+  /** Durable child identity. */
+  readonly id: SessionId
+  /** Exact direct parent authorizing the activation and scoped result listeners. */
+  readonly parent: Agent
+  /** Closed local Session, when the provider used an in-process child. */
+  readonly session: Session | undefined
+}
+```
+
 ```ts type-equiv
 /**
  * The terminal outcome of a subagent run, resolved by {@link SubagentRun.result}.
@@ -259,10 +285,10 @@ interface SubagentResult {
    */
   readonly structured?: unknown
   /**
-   * Provider-authored, non-assistant failure detail for a non-`completed`
-   * result. Providers keep this text free of tool inputs, file contents,
-   * environment values, credentials, and raw protocol payloads, and limit it
-   * to 4096 UTF-8 bytes. Consumers present it separately from {@link output}.
+   * Provider failure details or Host cleanup notes, including checkout outcomes
+   * for completed runs. Providers limit their failure detail to 4096 UTF-8 bytes.
+   * Diagnostics exclude tool inputs, file contents, environment values, credentials,
+   * and raw protocol payloads. Consumers present them separately from {@link output}.
    */
   readonly diagnostic?: string
   /** Why the run ended. A non-`completed` reason means `output` may be partial. */
@@ -407,21 +433,39 @@ type SubagentDescendantListEntry = SubagentListEntry & {
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
-<a id="ctxsubagentmodelselection--subagentmodelselectionconfig"></a>
+<a id="ctxsubagentmodeldiscovery--subagentmodeldiscovery"></a>
 
-### `ctx.subagentModelSelection` — `SubagentModelSelectionConfig`
+### `ctx.subagentModelDiscovery` — `SubagentModelDiscovery`
 
-Singleton settings owner read when delegation tools are composed for a Session.
+Shared discovery registrations keyed by ToolRuntime isolation label and exact scope.
 
 ```ts cordis-catalog
 /**
- * Read a detached selection preference for the next eligible Session composition.
- * @returns the enabled state and exact allowed routes.
+ * Share one discovery definition until its last delegation consumer leaves.
+ * @param consumer - consumer context whose fiber owns this reference, with tools injected.
+ * @param policy - immutable Session route policy; conflicting same-scope policies reject.
+ * @returns the exact effect disposer that releases the consumer's reference.
+ */
+acquire(consumer: Context, policy: ModelSelectionPolicy): () => void
+```
+
+Source: [`packages/subagent/subagent/src/model-discovery.ts`](../../packages/subagent/subagent/src/model-discovery.ts)
+
+<a id="ctxsubagentmodelselection--subagentmodelselectionpreference"></a>
+
+### `ctx.subagentModelSelection` — `SubagentModelSelectionPreference`
+
+Read-only Host preference consumed only while composing delegation definitions.
+
+```ts cordis-catalog
+/**
+ * Read the Host preference for the next eligible Session composition.
+ * @returns a detached snapshot of the enabled state and exact allowed routes.
  */
 current(): SubagentModelSelectionSettings
 ```
 
-Source: [`packages/subagent/tool-subagent/src/model-selection-settings.ts`](../../packages/subagent/tool-subagent/src/model-selection-settings.ts)
+Source: [`packages/subagent/subagent/src/model-selection-state.ts`](../../packages/subagent/subagent/src/model-selection-state.ts)
 
 <a id="ctxsubagents--subagentruntime"></a>
 
@@ -665,6 +709,28 @@ A provider left the registry. Accepted runs remain holder-owned.
  */
 'subagent/provider-removed'(name: string): void
 ```
+
+Source: [`packages/subagent/subagent/src/index.ts`](../../packages/subagent/subagent/src/index.ts)
+
+<a id="subagentresult--waterfall"></a>
+
+#### `subagent/result` — waterfall
+
+Finalize a result after owned resources close, before the parent receives it. Listeners await next() and preserve the child output and authority. A failed contribution becomes a visible error diagnostic without discarding output.
+
+```ts cordis-catalog
+/**
+ * Finalize a result after owned resources close, before the parent receives it.
+ * Listeners await next() and preserve the child output and authority. A failed
+ * contribution becomes a visible error diagnostic without discarding output.
+ * @param info - child identity, direct parent, and closed local Session.
+ * @param next - the next result contribution or the captured execution result.
+ * @mode waterfall
+ */
+'subagent/result'(this: Scoped<SubagentRuntime>, info: SubagentResultInfo, next: () => Promise<SubagentResult>): Promise<SubagentResult>
+```
+
+Types: [Scoped](scope.zh.md)
 
 Source: [`packages/subagent/subagent/src/index.ts`](../../packages/subagent/subagent/src/index.ts)
 

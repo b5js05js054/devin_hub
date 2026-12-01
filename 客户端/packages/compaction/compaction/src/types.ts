@@ -55,8 +55,10 @@ declare module '@deepseek-ai/dsh-session/types' {
       | {
         /** Complete provider output before the backend's safe summary projection. */
         rawOutput: ContentBlock[]
-        /** Identifies exactly one call through this context's `ctx.llm.stream()`. */
+        /** Identifies the successful local LLM call that produced rawOutput. */
         llmStreamCall: true
+        /** First model on this provider and its turn-limit error, when the successful retry used a quoted transcript. */
+        turnLimitRetry?: { model: string; message: string }
       }
       | {
         /** Optional complete output from an unmarked template, remote, or other summarizer. */

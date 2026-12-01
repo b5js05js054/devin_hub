@@ -88,7 +88,7 @@ const PKG_ROOT = join(__dirname, '..')
 const PRESET_ID = 'expert-orchestrator'
 const VERSION = '2.9.8'
 /** Refresh the branded protocol once, including existing same-version installs. */
-const DEPLOY_REV = `${VERSION}+bailan8`
+const DEPLOY_REV = `${VERSION}+bailan10`
 const MARKER = '.deployed-version'
 
 const REGISTRY_REL = 'skills/expert-orchestration/source-registry.json'
@@ -2110,6 +2110,7 @@ export default {
         registerExpertTools(ctx, {
           dst,
           providerName: config.expertTools?.provider ?? 'spawn',
+          maxResultBytes: config.expertTools?.maxResultBytes,
           // WP-8 ①: host settings-page knob (lib/host-settings.js). Raw value:
           // a Volatile reference when the host edits it live, a plain boolean
           // otherwise, or undefined when the knob is absent — tools.js reads

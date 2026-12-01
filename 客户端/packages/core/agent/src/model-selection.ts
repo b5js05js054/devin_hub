@@ -4,6 +4,8 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { Scoped } from '@deepseek-ai/dsh-scope'
+import type { Agent } from './types.ts'
 import {
   boundContextSummary,
   createUserMessage,
@@ -26,6 +28,18 @@ export interface ModelSelection {
   model: string
   /** Adapter-owned reasoning effort, or provider/default behavior when absent. */
   reasoningEffort?: ReasoningEffortId
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Read the model selected for the next request without consuming the selection.
+     * @param payload.agent - agent whose selection the caller needs.
+     * @param next - another selection source, or the caller's default.
+     * @mode waterfall
+     */
+    'agent/current-model'(this: Scoped<Agent>, payload: { agent: Agent }, next: () => ModelSelection | undefined): ModelSelection | undefined
+  }
 }
 
 /** Mutable model selection plus the value captured for the current step. */
@@ -79,6 +93,7 @@ function modelSwitchNotice(previous: ModelSelection, selected: ModelSelection) {
  * @returns Disposer for all scoped waterfall listeners.
  */
 export function installModelSelection(agentCtx: Context, selection: ModelSelectionRef): () => void {
+  const disposeCurrent = agentCtx.on('agent/current-model', (_payload, next) => selection.current ?? next())
   const disposeAssembly = agentCtx.on('system-prompt/assemble', async (_assembly, _context, next) => {
     const selected = selection.current
     const assembled = await next()
@@ -125,6 +140,7 @@ export function installModelSelection(agentCtx: Context, selection: ModelSelecti
     { prepend: true },
   )
   return () => {
+    disposeCurrent()
     disposeAssembly()
     disposeRequest()
     disposeNotice()

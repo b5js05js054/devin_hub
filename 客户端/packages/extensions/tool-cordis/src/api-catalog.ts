@@ -337,7 +337,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'async spawnTeammate(caller: Agent, request: SpawnTeammateRequest): Promise<SpawnTeammateResult>',
         description: 'Create one named, continuable direct child of the Team Lead.',
-        parameters: [{ name: 'caller', description: 'exact live Lead Agent.' }, { name: 'request', description: 'immutable name, description, prompt, context mode, provider, and cancellation.' }],
+        parameters: [{ name: 'caller', description: 'exact live Lead Agent.' }, { name: 'request', description: 'immutable task, context mode, provider, child selections, and cancellation.' }],
         returns: 'the active roster row.',
       },
       {
@@ -1331,6 +1331,50 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'requiredIds', description: 'Entry ids whose inactive state is reported as a failure even when it predates this call.' }],
         returns: 'Inactive-entry diagnostics, the changed modules that load after a restart, and a profile-wide restart reason.',
         throws: ['The patch read, publication, preparation, apply, or activation failure of the recomposition, including a replacement plugin that fails to load or start, whose previous code no longer runs.'],
+      },
+    ],
+  },
+  {
+    key: 'ideGit',
+    summary: 'Git status and literal-path patches, without any mutation methods.',
+    description: 'Git status and literal-path patches, without any mutation methods.',
+    methods: [
+      {
+        signature: '@Remote status(workspaceFileScope: WorkspaceFileScope, signal: AbortSignal): Promise<IdeGitStatus>',
+        description: 'Inspect changed files strictly inside the selected Session workspace.',
+        parameters: [{ name: 'workspaceFileScope', description: 'existing session-owned lookup; never a browser-supplied root.' }, { name: 'signal', description: 'carrier cancellation.' }],
+        returns: 'bounded branch and staged/unstaged/untracked metadata, never file contents.',
+      },
+      {
+        signature: '@Remote diff(workspaceFileScope: WorkspaceFileScope, path: string, staged: boolean, signal: AbortSignal): Promise<IdeGitDiff>',
+        description: 'Read one index or worktree patch with literal pathspecs and no external/textconv execution.',
+        parameters: [{ name: 'workspaceFileScope', description: 'trusted session-owned workspace lookup.' }, { name: 'path', description: 'workspace-relative or absolute file path; deleted tracked files are accepted.' }, { name: 'staged', description: 'true compares HEAD to index; false compares index to saved worktree bytes.' }, { name: 'signal', description: 'carrier cancellation.' }],
+        returns: 'complete text patch or explicit binary metadata; over-limit patches fail, never truncate.',
+      },
+    ],
+  },
+  {
+    key: 'ideLanguage',
+    summary: 'Read-only definition, reference and diagnostic queries against saved workspace files.',
+    description: 'Read-only definition, reference and diagnostic queries against saved workspace files.',
+    methods: [
+      {
+        signature: '@Remote definition(workspaceFileScope: WorkspaceFileScope, path: string, position: IdeLanguagePosition, signal: AbortSignal): Promise<IdeLanguageLocations>',
+        description: 'Find definitions using the provider\'s zero-based UTF-16 coordinates.',
+        parameters: [{ name: 'workspaceFileScope', description: 'trusted workspace lookup, never an arbitrary root.' }, { name: 'path', description: 'regular saved workspace file.' }, { name: 'position', description: 'zero-based UTF-16 cursor position.' }, { name: 'signal', description: 'carrier cancellation.' }],
+        returns: 'bounded canonical workspace locations; omitted external locations set truncated.',
+      },
+      {
+        signature: '@Remote references(workspaceFileScope: WorkspaceFileScope, path: string, position: IdeLanguagePosition, signal: AbortSignal): Promise<IdeLanguageLocations>',
+        description: 'Find references, including declarations as required by the existing LSP service.',
+        parameters: [{ name: 'workspaceFileScope', description: 'trusted workspace lookup.' }, { name: 'path', description: 'regular saved workspace file.' }, { name: 'position', description: 'zero-based UTF-16 cursor position.' }, { name: 'signal', description: 'carrier cancellation.' }],
+        returns: 'bounded workspace-only locations; no unsaved buffer text is sent.',
+      },
+      {
+        signature: '@Remote diagnostics(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<IdeLanguageDiagnostics>',
+        description: 'Query diagnostics for the saved file, not the editor\'s unsaved buffer.',
+        parameters: [{ name: 'workspaceFileScope', description: 'trusted workspace lookup.' }, { name: 'path', description: 'regular saved workspace file.' }, { name: 'signal', description: 'carrier cancellation.' }],
+        returns: 'bounded diagnostics retaining provider severity, message, code, source and range.',
       },
     ],
   },
@@ -2340,6 +2384,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'acknowledgement that the Agent accepted the prompt.',
       },
       {
+        signature: '@Remote async compactSubagent( parentSessionId: SessionId, childSessionId: SessionId, signal: AbortSignal, ): Promise<CommandExecution | undefined>',
+        description: 'Run the installed first-party compact command in the addressed child\'s composition.',
+        parameters: [{ name: 'parentSessionId', description: 'live direct parent authorizing access to its child.' }, { name: 'childSessionId', description: 'continuable child whose command lifecycle is recorded.' }, { name: 'signal', description: 'caller cancellation through command settlement.' }],
+        returns: 'the child\'s logged execution, or undefined when the built-in command is unavailable.',
+      },
+      {
         signature: '@Remote(\'attachment\') attachment(request: SessionAttachmentRequest): Promise<SessionAttachmentValue>',
         description: 'Read one image proven reachable from the addressed Session log.',
         parameters: [{ name: 'request', description: 'Session and attachment identities used for authorization.' }],
@@ -3196,15 +3246,28 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'subagentModelDiscovery',
+    summary: 'Shared discovery registrations keyed by ToolRuntime isolation label and exact scope.',
+    description: 'Shared discovery registrations keyed by ToolRuntime isolation label and exact scope.',
+    methods: [
+      {
+        signature: 'acquire(consumer: Context, policy: ModelSelectionPolicy): () => void',
+        description: 'Share one discovery definition until its last delegation consumer leaves.',
+        parameters: [{ name: 'consumer', description: 'consumer context whose fiber owns this reference, with tools injected.' }, { name: 'policy', description: 'immutable Session route policy; conflicting same-scope policies reject.' }],
+        returns: 'the exact effect disposer that releases the consumer\'s reference.',
+      },
+    ],
+  },
+  {
     key: 'subagentModelSelection',
-    summary: 'Singleton settings owner read when delegation tools are composed for a Session.',
-    description: 'Singleton settings owner read when delegation tools are composed for a Session.',
+    summary: 'Read-only Host preference consumed only while composing delegation definitions.',
+    description: 'Read-only Host preference consumed only while composing delegation definitions.',
     methods: [
       {
         signature: 'current(): SubagentModelSelectionSettings',
-        description: 'Read a detached selection preference for the next eligible Session composition.',
+        description: 'Read the Host preference for the next eligible Session composition.',
         parameters: [],
-        returns: 'the enabled state and exact allowed routes.',
+        returns: 'a detached snapshot of the enabled state and exact allowed routes.',
       },
     ],
   },
@@ -4600,6 +4663,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'llm/auxiliary-dispatch',
+    mode: 'waterfall',
+    signature: '\'llm/auxiliary-dispatch\'(this: LlmRuntime, route: Readonly<Pick<GenerateOptions, \'provider\' | \'model\' | \'purpose\' | \'sessionId\' | \'signal\'>>, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk>',
+    summary: 'Intercept an auxiliary call after stream routing and before adapter preparation.',
+    description: 'Intercept an auxiliary call after stream routing and before adapter preparation.',
+    parameters: [{ name: 'route', description: 'final provider, model, purpose, session identity and cancellation signal.' }, { name: 'next', description: 'dispatch this call and read its adapter chunks.' }],
+  },
+  {
     name: 'llm/stream',
     mode: 'waterfall',
     signature: '\'llm/stream\'(this: LlmRuntime, options: GenerateOptions, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk>',
@@ -4750,6 +4821,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'A provider left the registry.',
     description: 'A provider left the registry. Accepted runs remain holder-owned.',
     parameters: [{ name: 'name', description: 'the provider name that no longer resolves.' }],
+  },
+  {
+    name: 'subagent/result',
+    mode: 'waterfall',
+    signature: '\'subagent/result\'(this: Scoped<SubagentRuntime>, info: SubagentResultInfo, next: () => Promise<SubagentResult>): Promise<SubagentResult>',
+    summary: 'Finalize a result after owned resources close, before the parent receives it.',
+    description: 'Finalize a result after owned resources close, before the parent receives it. Listeners await next() and preserve the child output and authority. A failed contribution becomes a visible error diagnostic without discarding output.',
+    parameters: [{ name: 'info', description: 'child identity, direct parent, and closed local Session.' }, { name: 'next', description: 'the next result contribution or the captured execution result.' }],
   },
   {
     name: 'subagent/start',
@@ -5018,6 +5097,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AgentStatus',
     declaration: 'export type AgentStatus = \'idle\' | \'running\';',
+  },
+  {
+    name: 'AllowedModelRoute',
+    declaration: 'export interface AllowedModelRoute {\n    readonly provider: string;\n    readonly model: string;\n}',
   },
   {
     name: 'AnonymousTranslationProvider',
@@ -5908,6 +5991,42 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface HostConnectionRpc {\n    handle(channel: string, handler: ConnectionRpcHandler): () => Promise<void>;\n    intercept(channel: \'/api\', matches: ConnectionRpcEndpointMatcher, handler: ConnectionRpcHandler): () => Promise<void>;\n}',
   },
   {
+    name: 'IdeGitDiff',
+    declaration: 'export interface IdeGitDiff {\n    readonly path: string;\n    readonly staged: boolean;\n    readonly kind: \'text\' | \'binary\';\n    readonly patch: string;\n}',
+  },
+  {
+    name: 'IdeGitEntry',
+    declaration: 'export interface IdeGitEntry {\n    readonly path: string;\n    readonly indexStatus: string;\n    readonly worktreeStatus: string;\n    readonly untracked: boolean;\n}',
+  },
+  {
+    name: 'IdeGitStatus',
+    declaration: 'export interface IdeGitStatus {\n    readonly branch: string | null;\n    readonly detached: boolean;\n    readonly entries: readonly IdeGitEntry[];\n    readonly truncated: boolean;\n}',
+  },
+  {
+    name: 'IdeLanguageDiagnostic',
+    declaration: 'export interface IdeLanguageDiagnostic {\n    readonly range: IdeLanguageRange;\n    readonly severity: \'error\' | \'warning\' | \'information\' | \'hint\';\n    readonly message: string;\n    readonly source?: string;\n    readonly code?: string;\n}',
+  },
+  {
+    name: 'IdeLanguageDiagnostics',
+    declaration: 'export interface IdeLanguageDiagnostics {\n    readonly diagnostics: readonly IdeLanguageDiagnostic[];\n    readonly truncated: boolean;\n}',
+  },
+  {
+    name: 'IdeLanguageLocation',
+    declaration: 'export interface IdeLanguageLocation {\n    readonly absolutePath: string;\n    readonly range: IdeLanguageRange;\n}',
+  },
+  {
+    name: 'IdeLanguageLocations',
+    declaration: 'export interface IdeLanguageLocations {\n    readonly locations: readonly IdeLanguageLocation[];\n    readonly truncated: boolean;\n}',
+  },
+  {
+    name: 'IdeLanguagePosition',
+    declaration: 'export interface IdeLanguagePosition {\n    readonly line: number;\n    readonly character: number;\n}',
+  },
+  {
+    name: 'IdeLanguageRange',
+    declaration: 'export interface IdeLanguageRange {\n    readonly start: IdeLanguagePosition;\n    readonly end: IdeLanguagePosition;\n}',
+  },
+  {
     name: 'ImageAttachmentLimits',
     declaration: 'export interface ImageAttachmentLimits {\n    maxImageBytes: number;\n    maxImagesPerMessage: number;\n    maxMessageImageBytes: number;\n    maxImagePixels: number;\n    maxImageDimension: number;\n    mediaTypes: readonly ImageMediaType[];\n}',
   },
@@ -6538,6 +6657,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModelReasoningEffort',
     declaration: 'export interface ModelReasoningEffort {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n}',
+  },
+  {
+    name: 'ModelSelectionPolicy',
+    declaration: 'export interface ModelSelectionPolicy {\n    readonly routes: readonly AllowedModelRoute[];\n}',
   },
   {
     name: 'ModEvents',
@@ -8037,7 +8160,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SpawnTeammateRequest',
-    declaration: 'export interface SpawnTeammateRequest {\n    readonly name: string;\n    readonly description: string;\n    readonly prompt: ContentBlock[];\n    readonly context: \'fresh\' | \'fork\';\n    readonly provider: string;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface SpawnTeammateRequest {\n    readonly name: string;\n    readonly description: string;\n    readonly prompt: ContentBlock[];\n    readonly context: \'fresh\' | \'fork\';\n    readonly provider: string;\n    readonly agentOptions?: AgentOptions;\n    readonly agentPreset?: string;\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'SpawnTeammateResult',
@@ -8206,6 +8329,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SubagentResult',
     declaration: 'export interface SubagentResult {\n    readonly output: readonly ContentBlock[];\n    readonly structured?: unknown;\n    readonly diagnostic?: string;\n    readonly stopReason: SubagentStopReason;\n}',
+  },
+  {
+    name: 'SubagentResultInfo',
+    declaration: 'export interface SubagentResultInfo {\n    readonly provider: string;\n    readonly id: SessionId;\n    readonly parent: Agent;\n    readonly session: Session | undefined;\n}',
   },
   {
     name: 'SubagentRun',

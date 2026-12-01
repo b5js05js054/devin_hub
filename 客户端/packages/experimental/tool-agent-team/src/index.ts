@@ -2,7 +2,21 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
+import { parentAgentOptionsForDelegation } from '@deepseek-ai/dsh-subagent'
+import {
+  ChildAgentOptionsSchema,
+  SubagentPresetSelection,
+  assertAllowedModelSelection,
+  captureSubagentModelSelection,
+  hasConfiguredLlmSelection,
+  hasDelegationModelRequest,
+  preflightChildLlmRoute,
+  requestedAgentOptions,
+  registerListSubagentModels,
+  subagentModelSelectionProjectionDefinition,
+} from '@deepseek-ai/dsh-subagent/internal'
+import type { DelegationModelRequest, ModelSelectionPolicy, PresetSelectionConfig, PresetSelectionRequest } from '@deepseek-ai/dsh-subagent/internal'
 import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
 import { TeamTaskId } from '@deepseek-ai/dsh-experimental-agent-team'
 import type { TeamMemberView } from '@deepseek-ai/dsh-experimental-agent-team'
@@ -12,16 +26,20 @@ import type { InferValue, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 /** Cordis plugin name. */
 export const name = 'tool-agent-team'
 /** Services required by the Team tool plugin. */
-export const inject = ['agents', 'agentTeams', 'tools', 'systemPrompt']
+export const inject = ['agents', 'agentTeams', 'tools', 'systemPrompt', 'subagents', 'sessionProjections', 'subagentModelDiscovery']
 
 /** Tool routing configuration. */
-export interface Config {
+export interface Config extends PresetSelectionConfig {
   /** Register `interrupt_agent` and its policy guidance. Defaults to true; false leaves the domain API available. */
   readonly interrupt?: boolean
   /** Continuable-subagent provider used for fresh teammates. */
   readonly freshProvider?: string
   /** Continuable-subagent provider used for completed-prefix fork teammates. */
   readonly forkProvider?: string
+  /** Child LLM defaults for fresh teammates; omitted fields inherit compatible parent values. */
+  readonly agentOptions?: AgentOptions
+  /** Sample the same Host route-selection preference used by ordinary subagents for each Session. */
+  readonly modelSelectionSettings?: boolean
 }
 
 /** Loader schema for the opt-in Team tool plugin. */
@@ -29,7 +47,13 @@ export const Config: z<Config> = z.object({
   interrupt: z.boolean().default(true),
   freshProvider: z.string().default('spawn'),
   forkProvider: z.string().default('fork'),
+  agentOptions: ChildAgentOptionsSchema,
+  modelSelectionSettings: z.boolean().default(false),
+  agentPreset: z.string().min(1),
+  allowedAgentPresets: (z.array(z.string().min(1)).min(1) as z<string[] | undefined>).default(undefined),
 })
+
+type ResolvedConfig = Config & Required<Pick<Config, 'interrupt' | 'freshProvider' | 'forkProvider'>>
 
 /** Model-facing collaboration guidance shared by Lead and teammates. */
 function teamPolicy(interrupt: boolean): string {
@@ -107,6 +131,7 @@ const SEND_VALUE_SCHEMA = {
   additionalProperties: false,
   properties: {
     sent: { type: 'boolean', required: true, const: true },
+    messageId: { type: 'string', required: true },
   },
 } as const
 
@@ -169,11 +194,18 @@ function callingAgent(agent: Agent | undefined, toolName: string): Agent {
 }
 
 /** Register the complete Team tool set in one exact Agent scope. */
-function install(agent: Agent, ctx: Context, config: Required<Config>): () => void {
+function install(
+  agent: Agent,
+  ctx: Context,
+  config: ResolvedConfig,
+  presets: SubagentPresetSelection,
+  selectionPolicy: ModelSelectionPolicy | undefined,
+): () => void {
   const scoped = agent.ctx
   const disposers: Array<() => unknown> = []
   const register = (disposer: () => unknown): void => { disposers.push(disposer) }
   try {
+    if (selectionPolicy !== undefined) register(registerListSubagentModels(scoped, selectionPolicy))
     register(scoped.systemPrompt.section({
       name: 'team:policy',
       order: scoped.systemPrompt.getSectionOrder('TEAM_POLICY'),
@@ -204,19 +236,62 @@ function install(agent: Agent, ctx: Context, config: Required<Config>): () => vo
         context: {
           type: 'string',
           enum: ['fresh', 'fork'],
-          description: 'fresh starts without Lead history; fork inherits completed Lead turns. Defaults to fresh.',
+          description: 'fresh starts without Lead history; fork inherits completed Lead turns and cannot select another preset. Defaults to fresh.',
+        },
+        ...presets.choices === undefined ? {} : {
+          agent_preset: { type: 'string' as const, enum: [...presets.choices], description: presets.description + ' Fresh teammates only; forks inherit the Lead preset.' },
+        },
+        ...selectionPolicy === undefined ? {} : {
+          provider: { type: 'string' as const, description: 'Allowed child LLM provider. Supply together with model; omit both to use configured child defaults.' },
+          model: { type: 'string' as const, description: 'Allowed exact child model id. Supply together with provider.' },
+          reasoning_effort: { type: 'string' as const, description: 'Adapter-owned effort for the selected child route. Omit to retain a compatible effort or use the new route default.' },
         },
       },
       output: jsonOutput(SPAWN_VALUE_SCHEMA),
       async execute(args, exec) {
         const agent = callingAgent(exec.agent, 'spawn_teammate')
         const context = args.context ?? 'fresh'
+        const presetRequest = args as PresetSelectionRequest
+        if (context === 'fork' && presetRequest.agent_preset !== undefined) {
+          throw new Error('fork teammates inherit the Lead preset and cannot select agent_preset')
+        }
+        const agentPreset = context === 'fresh' ? presets.resolve(presetRequest) : undefined
+        const provider = context === 'fork' ? config.forkProvider : config.freshProvider
+        const subagentProvider = ctx.subagents.getProvider(provider)
+        if (subagentProvider === undefined) throw new Error(`subagent provider "${provider}" is not registered`)
+        if (context === 'fresh') presets.assertProvider(subagentProvider)
+        const modelRequest = args as DelegationModelRequest
+        const configured = context === 'fresh' ? config.agentOptions : undefined
+        const requiresPreflight = hasDelegationModelRequest(modelRequest) || hasConfiguredLlmSelection(configured)
+        const parentOptions = parentAgentOptionsForDelegation(agent)
+        const providerDefaults = subagentProvider.agentRouteDefaults
+        const options = requestedAgentOptions(
+          parentOptions,
+          requiresPreflight && providerDefaults !== undefined ? { ...providerDefaults, ...configured } : configured,
+          modelRequest,
+          selectionPolicy !== undefined,
+        )
+        assertAllowedModelSelection(selectionPolicy, parentOptions, options, modelRequest)
+        if (options !== undefined && !subagentProvider.capabilities.agentOptions) {
+          throw new Error(`subagent provider "${provider}" does not support child agentOptions`)
+        }
+        if (requiresPreflight) {
+          const llm = ctx.get('llm')
+          if (llm === undefined) throw new Error('cannot resolve the selected child LLM route because the `llm` service is unavailable')
+          await preflightChildLlmRoute(llm, parentOptions, options, exec.signal, providerDefaults === undefined)
+          if (ctx.subagents.getProvider(provider) !== subagentProvider) {
+            throw new Error(`subagent provider "${provider}" changed while resolving the child LLM route; retry the delegation`)
+          }
+        }
+        exec.signal.throwIfAborted()
         const result = await ctx.agentTeams.spawnTeammate(agent, {
           name: args.name,
           description: args.description,
           prompt: [{ type: 'text', text: args.prompt }],
           context,
-          provider: context === 'fork' ? config.forkProvider : config.freshProvider,
+          provider,
+          ...options === undefined ? {} : { agentOptions: options },
+          ...agentPreset === undefined ? {} : { agentPreset },
           signal: exec.signal,
         })
         return { member: modelMember(result.member) }
@@ -225,19 +300,19 @@ function install(agent: Agent, ctx: Context, config: Required<Config>): () => vo
 
     register(scoped.tools.register(defineTool({
       name: 'send_message',
-      description: 'Send one message to another Team member. A running target receives it at the nearest step boundary; an inactive target starts or resumes a turn.',
+      description: 'Send one message to another Team member. A running target receives it at the nearest step boundary; an inactive target starts or resumes a turn. Returns an accepted inbox messageId, not a read, processing, or completion receipt.',
       parameters: {
         target: { type: 'string', required: true, description: 'Use lead, a formal teammate name, or the exact subagent:<session id> target from list_agents.' },
         message: { type: 'string', required: true, description: 'Self-contained message for the target.' },
       },
       output: jsonOutput(SEND_VALUE_SCHEMA),
       async execute(args, exec) {
-        await ctx.agentTeams.sendMessage(callingAgent(exec.agent, 'send_message'), {
+        const { messageId } = await ctx.agentTeams.sendMessage(callingAgent(exec.agent, 'send_message'), {
           target: args.target,
           content: [{ type: 'text', text: args.message }],
           signal: exec.signal,
         })
-        return { sent: true }
+        return { sent: true, messageId }
       },
     })))
 
@@ -413,8 +488,16 @@ function install(agent: Agent, ctx: Context, config: Required<Config>): () => vo
 }
 
 /** Install Team tools in every live or subsequently published Team member scope. */
-export function apply(ctx: Context, config: Config = {}): void {
-  const resolved: Required<Config> = {
+export async function apply(ctx: Context, config: Config = {}): Promise<void> {
+  const presets = new SubagentPresetSelection(config)
+  if (presets.configured) await presets.validate(ctx)
+  const settings = config.modelSelectionSettings === true ? ctx.get('subagentModelSelection') : undefined
+  if (config.modelSelectionSettings === true && settings === undefined) {
+    throw new Error('tool-agent-team: modelSelectionSettings requires the Host subagent-model-selection-settings service')
+  }
+  ctx.sessionProjections.register(subagentModelSelectionProjectionDefinition)
+  const resolved: ResolvedConfig = {
+    ...config,
     interrupt: config.interrupt ?? true,
     freshProvider: config.freshProvider ?? 'spawn',
     forkProvider: config.forkProvider ?? 'fork',
@@ -426,7 +509,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     const membership = ctx.agentTeams.tryMembership(agent)
     if (membership === undefined) return
     if (composition !== undefined && !scopeChainOf(scopeOf(membership.root.ctx)).includes(composition)) return
-    installed.set(agent, install(agent, ctx, resolved))
+    const selectionPolicy = captureSubagentModelSelection(ctx, agent.session, settings)
+    installed.set(agent, install(agent, ctx, resolved, presets, selectionPolicy))
   }
   for (const agent of ctx.agents.list()) maybeInstall(agent)
   // An expert may select a different preset from its Lead. Filter by the root on every publication.

@@ -7,6 +7,7 @@ import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { RemoteError, TestRemote } from '@deepseek-ai/dsh-client-test-runtime'
 import { LayoutController, type MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { createLayoutStore } from '@deepseek-ai/dsh-client-ui-layout/src/client/stores.ts'
+import { ShortcutRegistry } from '@deepseek-ai/dsh-client-shortcuts/src/client/registry.ts'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -23,7 +24,8 @@ async function bench(initial: MainPanelId | null = null) {
   await ctx.plugin(SlotRegistry).await()
   ctx.provide('locale', new LocaleRuntime(ctx))
   const list = vi.fn<SessionRemote['list']>().mockResolvedValue({ ok: true, value: { items: [summary] } })
-  new TestRemote(ctx, { session: { list }, workspaceFiles: {} })
+  new TestRemote(ctx, { session: { list }, workspaceFiles: {}, ideGit: {}, ideLanguage: {} })
+  ctx.provide('shortcuts', new ShortcutRegistry('web', 'windows'))
   // No Session is opened: only the list RPC is exercised by the real object layer.
   const sessions = new ClientSessions(ctx, ctx.remote)
   const panels = createLayoutStore().create()

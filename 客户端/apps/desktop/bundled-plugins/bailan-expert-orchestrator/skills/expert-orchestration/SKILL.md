@@ -18,18 +18,18 @@ whenToUse: 主会话需要规划或派工且上下文中缺少完整协议时加
 4. 主会话准备派工时，以 `skill` 返回的协议正文为准。正文仍在上下文时直接使用。
 5. **收到用户对在途工作的纠正**（"不用恢复""删掉""改回来"）：立即作废对应任务书与在途委派，把裁决写入项目任务板，再按纠正后的意图重新派工；旧任务书禁止复用。
 
-**五锚自检**（在完成一个子任务、出现方案分叉或连续 2 轮无进展时过一遍；单步只读操作免，跑偏即纠）：
+**五锚自检**（在完成一个子任务、出现方案分叉或连续 2 轮无进展时过一遍；单步只读操作可免，属于协议自检而非运行时强制）：
 【锚1·回顾】当前子任务是什么？上一步产出？｜【锚2·收敛】这一步是否推进总体目标？｜【锚3·反跑题】连续 2 轮无实质进展→核实原因，按 §3.1 处理失败｜【锚4·协作】下一步该委派专家、过门禁，还是自己就能只读完成？｜【锚5·资源】上下文占用是否吃紧→长材料按需引用产物路径。
 
 ## 1. 分诊三级
 
-- **大型任务**（满足其一：跨 ≥2 个领域；≥3 个产出物；目标模糊需拆解；多项目并行）→ 第 2 节 PM 规划 → 建任务板 → 第 3 节逐项委派。
+- **大型任务**（满足其一：跨 ≥2 个领域；≥3 个产出物；目标模糊需拆解；多项目并行）→ 第 2 节 PM 规划 → 建任务板 → 第 3 节按依赖与就绪批次委派。
 - **小型实施**（≤3 个文件的聚焦修改，无新领域）→ 免 PM，直接第 3 节委派 1 名执行专家，你验收。改版本声明、改文档、小修复都属此类——**委派，而不是自己改**。
 - **只读操作**（问答、检索、读代码、跑测试核对）→ 可亲自做，无需委派。
 
 ## 2. PM 规划召唤（草案 → 批准 → spawn 三段式）
 
-大型任务规划走三段式：**PM 产出以 `create --draft` 落板为待批准草案（draft 状态；草案内容创建后不可经任务板修改，「可编辑」指发起方可废弃重创建）→ 取得当前方案的批准（`approve`）或否决（`reject`，rejected 终态）→ 批准后才可委派 spawn（第 3 节）**。批准前零 spawn 在工具级执法：draft 任务不可 claim（claim 明确拒绝且零事件追加零落盘）；派工即回写 auto-claim 在插件 lib 侧解析 show 输出、**仅对 ready 条目认领**（draft≠ready 天然跳过）——草案未批准时任何委派都不会建立派工代际。
+大型任务规划走三段式：**PM 用 `create --draft` 落待批准草案 → 用户批准当前方案后执行 `approve`，否则保持草案或 `reject` → 按第 3 节派工**。可写召唤的任务书显式引用 `T<n>` 时，工具要求唯一任务板、全部绑定任务为 ready 且 owner 为空、依赖均为 done，并确认 CAS 认领成功后才启动专家；检查失败返回拒绝，不再只附提示后继续启动。该前置条件不受提示级 auto-claim 开关影响。只读、明确的 PM 只规划及无显式任务 ID 召唤不受此绑定检查约束；它不替代用户批准流程。
 
 **第 1 段·草案（draft）——PM 规划落板**：
 
@@ -37,7 +37,7 @@ whenToUse: 主会话需要规划或派工且上下文中缺少完整协议时加
 2. 规划任务书必须自包含（专家看不到对话）：目标与验收期望、已知约束、关键上下文（工作目录、相关文件路径、已确认事实），并明确「只规划不执行」。
 3. 组装规划任务书前按项目/主题关键词 grep 经验池相关条目（不全文通读），写入「经验提示」。
 4. 要求 PM 返回结构化计划：子任务清单（2–6 条，每条含做什么、建议执行专家领域、验收标准）、依赖与并行关系、里程碑顺序、风险与范围外项。
-5. 把计划落进任务板（第 9 节 taskboard.py）：**每个项目/计划一个独立板**——`--board .expert-taskboards/<项目slug>.json`（如 dsh-onebot-m1），禁止把无关任务建进同一个板；每个子任务一个条目，用 `create --draft` 创建为**草案**（draft 状态：待批准、不可 claim、不参与依赖自动提升；草案内容创建后不可经任务板修改，需调整时废弃重创建或批准后 `set_dependencies`），`--owner` 标意向执行专家、`--desc` 写验收标准、`--dep` 声明依赖；todo_write 同步关键里程碑给用户看。
+5. 把计划落进任务板（第 9 节 taskboard.py）：**每个项目/计划一个独立板**——`--board .expert-taskboards/<项目slug>.json`（如 dsh-onebot-m1），禁止把无关任务建进同一个板；每个子任务一个条目，用 `create --draft` 创建为**草案**（draft 状态：待批准、不可 claim、不参与依赖自动提升；草案内容创建后不可经任务板修改，需调整时废弃重创建或批准后 `set_dependencies`），`--desc` 写验收标准与建议执行专家，`--dep` 声明依赖；不要预设 `--owner`，显式实施绑定要求认领前 owner 为空。todo_write 同步关键里程碑给用户看。
 6. 用户的项目级裁决（删除文件、方向变更、优先级取舍）写入项目板对应条目的 desc/summary——**跨会话意图以任务板为准**，任何会话派工前先读板。
 7. **PM 召唤分级**：真正跨域/目标模糊的大型任务才召唤 PM；中型任务由编排者按固定五问清单自查代替 PM——① 产出物清单完整吗？② 依赖顺序对吗？③ 每项有可验收标准吗？④ 有写冲突风险吗？⑤ 范围外是什么？自查结论写入任务板。
 
@@ -52,35 +52,36 @@ whenToUse: 主会话需要规划或派工且上下文中缺少完整协议时加
 
 对已获批准的草案，逐条核对验收标准、依赖与范围后执行 `taskboard.py approve <id>`（draft→ready，依赖未满足时先回 pending，依赖 done 时转 ready，支持 `--expected-revision` CAS）。`status` 的「待批准草案」行与 `list` 的 `[draft]` 状态是批准面盘点入口。未通过的草案保持 draft，按意见重新规划后新建草案条目。确不再推进的草案用 `reject <id>` 否决为 **rejected 终态**（退出批准面、不可 claim/approve/progress/reassign，archive 不再被其阻塞）。已批准的依赖变更用 `set_dependencies`（draft 状态不接受 set_dependencies）。
 
-**第 3 段·spawn（委派）——仅 ready 后进入第 3 节**：批准后条目为 ready，才按第 3 节逐项召唤执行专家（claim/auto-claim 建立派工代际）；依赖未满足的条目随依赖 done 自动转 ready 后同样处理。**批准前禁止 spawn**——协议级纪律，工具级由 draft 不可 claim 兜底执法。idle-edge 自动续领（#20，默认关闭，`DSH_EXPERT_IDLE_RECLAIM=1` 显式开启）开启时同样只对 ready 条目认领（draft≠ready 天然跳过），批准前零 spawn 不被该通道绕过。
+**第 3 段·spawn（委派）——仅 ready 后进入第 3 节**：批准后条目为 ready，才按第 3 节分批召唤独立执行专家（claim/auto-claim 建立派工代际）；依赖未满足的条目随依赖 done 自动转 ready 后同样处理。**批准前禁止实施派工**是协议纪律；显式实施绑定由 ready/CAS 检查执行，`ready` 只表示任务板可派工，不验证批准者身份或宿主授权来源。idle-edge 自动续领（#20，默认关闭，`DSH_EXPERT_IDLE_RECLAIM=1` 显式开启）开启时同样只对 ready 条目认领（draft≠ready 天然跳过），批准前零 spawn 不被该通道绕过。
 
 ## 3. 执行编排
 
 启用 Agent Teams 时，本地专家可用 `team_task_list` / `team_task_get` 读取主会话的原生团队任务板。需要补充验收条件或任务信息时，用团队 `list_agents` 返回的 `target` 调用 `send_message`。同名召唤有各自的目标，`expert:<名称>` 是显示标签。
 
 - 用户已选定专家时，使用选定的名字或来源引用。需要选人时，按本技能目录的 `routing.md` 匹配任务与专长。`list_experts({})` 列出来源及人数，`list_experts({"bySource":"bundled-core"})` 展开内置专家。其他来源用返回的来源 ID。核对专家名和可用状态，用户点名的人选不可用时说明原因。有项目任务板时记下实际执行者。
-- 单项任务用 `summon_expert`，任务书上限为 8,000 个 Unicode 码点。各自独立的任务可用 `summon_experts` 批量委派，每批最多 8 位专家，同时运行最多 4 位。按第 5 节准备每份任务书，按 §3.1 领取结果。
+- 单项任务用 `summon_expert`，任务书上限为 8,000 个 Unicode 码点。就绪且无依赖的多项任务优先用 `summon_experts` 一次提交，每批最多 8 位专家，同时运行最多 4 位。派发前核对前置任务已完成，并在任务板登记各自的读写范围；按第 5 节准备任务书，按 §3.1 领取结果。
+- 工具次数仅作计划估算，非硬上限；验收以证据和交付条件为准。超出估算时记录检查点与剩余问题，再判断继续、缩小范围或向主会话报告，不用固定的调用次数或摘要行数代替完整交付。
 - 专家的工具权限限制了嵌套委派。宿主记录委派链，遇到重复的专家与工作目录组合会拒绝派发。召唤工具缺失或服务故障时，先确认既有委派已结束，并核对备用通道能执行相同的权限限制，再考虑当前可用的 `subagent` 或 `subagent_fork`。权限或安全拒绝按 §3.1 停止。
 - **每专家经验池自动注入**（v2.4.0）：summon 时若存在 `<部署副本>/expert-lessons/<slug>.md`（slug 由候选的来源+文件派生，跨源重名天然消歧），任务文本**尾部**自动追加『【经验提示｜来自 <专家名> 历次任务沉淀】』块（≤2000 字符，按字符截断，2K 上限；无命中=行为零变化）——编排者免手工转述专家领域教训；全局池 grep 照旧管跨专家教训；教训入库仍由编排者收尾裁剪，工具侧只读不写。
 - 花名册无匹配领域时，转第 6 节使用自带专家提示词库，用 `subagent` 工具委派。
 - **召唤方式与缓存**（上游隐式前缀缓存：请求开头逐字节相同才命中，前部任何变化都会截断公共前缀）：
   - 评审专家 → 保留 spawn：评审者≠实现者的独立性优先于缓存收益，fork 会让评审者继承编排者的上下文框定（含实现者的结果汇报）。
   - 无状态一次性实施专家 → 用自有 `summon_expert` 白纸召唤（persona 由工具注入）；
-  - 同质大批量召唤（≥4 个且专家提示词文件 ≥150 行）→ 分批串行提交：批量召唤用自有 `summon_experts`（≤8、并发 4、部分成功语义）每批 ≤4、批间等待完成，第二批起可命中首批写入的共享前缀（单次 8 个在并发 4 下已天然分两波）；异质/小批量仍并行（延迟优先）。以上仅给建议，默认行为不变。
+  - 同质任务保持相同且必要的公共前缀，任务差异放在各自任务书中。依赖满足就提交批量任务，不为未经测量的缓存收益等待上一批全部完成。
 - **委派振荡告警（v2.8 M8-2，非阻断）**：编排者在同一对专家间反复交替派工（A→B→A→B→A…，典型成因是方案分歧未收敛就来回返工）达到阈值（默认 3 次来回，`DSH_EXPERT_OSCILLATION_N` 可调）时，summon 结果尾部附【振荡告警】提示行——方案分歧应先收敛裁决（评审/PM 检查点/用户裁决），而不是在两位专家间反复横跳；同段同对只告警一次，第三个名字打断后重臂。开关 `DSH_EXPERT_OSCILLATION='0'/''` 关闭。
-- 委派时把 PM 对该子任务的验收标准写进任务板条目（`claim`），完成后 `done` 推进依赖链。**派工即回写（v2.6 auto-claim）**：`summon_expert`/`summon_experts` 在**派发入口**（专家 run 开始之前）即解析任务书中显式引用的任务 id（形如 `T<数字>` 的独立 token，且在 cwd 下唯一 `.expert-taskboards/*.json` 板真实存在）并自动 claim（ready→running，owner=被召唤专家名）——**专家拿到任务书时条目已 running**，无需再手工认领；owner 已有（不覆盖）/非 ready（done、failed、依赖未满足、PM 草案 draft——批准前零 spawn，第 2 节三段式；lib 侧按 show 解析的状态仅对 ready 认领，draft≠ready 天然跳过）/非唯一板一律跳过。auto-claim 的认领/跳过/失败都以 `【auto-claim】…` 提示行附在 summon 结果尾部；专家执行失败时附在错误信息尾部（降级可见），见跳过或失败时编排者按提示手工 `claim` 补齐。**失败不回滚**：专家执行失败或召唤失败时，已 claim 的条目保持 running，不自动回退 ready——由编排者按板处置：换人/纠正 owner 用 `reassign`，废弃用 `fail`，会话崩溃批量恢复用 `recover`。解析上限：任务书显式任务 id ≤8 个，超出取前 8 并在提示中说明截断。**不解析的形态**：命令引述（`claim/done/progress/show/deps + T<数字>`，如「先 claim T5」是对命令的引述）与路径形态（`T<数字>` 前邻 `/`、`.`、`-`，如 `build/T3-report.md`）。**残余误伤类**：同句提及的其他任务 id（如「对照 T3 的验收标准处理 T7」）仍会被一并认领——宁漏勿错仍为原则，缓解条件=仅 ready 且无 owner 才 claim（非 ready/已有 owner 一律跳过），万一误认领用 `reassign` 纠正。`DSH_EXPERT_AUTOCLAIM` 设为 `0` 或空串整体关闭（未设置或其他值均视为开启）；auto-claim 任何失败都不阻塞召唤主流程。
+- 委派时把 PM 对该子任务的验收标准写进任务板条目（`claim`），完成后 `done` 推进依赖链。**显式实施绑定（如 `T3`）**：派发入口在专家开始前解析显式任务 ID，并要求 cwd 下唯一 `.expert-taskboards/*.json`；该条目必须为 `ready`、owner 为空、依赖全部 `done`，且带预期 revision 的 CAS claim 成功后才启动专家。任一前置检查或认领失败都会拒绝召唤并零 spawn；已成功认领后若专家随后失败，条目保持 `running`，由编排者按板处置。只读任务、PM-only 规划和无显式任务 ID 使用独立路径，不绕过上述实施检查。`ready` 仅表示任务板可派工，不证明批准者身份或宿主授权来源。解析上限：任务书显式任务 id ≤8 个，超出取前 8 并在提示中说明截断。**不解析的形态**：命令引述（`claim/done/progress/show/deps + T<数字>`，如「先 claim T5」是对命令的引述）与路径形态（`T<数字>` 前邻 `/`、`.`、`-`，如 `build/T3-report.md`）。**残余误伤类**：同句提及的其他任务 id（如「对照 T3 的验收标准处理 T7」）仍会被一并认领——宁漏勿错仍为原则，缓解条件=仅 ready 且无 owner 才 claim（非 ready/已有 owner 一律跳过），万一误认领用 `reassign` 纠正。`DSH_EXPERT_AUTOCLAIM` 设为 `0` 或空串整体关闭（未设置或其他值均视为开启）；auto-claim 任何失败都不阻塞召唤主流程。
 - **idle-edge 自动续领（v2.8 M8-2，#20；默认关闭 opt-in）**：`DSH_EXPERT_IDLE_RECLAIM=1` 显式开启后，本会话**最后一位在途专家执行成功收尾时**（summon 结果返回前的空闲边沿；失败边沿不扫描——宁漏勿错），插件 lib 侧对 cwd 下唯一任务板做一次续领扫描。**触发条件（两条同时满足才动作）**：①空闲——本会话无其他在途专家执行；②板上无任何 running 任务（无开放执行/开放 attempt）——仍有在途工作时不抢跑。**领取面**：仅 `status=ready` 且无 owner 的条目（draft/pending/done/failed/rejected/escalated 与已有 owner 一律不动）；单次上限 8 个（超出取前 8 并在提示行说明截断）。**领取动作走既有 claim 路径**：与派工即回写 auto-claim（WP-4a）同一执行面——show 读实时状态复判 → claim（带 `--expected-revision` CAS）→ 事件流留痕，不直改板文件；代际语义与 WP-4a 一致（lib 侧认领不建派工代际，代际仍由编排者 `claim --attempt`/`reassign` 建立）。认领方固定 **owner=编排者**——领取≠派工：自动续领只做板面认领（`【自动续领】…` 提示行附 summon 结果尾部），**绝不自动召唤/派生专家**，派工仍由编排者按本节执行。**owner=编排者的后续处置**：续领后召唤执行专家时，auto-claim 因 owner 已有而跳过属预期；编排者应在派工时把 owner 同步为实际执行者（`reassign <id> <attempt> --owner 实际专家`，或派工后按「执行者记录」纪律纠正），保证板能回答「实际是谁做的」。**与 #16 预算/watchdog 的联动**：续领走 claim 路径即自动受预算门约束——(任务, owner) 计数跨 reclaim 累计，达 interrupt 档续领当场被拒（`budget --reset` 是唯一放行出口），不会绕过预算空转；续领后未及时派工的任务由 watchdog 时间面接管（nudge→reclaim 回 ready 清 owner），回收后的再次续领同样受预算累计兜底——自调度不失控。**降级语义**：板不可唯一定位/板损坏/信封异常/任何单条认领失败一律 fail-open（提示行可见或静默零变化），绝不阻塞 summon 主流程。**开关语义（与 hook 门禁「默认关闭、显式开启」同哲学）**：`DSH_EXPERT_IDLE_RECLAIM` 未设置/`0`/空串=关闭（默认，summon 行为与开启前逐字节一致、零板读取），置其他值=开启（每次 summon 收尾多一次板读取）。
 - **执行者记录**：done 时编排者核对实际执行者与 owner 一致；多专家共担一个条目时，各自 progress 留痕，编排者把实际执行者写入 summary（或拆条目）——任务板必须能回答『这条实际是谁做的』。
 - **断点续跑**仅适用于可恢复的执行错误或输出达到 token 上限。宿主和 provider 支持续跑时，工具在原专家会话中自动续跑一次，带入可用的任务板检查点、信箱汇报与部分产出。续跑成功后答复附 `【断点续跑】`，再次失败则返回错误。旧宿主或 `DSH_EXPERT_RESUME=0` 走一次性调用。取消、拒绝和安全中断按 §3.1 收口。
 - **任务板上的长任务**按阶段记录 `progress` 检查点，暂无阶段产出时可用 `heartbeat` 报活。采用文件信箱的团队按约定同步交接所需的进度。编排者**按需显式**跑 `taskboard.py watchdog`（滑动无进展窗口：窗口内无 activity（progress/heartbeat/新代际 claim 均重臂）先 nudge 计数+重臂一个窗口，连续 `--max-nudges` 次无响应才升级——升级时先在落盘信箱（收件箱/归档/发件箱）找本任务本 attempt 本 owner 的完成报告，有证据 adopt 为 done（工作比它的 agent 活得久），无证据 reclaim（撤销代际回 ready））；**watchdog 是编排者显式调用而非自动轮询**，且 **nudge 只是板内静默计数（写检查点轨迹），没有任何消息送达通道**——专家不会收到提醒，运维勿误读为通知机制，专家侧响应 nudge 的唯一方式是落检查点/heartbeat。**完成汇报 subject 以 `[交付]` 开头**（如「[交付] T12 完成」）——watchdog adopt 的强证据（直接采纳，免词汇启发）；无该前缀的完成报告须**同时满足三条件**才被采纳（防中途汇报误标 done）：subject 含「完成」＋ body 无「继续/进行中/下一步/开始/即将/计划/待」等过程词汇 ＋ subject+body 含交付词汇（产物/改动/交付/文件/路径）。**`[交付]` 前缀仅限终态汇报发送（硬纪律）**——提前交付后中断的组合会让 watchdog 在续跑进行中把中途汇报 adopt 为 done，板上 done 与实际续跑并存。**summon 等待期内编排者勿并行 reclaim 同任务**（watchdog 操作纪律边界：续跑等待期任务无 activity 可能被 nudge→reclaim；reclaim 本身不损数据，旧代际的迟到汇报会被过代过滤归档/拒收，但编排者不应主动制造该窗口）。
-- **工具调用硬预算（v2.8 M8-2，#16；默认关闭 opt-in）**：`DSH_EXPERT_TOOL_BUDGET` 显式开启后，taskboard.py 对执行面写命令（claim/progress/heartbeat/done/fail/own/vote）做 **per-(任务,专家) 事件溯源计数**——计数唯一事实源是事件流（**模型自报不计入**：bus 消息/检查点文本/任何叙述性内容都不进计数输入；编排面命令 create/approve/reject/retry/recover/reassign/set_dependencies/verify/watchdog 与系统事件 seed/budget 也不计入，budget 事件不计入同时封死「记录档位→计数增长→再记录」自激回路），per-(任务,专家) 跨 attempt/跨 reclaim 累计。**三档语义固定、阈值可配**（`DSH_EXPERT_TOOL_BUDGET_ALARM/_WRAPUP/_INTERRUPT`，默认 200/250/300，须 alarm≤wrap-up≤interrupt，非法配置 fail-open 整体不启用并 stderr 告警）：**告警档（alarm）**——非阻断：专家工具输出出现开销提示，任务快照落 `budget.tier=alarm` 档位章（事件可见）；**收尾档（wrap-up）**——非阻断：提示专家立即收敛（尽快 done/fail，勿再展开新阶段），summon 续派该任务时提示行自动附【预算】收敛指令（lib 消费 `budget --json` 信封）；**中断档（interrupt）**——推进类调用（claim/claim_idle/progress/heartbeat/own）当场被拒（具名错误 `budget_interrupted`，首次拒绝落 type='budget' 系统事件保证档位行为事件可见，后续拒绝幂等零事件防刷屏），**交付出口 done/fail 永不拒绝**（中断=强迫交付，不是堵死交付）。**与 watchdog 的关系**：watchdog 管「时间窗无进展」（activity 重臂），预算管「调用量发散」（事件计数），互补不冲突——interrupt 档拒绝 heartbeat/progress 后窗口自然到期、watchdog nudge→reclaim 接管，二者串联闭环；档位章与拒绝不触碰 updated（不重臂 watchdog 窗口）。**reclaim 不清预算**：计数跨代累计，#20 自动续领复用 claim 路径即自动同受预算约束（同一专家对同一任务自动续领达阈值同样被拒，防自动续领绕过预算空转）；确需放行由编排者显式 `budget <id> --reset` 重置计数纪元（事件+检查点留痕）。`budget <id>`（只读盘点，--json 信封 data.budget 含 enabled/thresholds/epoch/stamped/budgets）随时核对计数与档位。**默认关闭**：未显式开启时写路径零变化（不读事件流、不加章、不拒绝，行为与开启前逐字节一致）。
+- **工具预算（默认关闭）**：`DSH_EXPERT_TOOL_BUDGET` 只在 taskboard 执行面计数 `claim/progress/heartbeat/done/fail/own/vote` 的每任务/专家事件；不限制读取、shell、模型调用或其他编排命令。事件流是计数来源，模型自报、bus 文本和检查点不计入；档位与 `--reset` 语义由 taskboard.py 执行。**三档语义固定、阈值可配**（`DSH_EXPERT_TOOL_BUDGET_ALARM/_WRAPUP/_INTERRUPT`，默认 200/250/300，须 alarm≤wrap-up≤interrupt，非法配置 fail-open 整体不启用并 stderr 告警）：**告警档（alarm）**——非阻断：专家工具输出出现开销提示，任务快照落 `budget.tier=alarm` 档位章（事件可见）；**收尾档（wrap-up）**——非阻断：提示专家立即收敛（尽快 done/fail，勿再展开新阶段），summon 续派该任务时提示行自动附【预算】收敛指令（lib 消费 `budget --json` 信封）；**中断档（interrupt）**——推进类调用（claim/claim_idle/progress/heartbeat/own）当场被拒（具名错误 `budget_interrupted`，首次拒绝落 type='budget' 系统事件保证档位行为事件可见，后续拒绝幂等零事件防刷屏），**交付出口 done/fail 永不拒绝**（中断=强迫交付，不是堵死交付）。**与 watchdog 的关系**：watchdog 管「时间窗无进展」（activity 重臂），预算管「调用量发散」（事件计数），互补不冲突——interrupt 档拒绝 heartbeat/progress 后窗口自然到期、watchdog nudge→reclaim 接管，二者串联闭环；档位章与拒绝不触碰 updated（不重臂 watchdog 窗口）。**reclaim 不清预算**：计数跨代累计，#20 自动续领复用 claim 路径即自动同受预算约束（同一专家对同一任务自动续领达阈值同样被拒，防自动续领绕过预算空转）；确需放行由编排者显式 `budget <id> --reset` 重置计数纪元（事件+检查点留痕）。`budget <id>`（只读盘点，--json 信封 data.budget 含 enabled/thresholds/epoch/stamped/budgets）随时核对计数与档位。**默认关闭**：未显式开启时写路径零变化（不读事件流、不加章、不拒绝，行为与开启前逐字节一致）。
 - **团队通信**用于专家之间的澄清、进度同步和材料交接。使用第 9 节的文件信箱时，发送方按花名册名落款，向接手的专家或 `coordinator` 发所需材料与路径，接收方从相应信箱读取。
 - **实施路由细则（按任务性质选角色，不要把某一位当默认实施角色）**：
   - 修复/收口/小改/版本收尾 → 低风险变更工程师（最小改动偏好是它的长处）；
   - 功能实现/新特性/接线 → 领域工程师（后端类→后端工程师，前端类→前端开发者，跨栈设计→软件架构师）；
   - 环境/部署/发布/凭据等操作 → DevOps 自动化工程师（装依赖、装运行时、git push 之外的主机操作）；
   - 文档/DEVLOG/README 回写 → 技术文档工程师。
-- **共享工作树写互斥**（v2.8 M8-2 起有工具级执法面，默认关闭 opt-in）：同一仓库同一时间只委派一个写型专家；派发前查项目板与在途委派确认无其他写任务在途。开启 `DSH_EXPERT_CWD_LOCK=1` 后，summon 派发边界自动执法：同 cwd（realpath 归一）已有另一专家在写时，第二个异名写型专家会收到写锁错误，应等持有者释放写锁。仅对实际只读任务声明 `readOnly: true`。同 pid 同名专家计为重入（单专家多阶段顺序/并发再派不受影响），持有者进程死亡走 ESRCH 偷锁自愈。`summon_experts` 并行批量开启本锁时须为写型条目互斥评估（同 cwd 异名并发写会被拒），只读扇出逐项声明 `readOnly: true`。配套 **工件归属门禁**：`taskboard.py own <任务> <路径>...` 登记任务工件归属，与其他开放任务（pending/ready/running）冲突时具名拒绝 `artifact_owned`（终态自动让位；本任务重复登记幂等；`TASKBOARD_DISABLE_OWNERSHIP=1` 逃生口）。写型任务书须写明保护既有改动的约束："工作树可能存在其他会话的未提交改动——禁止 git checkout -- / git restore / 清理非本任务产生的改动；发现此类改动立即报告编排者，不得自行恢复或覆盖。"
+- **共享工作树写互斥**（v2.8 M8-2 起有工具级执法面，默认关闭 opt-in）：派发前查任务板与在途委派。写入范围互不重叠且无需共享生成器、配置或构建产物的任务可并行；修改同一文件、依赖未完成或无法明确分隔范围时顺序执行，也可使用已授权的隔离工作树。写入范围是协作约定，不是文件锁。开启 `DSH_EXPERT_CWD_LOCK=1` 后，summon 派发边界自动执法：同 cwd（realpath 归一）已有另一专家在写时，第二个异名写型专家会收到写锁错误，应等持有者释放写锁。仅对实际只读任务声明 `readOnly: true`，不要用它绕过写锁；`readOnly` 不是权限沙盒，需要强制只读时使用可验证的工具权限收窄。同 pid 同名专家计为重入（单专家多阶段顺序/并发再派不受影响），持有者进程死亡走 ESRCH 偷锁自愈。`summon_experts` 并行批量开启本锁时须为写型条目互斥评估（同 cwd 异名并发写会被拒），只读扇出逐项声明 `readOnly: true`。配套 **工件归属门禁**：`taskboard.py own <任务> <路径>...` 登记任务工件归属，与其他开放任务（pending/ready/running）冲突时具名拒绝 `artifact_owned`（终态自动让位；本任务重复登记幂等；`TASKBOARD_DISABLE_OWNERSHIP=1` 逃生口）。写型任务书须写明保护既有改动的约束："工作树可能存在其他会话的未提交改动——禁止 git checkout -- / git restore / 清理非本任务产生的改动；发现此类改动立即报告编排者，不得自行恢复或覆盖。"
 - **规约冲突分级上报**：项目规约文件（AGENTS.md/CLAUDE.md 等）与任务书要求冲突时，影响验收标准、数据安全或与用户跨轮裁决相抵的**实质冲突**只报告冲突并等待裁决，不得自行取舍；措辞/风格类差异按任务书执行并在交付时说明差异。编排者无法裁决的实质冲突上报用户。
 - **删除/恢复/回滚类任务必须写最终状态 DoD**（如"完成定义：git ls-files 中不存在该文件，且工作树无此文件"），验收按 DoD 逐条执行；不写 DoD 不得派发此类任务。
 - 专家召唤由主会话发起。团队成员可就当前任务直接沟通。
@@ -94,10 +95,10 @@ whenToUse: 主会话需要规划或派工且上下文中缺少完整协议时加
 - 普通故障经宿主处置后仍需人工恢复时，先核对实际产物与最近检查点，再决定剩余工作。用户取消即停止该项任务。
 - `subagent` 返回的 `subagentId` 用于宿主的子代理通知和消息。`summon_expert` 与 `summon_experts` 的结果按下述方式领取。
 
-**等待纪律**由召唤工具实际返回的内容决定。native 下直接调用可见的 `summon_expert` 或 `summon_experts`。PTC 下在 `run_code` 中调用对应的 SDK 方法并返回或打印结果。
+**等待纪律**由召唤工具实际返回的内容决定。native 下直接调用可见的 `summon_expert` 或 `summon_experts`。PTC 下在 `run_code` 中调用对应的 SDK 方法并返回或打印结果。省略 `background` 时保留 native 同步、PTC 后台的行为；需要让主会话继续独立工作时指定 `background: true`，明确需要等待完整结果时指定 `background: false`。后台依赖宿主 jobs，缺少服务会明确报错，不会假装已派发。
 
-- 收到单专家答复（`answer`）即可验收。批量返回 `results` 时，逐项整合成功的答复并报告失败项。调用报错时按实际错误处理。
-- 只有工具返回带 `jobId` 的后台回执时才等待。先完成独立工作，避开专家在做的任务。其余工作依赖结果时，简短说明所等的交付物。桌面宿主会保留当前回合，通过完成通知唤起编排者。收到通知后按同一工具模式调用 `job_output({ job_id: jobId })` 领取该作业的结果。等待期间无需轮询或启动 goal。
+- 单次答复及批量 `results` 都以完整 JSON 交付：读取 `answer`，逐项检查批量的 `ok` 并分别报告失败。值内 `execution` 字段按其来源读取；来源 `unknown` 或值为 `null` 时，禁止把模型、思考档位或工具模式说成已观察。 `delivery.truncated` 为 `true` 时，按 `delivery.spill.retrievalHint` 领取完整结果，核实所有成功答复和失败项后再验收；不要重复派工来恢复溢出的答案。
+- 只有工具返回带 `jobId` 的后台回执时才等待。先完成独立工作，避开专家在做的任务。其余工作依赖结果时，简短说明所等的交付物。桌面宿主会保留当前回合，通过完成通知唤起编排者。收到通知后按同一工具模式调用 `job_output({ job_id: jobId })`；若领取文本是完整结果 JSON，按 JSON 解析后再验收。等待期间无需轮询或启动 goal。
 - 收到专家拒绝、权限拒绝或安全中断时，停止该项任务并向用户说明原因。同一请求的重试、改写和转派也到此为止。
 
 ## 4. 交付门禁（强制触发，顺序执行）
@@ -146,7 +147,7 @@ whenToUse: 主会话需要规划或派工且上下文中缺少完整协议时加
 - **惯用委派名映射**：惯用委派名与合并花名册 persona 的映射见本技能目录 `roster-aliases.json`（28 条，全部 grep `^name:` 实测校准：exact 9 / renamed 6 / nearest 13，unresolved 0；含 9 条替代已停用 legacy-adapted 兜底的最近项；routing.md 引用已对齐为花名册原生 name＋〔惯称 …〕括注）。
 - **跨源重名的去重语义**：跨源重名专家由 host 侧去重分组（`dedupGroups`）归组，组内专家并存、互不覆盖，花名册显式标注各自来源。编排者选人时遵循代表规则：默认使用组内**代表成员**——优先级为 ① 用户 override（`dedup.choice`，用户在设置页显式指定的代表，最高优先，编排者尊重之、不得自行改写；仅当其为组成员时生效，已失效的 override 被忽略）→ ② `preferLang` 语言偏好（用户显式设置 > 注册表缺省 > `'zh'`）——**仅对 agency 对子（`agency-agents` / `agency-agents-zh`）成员生效**：组内含该对子来源时，对子中符合偏好语言的版本优先于组内其他成员（含 bundled-core，故 zh 代表可越过 bundled-core 的 rank 0）；组内不含对子来源时本档不参与仲裁 → ③ 按来源确定性顺序取最靠前者（bundled-core=0 < legacy=1 < 注册表顺序 < 自定义来源，同序按文件路径取首个）；被标记为 `shadowed` 的成员保留在来源列表中。召唤以当前代表为准。
 - **list_experts 冲突/shadowed 显式标注**（v2.4.0）：bySource 展开模式对跨源重名组逐成员标注 conflict（跨源重名，召唤需消歧）与 shadowed（去重组非代表副本，不可召唤）——用户看得见冲突而非静默遮蔽；仅含 shadowed 的来源组以 count=0 可展开（边界语义）；conflict 随 candidates 动态计算、不落盘。
-- **persona 方法论分层**（v2.4.0）：bundled-core/custom 专家 persona frontmatter 可选键 `method: expert-methods/<slug>.md`（值=相对部署根路径，必须以 `expert-methods/` 为前缀）+ 正文 `<!-- methods-cut -->` 标记——summon 注入=标记之前的瘦 persona + 尾行『领域方法论全文在 <abs 路径>，任务复杂或触及清单场景时先 read 再动手』；fail-safe：无标记/无 method/method 文件缺失/非 expert-methods/ 前缀/路径可疑一律**全量注入**（向后兼容）；来源包专家 sha256 钉定不改，无键=全量。首批 Top-5（backend-engineer/devops-engineer/tech-writer/frontend-engineer/code-reviewer）已分层，对照实验档案见 `docs/internal/experiments/`。
+- **persona 方法论分层**：bundled-core/custom 专家 persona 可选 `method: expert-methods/<slug>.md` 与 `<!-- methods-cut -->`；缺失或路径不合法时回退全量注入。方法文件位于已部署 preset 数据根的 `expert-methods/` 目录，复杂任务按需读取。
 - 来源未下载或已禁用时，用户可在设置页的「专家来源」中管理该来源。用户授权主会话自行选人时，可从已启用的来源或内置专家中匹配任务。
 - 内置 `experts/` 库在文件头部列出适用任务。主会话需要自行选人时可据此判断。
   1. 用文件工具列出 `experts/` 目录，按每个文件头部「适用任务」挑选最匹配的一位；没有匹配的就用 `generalist.md`。PM 规划/重排同理可用 `project-manager.md`。
@@ -174,7 +175,7 @@ whenToUse: 主会话需要规划或派工且上下文中缺少完整协议时加
 - 汇总各专家产出，交叉核对相互矛盾的结论；关键结论必须亲自验证（读 diff、跑测试、执行只读命令）。
 - 对照 PM 计划逐项核销验收标准；向用户交付：计划结构 → 各子任务负责专家与结果 → 整合结论与剩余风险；引用具体文件路径。
 - **路由回写接线**：任务板 done 时用 `--rework <次数>` / `--switched` 记录返工与换人（见第 9 节）；项目收口跑 `taskboard.py metrics` 按 owner 聚合任务数/累计返工/换人次数，发现某类任务反复返工/换人时回写 routing.md 调整该条目首选/备选（routing.md 为活文档，与本协议冲突时仍以 SKILL.md 为准）。
-- **实验纪律**（v2.4.0）：引导段/协议文本/persona 类行为改动，合入前跑对照实验——同一批任务书 × A/B 条件 × n≥3，判定标准**预注册先写后跑**，结论入 `docs/internal/experiments/`（TEMPLATE.md 七字段：假设/设置/n/判定标准/原始产出/结论/决策）；行为类断言（如 persona 到达）用「子代理逐字引用首尾行」探针协议（v2.4.0 两轮实验已实测有效）；实验门禁不达标则保留原行为（配置回退），结论照实入档不得外推。
+- **实验纪律**：引导段、协议文本和 persona 行为的验证应以当前测试与可追溯测试输出为准；历史实验记录不作为当前 rc.7 验收证据。
 - **经验沉淀**：仅当出现经验池没有的新坑/新策略时，任务收尾提炼 ≤3 条可复用教训追加到经验池（重复已知教训不写）：
   - 项目级（默认）：工作区 `.expert-lessons.md`（必定可写）。
   - 全局级（本技能目录 `lessons.md`）：会话有写权限时同步追加；格式 `## YYYY-MM-DD 主题` + 要点。
@@ -221,7 +222,7 @@ whenToUse: 主会话需要规划或派工且上下文中缺少完整协议时加
     python3 <技能目录>/tools/taskboard.py verify T3 src/a.py docs/b.md  # 验证回执范围指纹：逐文件 SHA-256 整表 digest 存板；文件一变旧验证/旧评审自动失效
     python3 <技能目录>/tools/taskboard.py verify T3        # 重算既有回执：输出 fresh/stale 及变更文件清单（show/done 亦自动重算，done 时 stale 告警不阻塞）
     python3 <技能目录>/tools/taskboard.py own T3 src/a.py docs/b.md  # 工件归属门禁（v2.8 M8-2 #22）：登记任务工件归属；与其他开放任务冲突具名拒绝 artifact_owned（零落盘）；终态自动让位、本任务重复登记幂等；TASKBOARD_DISABLE_OWNERSHIP=1 逃生口；--attempt/--expected-revision 共存
-    python3 <技能目录>/tools/taskboard.py budget T3 [--reset]  # 工具调用硬预算盘点（v2.8 M8-2 #16；默认关闭，DSH_EXPERT_TOOL_BUDGET 显式开启）：per-(任务,专家) 事件流计数+三档档位（alarm/wrap-up/interrupt），--json 信封 data.budget 机器消费面；--reset 编排者显式重置计数纪元（事件+检查点留痕；计数跨 reclaim 累计，#20 自动续领同受约束）；budget 自身零写不计入（--reset 除外）
+    python3 <技能目录>/tools/taskboard.py budget T3 [--reset]  # 执行面调用计数盘点（默认关闭，DSH_EXPERT_TOOL_BUDGET 开启后生效）；--reset 重置计数纪元
   - hook 降级语义（fail-open，均 stderr 告警放行不阻塞提交）：门禁脚本缺失 / python3 不可用（hook 头部 command -v 检测，装回自动恢复）/ 任务板缺失（含 archive 归档把板移走——归档后 hook 不再阻塞提交，提示重新 --install-hook 或 --uninstall-hook）；板在而三查不过仍拒绝提交（fail closed），紧急单次 git commit --no-verify 并记录。
 
 v2.8 M8-2 运行时门禁开关速查（详见 §3/§5/§6 对应段；沿 DSH_EXPERT_* 命名惯例）：
@@ -233,7 +234,7 @@ v2.8 M8-2 运行时门禁开关速查（详见 §3/§5/§6 对应段；沿 DSH_E
 
 并发正确性与失败语义（所有写命令均可选 `--expected-revision <N>`；不传新参数时行为与旧版完全一致）：
     python3 <技能目录>/tools/taskboard.py create "标题" --expected-revision 3   # CAS 乐观锁：写命令带 --expected-revision，与当前 revision 不符返回 {"error":"stale_revision",...} 并拒绝落盘；重读后携带最新 revision 重试
-  - 进程互斥：板写入经 <board>.lock 文件锁（fcntl.flock）串行化，CAS 校验-写入在锁内原子完成；无 fcntl 平台（如 Windows）降级为唯一 tmp + 原子替换（不互截板文件，强一致仅 POSIX 保证）。
+  - 进程互斥：板写入经 `<board>.lock` 文件锁串行化，CAS 校验-写入在锁内完成；POSIX 使用 `fcntl.flock`，Windows 使用标准库 `msvcrt.locking`。锁不可用或获取失败时命令失败，不静默降级；`TASKBOARD_DISABLE_FLOCK` 非空仍可显式关闭锁，因此不提供 CAS 原子保证。
     python3 <技能目录>/tools/taskboard.py claim T3 执行专家 --attempt <attempt_id>      # 派工代际：attempt_id 由编排者生成并随任务书下发；带新 attempt_id 认领即撤销旧代际
     python3 <技能目录>/tools/taskboard.py reassign T3 <新attempt_id> --owner 新专家     # 转派：先撤销旧 attempt（记入 attempt_revoked），旧代际的汇报随后被拒；已撤销代际不能经 reassign 复活；拒 draft/rejected/escalated（终态不可再动）
     python3 <技能目录>/tools/taskboard.py done T3 "结果摘要" --attempt <attempt_id>     # 执行方汇报必须携带派工时的 attempt_id（fail closed：任务无开放代际时被拒 {"error":"no_attempt",...}）；旧/已撤销代际返回 {"error":"stale_attempt",...}（fail/progress 同）

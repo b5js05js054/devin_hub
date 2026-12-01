@@ -1,6 +1,7 @@
 /** Public Agent Teams identities, durable records, and service request values. */
 
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { AgentOptions } from '@deepseek-ai/dsh-agent/types'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -168,6 +169,10 @@ export interface SpawnTeammateRequest {
   readonly prompt: ContentBlock[]
   readonly context: 'fresh' | 'fork'
   readonly provider: string
+  /** Child LLM defaults or validated tool selection; omission inherits the provider's defaults. */
+  readonly agentOptions?: AgentOptions
+  /** Independent fresh-child preset; omission inherits the Lead composition. Forks cannot select one. */
+  readonly agentPreset?: string
   readonly signal: AbortSignal
 }
 

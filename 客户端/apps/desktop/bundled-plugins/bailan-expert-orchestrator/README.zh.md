@@ -65,9 +65,9 @@ Find the project's documented startup command and trace it to its entry file. Ci
 
 | 场景 | 行为 |
 |------|------|
-| 收到任务 | 每轮**强制重新分诊**（三级：大型 / 小型实施 / 只读），杜绝"上一轮在做就直接续"的漂移 |
+| 收到任务 | 实施请求或上下文变化时重新分诊（大型 / 小型实施 / 只读）；五锚是里程碑、方案分叉或连续无进展时的协议自检，不是每步运行时强制 |
 | 大型任务 | **先召唤 PM 专家**（高级项目经理 / 项目推进专员）产出结构化计划，再逐项委派 |
-| 实施改动 | **一律委派专家执行**（合并花名册优先：bundled-core + 已启用来源；无匹配时回退自带专家库；dsh-agency-agents 为可选共存项而非依赖）；协调官只做只读验证 |
+| 实施改动 | 通常委派专家执行（合并花名册优先；无匹配时回退自带专家库）；协调官按任务需要验收，`readOnly` 是只读声明，不是权限沙盒 |
 | 并行协作 | 专家产出走**文件消息总线**落盘，协调官只读摘要不转述全文 |
 | 交付前 | **独立评审专家**（评审者 ≠ 实现者，回炉 ≤2 轮）+ **PM 检查点**，双门禁放行 |
 | 任务收尾 | 提炼 ≤3 条教训写入**经验池**，下次同类任务自动注入 |
@@ -83,7 +83,7 @@ Find the project's documented startup command and trace it to its entry file. Ci
         → 并行专家产出落盘消息总线 → 协调官只读摘要整合
         → 独立评审（回炉 ≤2）→ PM 检查点 → 交付
         → 经验沉淀（lessons.md）
-每步行动前过五锚自检：回顾｜收敛｜反跑题｜协作｜资源
+在里程碑、方案分叉或连续无进展时做五锚协议自检：回顾｜收敛｜反跑题｜协作｜资源
 ```
 
 ## 🧩 五大机制
@@ -93,29 +93,25 @@ Find the project's documented startup command and trace it to its entry file. Ci
 | 🎯 **每轮分诊 + 五锚自检** | 三级分诊 + 五项显式自检（含"连续 2 轮无进展→换策略或召 PM 重排"），跨轮不漂移 |
 | 📋 **任务板 taskboard.py** | 文件任务板：pending→ready→running→done/failed 状态机，`--dep` 依赖 DAG（done 自动解锁下游），崩溃 `recover` |
 | 💬 **消息总线 bus.py** | 信箱式落盘消息：`send/read/ack/broadcast/stats`，并行专家零转述协作，省协调官上下文 |
-| 🛡️ **交付门禁** | 独立评审（同意/部分同意/反对+理由，回炉上限 2 轮）→ PM 检查点，commit 前强制 |
+| 🛡️ **交付门禁** | 独立评审（同意/部分同意/反对+理由，回炉上限 2 轮）与 PM 检查点按任务验收；opt-in `commit-msg` hook 仅辅助检查任务号、running 状态和声明范围，不是通用授权平台 |
 | 💾 **经验池** | 全局 `lessons.md` + 项目级 `.expert-lessons.md` 双层沉淀，委派任务书自动注入相关教训 |
 | 🧙 **原生专家工具** | `list_experts`（浏览合并花名册，紧凑/展开双模式）、`summon_expert`（白纸精召：persona 经 sanitizePersona 注入，解析链 exact→aliases→无歧义 title，shadowed/disabled 拒绝，task 8000 码点上限）、`summon_experts`（批量 ≤8、并发 4、部分成功语义）。递归防护：spawn 子代理带六项 toolFilter deny（不可再召唤专家、不可嵌套 subagent/fork、不可 workflow），工具 schema default 3 纵深兜底——单层委派，无失控专家树 |
-| 📚 **每专家经验池 + persona 方法论分层**（v2.4.0） | summon 自动尾部注入 `expert-lessons/<slug>.md` 该专家历史教训（≤2000 字符，按字符截断，2K 上限，无命中零变化）；persona frontmatter `method:` + `<!-- methods-cut -->` 瘦身注入+按需深读指针（Top-5 bundled-core 已分层，fail-safe 全量回退，合入经预注册 A/B 实验门禁，档案见 `docs/internal/experiments/`）；`list_experts` 显式标注跨源 conflict/shadowed，自定义专家删除支持清理。已知限制：设置面板「清空已删除」按钮 UI 待接线（RPC 契约已就位） |
+| 📚 **每专家经验池 + persona 方法论分层** | summon 自动尾部注入 `expert-lessons/<slug>.md` 该专家历史教训（≤2000 字符，按字符截断，无命中零变化）；支持的 persona 方法文件提供按需深读指针，缺失时回退全量注入；`list_experts` 显式标注跨源 conflict/shadowed，自定义专家删除支持清理 |
 
 ## 🆕 v2.8 新特性
 
 | 特性 | 说明 |
 |------|------|
-| 🛡️ **委派安全门禁**（WP-7） | 围绕 `summon_expert` 的四层可审计执法：**origin chain 链路溯源**——每次派发在任务书末行追加标记，链上出现重复 (专家, cwd) 对即拒绝且报错含完整链路、深度由链长推导（默认开启，A/B 实验档案见 `docs/internal/experiments/`）；**四小门禁**——工件归属登记（`taskboard.py own`，冲突具名 `artifact_owned`）、A→B→A 委派振荡告警（非阻断）、effort 能力预检、per-cwd 写锁（`DSH_EXPERT_CWD_LOCK=1`，同 cwd 第二位写型专家当场拒绝而非排队）；**per-专家工具调用硬预算**（`DSH_EXPERT_TOOL_BUDGET`，默认关闭）——事件溯源计数（模型自报不计入）、三档（告警/收尾/中断——交付出口永不拒绝）、`budget <id> [--reset]`；**idle-edge 自动续领**（`DSH_EXPERT_IDLE_RECLAIM=1`，默认关闭）——最后一位在途专家成功收尾时经既有 claim 路径以 owner=编排者 领取 ready 无 owner 任务，领取≠派工、绝不自动召唤专家 |
-| 🧩 **per-专家档案与 prompt 瘦身**（WP-6 余项） | `~/.dsh/expert-profiles.json`（全局层）+ `<当前目录>/.dsh/expert-profiles.json`（项目层覆盖）按专家调 model / toolFilter 白黑名单 / skills / MCP server 白名单 / effort，每次 summon 现场重读（热改文件下次召唤即生效）；toolFilter 收窄与递归防护 deny 求并不放宽、空 allow fail-closed；persona 中 `<!-- tools: … -->…<!-- /tools -->` 标记段在点名工具对该专家全部不可见时整段剪除 |
+| 🛡️ **委派安全门禁** | 记录 origin chain，可报告委派振荡，并可使用工件归属和 opt-in per-cwd 写锁。显式实施绑定（如 `T3`）要求唯一任务板中的条目为 `ready`、owner 为空、依赖均为 `done`，且 CAS 认领成功后才启动专家；检查或认领失败会拒绝召唤。ready 仅表示任务板可派工，不证明批准者身份或宿主授权来源。readOnly、PM-only 和无显式任务 ID 使用独立路径；idle reclaim 只认领 ready/无 owner 任务，不自动召唤专家 |
+| 🧩 **per-专家档案与 prompt 瘦身** | 档案每次 summon 现场重读；缺文件保持默认，坏 JSON、缺少 `experts` 根、未知字段或拼错工具字段会在派工前拒绝。合法空配置使用 `{"experts":{}}`。普通专家显式 `tools.allow` 在宿主无法可靠执行时以 `expert_tool_allow_unsupported` 拒绝；Claude 格式专家保留受限 child allowlist。MCP 白名单依赖 `tools.schemas()`，枚举缺失或异常时只警告且不应用；`skills` 是提示约束，`readOnly` 不是权限沙盒 |
 | 🧾 **评审台账收口** | v2.7 评审后置 14 项台账全部处置：`taskboard.py --json` 结构化信封、bus 信箱根约定成文、归档同秒碰撞唯一后缀、视图超前/损坏归档板升格 `unrecoverable`，另四项书面裁定留档 |
-| 🔌 **兼容性** | `engines.dsh` / `@deepseek-ai/dsh-tools` 区间自 2.6.0 起未变（静态 semver 矩阵复验，记录见 `docs/internal/verification/`）；PROTOCOL 刷新清单维持 14 项 |
+| 🔌 **兼容性** | 当前客户端根 `package.json` 版本为 `0.2.2-rc.7`，插件包版本为 `2.9.8`；兼容区间以各自 package manifest 为准。历史 alpha 测试记录不作为当前 rc.7 验收证据 |
 
-### #16 硬预算 × #20 idle-edge 自动续领：建议组合开启
+### #16 工具预算与 #20 idle-edge 自动续领
 
-两个开关默认均**关闭**；若要开启，建议**同时开启**——各自补上对方留下的缺口。
+`DSH_EXPERT_TOOL_BUDGET` 默认关闭，只计入 taskboard 执行面命令（`claim`、`progress`、`heartbeat`、`done`、`fail`、`own`、`vote`）的每任务/专家事件流计数，不限制读取、shell、模型调用或其他编排命令；`done`/`fail` 仍是交付出口。`DSH_EXPERT_IDLE_RECLAIM=1` 是独立 opt-in，只在空闲边沿认领 ready 且无 owner 的任务，不自动召唤专家；续领或重新派工前必须由编排者核对当前 owner 与任务板状态。
 
-**#20 开而 #16 关时。** 每次成功的空闲边沿都会把 `ready` 且无 owner 的任务（每轮扫描 ≤8 条）以 owner=编排者 领取。领取后未及时派工的任务由 watchdog 从时间面接管（nudge→reclaim 回 `ready`、清 owner）——而下一个空闲边沿会再次领取。该 claim→reclaim→再 claim 的慢循环在此组合下**没有计数上限**：#16 的预算累计兜底只在 #16 开启时存在，而 watchdog reclaim 本身是编排面命令，不计入任何预算。
-
-**为什么它无害——但也仅是有界。** 三个事实兜住它：watchdog 时间窗为循环限速（每个时间窗至多一轮回收周期）、循环**零 token**（领取≠派工——扫描绝不召唤专家）、每一跳都在**事件流可见**（事件 `type=claim`，`args` 携带 `{owner, ids}` 可辨来源）。它可以空转，但花不掉 token、也藏不住。
-
-**建议。** 同时设置 `DSH_EXPERT_TOOL_BUDGET=1`：续领取道既有 claim 路径，per-(task, expert) 计数跨 reclaim 累计；interrupt 档当场拒绝（`budget_interrupted`），`budget <id> --reset` 是唯一放行出口。交付出口（`done`/`fail`）永不拒绝——中断=强迫交还，绝不阻断交付。
+续领只认领任务，不把认领伪装成实施；编排者需人工核对已有 owner 后再决定同一任务的后续派工或恢复。
 
 ## 🆕 v2.7 新特性
 
@@ -129,27 +125,27 @@ Find the project's documented startup command and trace it to its entry file. Ci
 
 | 特性 | 说明 |
 |------|------|
-| 🔒 **任务板并发正确性**（WP-1） | 全部写操作携带 `expected_revision` 乐观锁（旧 revision 返回具名错误且不落盘）；attempt 代际——转派撤销旧代际，旧代际的 done/汇报被拒；板文件损坏返回显式 `unrecoverable` 错误而非静默空列表；依赖写入前全图环检测 |
+| 🔒 **任务板并发** | 写命令支持 `--expected-revision`，旧 revision 具名拒绝且不落盘；POSIX 用 `fcntl`、Windows 用 `msvcrt` 将校验与写入串行化，缺少后端或 Windows 获取锁失败会拒绝命令。`TASKBOARD_DISABLE_FLOCK` 任何非空值显式关闭锁及原子 CAS。撤销代际不能汇报完成，坏板返回 `unrecoverable`，依赖写入前检查环 |
 | 📮 **消息总线 at-least-once**（WP-2） | 游标仅在收到成功回执后前进（投递中途崩溃可重投）；携带已撤销 attempt 的消息读取时归档、不进收件箱；收件箱仅剩过期消息时返回显式 skip-round 提示 |
 | 🛡️ **门禁执法平面**（WP-3，opt-in） | 零依赖 commit-msg hook（消息格式 + 任务存在性 + 文件范围三查），仅在用户显式开启时安装进你的仓库；验证回执绑定逐文件 SHA-256 范围指纹——回执后任一文件变动即失效 |
-| ⚡ **派工即回写**（WP-4a） | `summon_expert` 在发起会话当前工作目录的 `.expert-taskboards/` 下查找唯一任务板，按任务书中的 ID 认领任务，然后在同一目录启动专家。认领失败时，结果会附带原因。 |
-| ⚙️ **宿主设置页迁移**（WP-8a） | 插件用户配置迁至宿主 schemastery 命名空间（插件配置页），全部写操作带 `expectedRevision` 乐观并发；注册失败时降级放行，绝不阻断插件装载 |
+| ⚡ **派工即回写** | 显式实施任务要求唯一板、ready、owner 为空、依赖完成且 CAS 认领成功；失败返回拒绝，不启动专家。只读、明确的 PM 规划和无显式任务 ID 召唤保留各自路径 |
+| ⚙️ **插件配置** | 实现包含 provider 与提示级自动认领配置，当前 Loader 尚未展示其表单；公开「专家来源」页管理的是另一组数据 |
 
 ## 📦 安装
 
 本包由白岚客户端提供，包内技术名为 `bailan-expert-orchestrator`；会话预设选择「白岚专家提供」。会话 preset id 与数据目录保持 `expert-orchestrator`，不提供上游插件安装、支持或更新入口。
 
-升级桌面版后，重启客户端，新建会话并选择「白岚专家提供」。编排者和新召唤的专家可用 `browser` 打开网页、点击、填表和截图。专家档案可通过 `tools.deny` 禁用 `browser`，也可用不含 `browser` 的 `tools.allow` 限制访问。恢复专家会话时沿用最初召唤时保存的权限。重新召唤即可应用当前权限。
+升级桌面版后，重启客户端，新建会话并选择「白岚专家提供」。编排者和新召唤的专家可用 `browser` 打开网页、点击、填表和截图。专家档案可通过 `tools.deny` 禁用 `browser`；普通专家显式 `tools.allow` 在无法可靠执行时会拒绝召唤。恢复专家会话时沿用最初召唤时保存的限制；重新召唤即可应用当前档案设置。
 
 独立插件沿用 `python3` 运行任务板与消息总线；桌面通过 `DSH_EXPERT_ORCHESTRATOR_PYTHON` 指定解释器，并将 ASAR 内脚本解析到对应 `.asar.unpacked` 物理路径。桌面打包须解包两个 Python 脚本。内置 `trim-cli` 的 wrapper 与二进制不在本包内。
 
-公开「专家来源」设置面板仅管理专家来源与自定义专家，不安装或更新本插件；独立的宿主插件配置表单包含 provider 和自动认领开关。
+公开「专家来源」设置面板管理来源与自定义专家，不更新插件。实现支持 provider 与提示级自动认领配置，但当前 Loader 没有展示其独立设置表单。
 
 ### preset 注册机制（v2.5.0+ 起）
 
 自 DSH **0.1.7-alpha** 起，agent preset 是**由 bundle patch 携带的声明行**：一个 `name: '@deepseek-ai/dsh-agent-preset'`、Loader 行 id 为 `preset-<id>` 的插入行，完整 Cordis 组合内联在其 `config.plugins` 里。旧版目录机制（`~/.dsh/.agent-presets/<id>/` 下放 `preset.yml` + `agent.cordis.yml`）**已无任何读取方**——只部署目录的 preset 永远不会出现在会话预设选择器中。本插件因此把组合内联进自身 bundle patch（`cordis.patch.yml` 的 `preset-expert-orchestrator` 行），正常安装插件即可，重启 DSH 后预设即可见可选。`~/.dsh/.agent-presets/expert-orchestrator/` 目录继续作为 preset 的**运行时数据根**（技能、专家、经验池、专家来源）；声明行里的 `skill-filesystem` 用与部署器相同的 `DSH_HOME || ~/.dsh` 公式解析该目录。可续跑专家会话把当时的 persona 和工具限制保存到 `summon-presets/`；临时声明释放或宿主重启后，冷恢复按存档重建组合，且不把它加入预设选择器。存档机制之前建立的会话需要重新召唤。
 
-**DSH 版本要求（v2.6.0+；v2.9.1 起覆盖三个宿主版本行）：`engines.dsh >=0.1.7-alpha.2 <0.2.0-0 || >=0.2.0-rc.1 <0.3.0-0 || >=0.2.1-0 <0.3.0-0`**——声明行机制已在 DSH 0.1.7-alpha.2 上验证，并适配 DSH 0.2.0-rc.1；0.2.1-alpha 分支为现宿主线新增，因为严格 semver 下预发布版本不会命中比较器元组不同的区间（`(0,2,1)` ≠ `(0,2,0)`）。覆盖的宿主版本行：**`0.1.7-alpha.2`**（旧世代——one-shot 召唤，续跑探测回退旧轨）、**`0.2.1-alpha.1`**（长期运行宿主线）、**`0.2.1-alpha.2`**（现宿主——自插件 v2.9.1 起支持：该宿主移除了 `SubagentRuntime.start`，v2.9.0 及更早版本在其上无法注册专家工具；v2.9.1 切换为探测式 `startActivation` 新轨）。`@deepseek-ai/dsh-tools` peer 为 `>=0.1.6-alpha.1 <0.1.7-0 || >=0.1.7-alpha.2 <0.2.0-0 || >=0.2.0-rc.1 <0.3.0-0 || >=0.2.1-0 <0.3.0-0`，覆盖历史上支持的 0.1.6-alpha 线。验证范围（用户裁决 1B）：`0.2.1-alpha.2` 宿主行由静态声明校验与两代手势声明实测覆盖（见 `docs/internal/verification/` 的 v2.9.1 发布门禁记录）；宿主运行时项（召唤注册/通道可用）待发布重装后用户重启宿主补测。
+**当前兼容性**——客户端根 `package.json` 版本为 `0.2.2-rc.7`，本插件包版本为 `2.9.8`；DSH 与 `@deepseek-ai/dsh-tools` 兼容区间以 package manifest 为准。历史 alpha 测试记录不作为当前 rc.7 验收证据。升级桌面版后，重启客户端并新建「白岚专家提供」会话。
 
 ### 部署策略（与其他 preset 插件不同）
 
@@ -173,9 +169,9 @@ Find the project's documented startup command and trace it to its entry file. Ci
       name: '/绝对路径/bailan-expert-orchestrator/lib/index.js'
 ```
 
-升级语义：插件 `VERSION` 变更时会用安装包内容覆盖 PROTOCOL 文件（`agent.cordis.yml`、`preset.yml`、`skills/expert-orchestration/SKILL.md`、`skills/expert-orchestration/routing.md`、`skills/expert-orchestration/tools/taskboard.py`、`skills/expert-orchestration/tools/bus.py`、`skills/trim-cli/SKILL.md`、`skills/trim-cli/manifest.json`、`skills/trim-cli/entries`、`skills/trim-cli/reference`、`skills/expert-gestures`），外加现只含 11 个 bundled core 专家、按 PROTOCOL 随版本刷新的 `skills/expert-orchestration/experts/`，以及 `skills/expert-orchestration/source-registry.json` 与 `skills/expert-orchestration/roster-aliases.json`——共 14 项（PROTOCOL 刷新）。USER_DATA（`lessons.md`、`expert-sources/`——下载的来源包与合并花名册）只缺才补、绝不覆盖。升级到本版本后首次运行时，历史上适配过的专家副本会一次性迁移进 `expert-sources/legacy-adapted/`（冻结本地来源，默认启用）而非被删除。宿主层本地挂载不受该覆盖影响。
+部署修订变化时，部署器刷新声明的 PROTOCOL 文件，包括 preset、编排说明、Python 工具、核心专家与包文档；保留经验和运行时专家来源数据，不覆盖宿主层本地挂载。完整刷新清单以 `lib/index.js` 的 `PROTOCOL` 数组为准。
 
-存量迁移提示：若此前在 `agent.cordis.yml` 中手工加过 `expert-orchestrator-deploy` 条目，升级前应先迁移到宿主层 `cordis.patch.yml`，否则 VERSION 变更刷新会用出厂版覆盖该条目、静默断掉本地链路。
+存量迁移提示：若此前在 `agent.cordis.yml` 中手工加过 `expert-orchestrator-deploy` 条目，升级前应先迁移到宿主层 `cordis.patch.yml`，否则部署修订刷新会用出厂版覆盖该条目、静默断掉本地链路。
 
 ## 🚀 使用
 
@@ -189,10 +185,12 @@ Find the project's documented startup command and trace it to its entry file. Ci
 
 - **选专家**：从合并花名册（内置专家 + 已启用来源 + 自定义专家）里勾选，一次最多 8 位（`summon_experts` 的单批上限）。
 - **选团队**：把一组专家存成命名团队，之后一键选用。团队每队 1–8 位、最多 50 个，名称不超过 40 字、说明不超过 500 字；团队对所有会话可见，保存在运行时目录的 `expert-sources/teams.json`，部署刷新不会覆盖它。
-- **怎么生效**：选择只作用于该会话，并作为运行时上下文告诉编排者“本会话已指定这些专家”。之后直接交代任务即可——多位专家走 `summon_experts`，一位走 `summon_expert`；选的是团队时，编排者可以按任务内容只召唤相关成员，而不是每次全员出动。改选或清除后，下一条消息起按新的选择执行。
+- **怎么生效**：选择只作用于该会话，并作为运行时上下文告诉编排者“本会话已指定这些专家”。之后直接交代任务即可——多位专家走 `summon_experts`，一位走 `summon_expert`；选的是团队时，编排者可以按任务内容只召唤相关成员，而不是每次全员出动。独立且已就绪的多项任务优先一次批量提交；同一文件、未完成的依赖或无法分隔的共享写入须有序执行。任务板里的写入范围是协作约定，不是文件锁；`readOnly` 只用于声明真实只读任务，不是权限沙盒。改选或清除后，下一条消息起按新的选择执行。
 - **边界**：被停用、改名或移除的专家在选择器里显示为不可用，也不会写进给编排者的提示；被召唤的专家自己的会话不继承这份选择；磁盘上只保留最近更新的 200 个会话的选择，更早的会被清理。
 
-通过 `run_code` 召唤单个专家或专家小组时，工具返回后台任务编号 `jobId`。主会话继续处理独立工作，随后保留派工回合等待该回合的专家交付。等待期间可插话或停止，专家完成通知会让主代理在本轮继续。收到完成通知后，用 `job_output({ job_id: jobId })` 领取结果，用 `job_kill` 可停止任务。如果程序在显示编号前超时，可以用 `job_list` 找回已经派出的任务。直接召唤一位专家时，把任务、工作范围和验收条件交给专家即可。专家在子会话答复，宿主把结果交回主会话。收到独立的安全检查中断回执时，主会话显示该专家已中断，本次派工结束。只有收到后台任务编号才需要等待并领取结果。原生批量调用逐项返回成功专家的完整答复和失败专家的错误。
+省略 `background` 时，原生调用等待结果，PTC `run_code` 调用返回后台任务编号 `jobId`。正常完成时两种模式都以完整 JSON 交付：单专家含 `expert`、`answer` 与 `execution`，批量以 `results` 保留逐项答复/失败；所有结果都带 `delivery` 字节信息。两种模式都可指定 `background: true` 让主会话先继续独立工作，或指定 `background: false` 等待完整结果。后台方式需要宿主启用 jobs 与取结果工具；缺少服务会明确报错。主会话在派工回合内可接受插话或停止，收到完成通知后用 `job_output({ job_id: jobId })` 领取结果，使用 `job_kill` 取消任务。如果程序在显示编号前超时，先用 `job_list` 找回已接受的任务，不要重复派工。收到独立的安全检查中断或拒绝时，停止该项委派，不改写重试或转派。
+
+`expertTools.maxResultBytes` 限制插件整次结果 JSON 的 UTF-8 字节数（含元数据）：默认 32 KiB，最小 4096。PTC `run_code` 显示返回的对象时会另加排版。在程序里返回 `JSON.stringify(result)` 可显示紧凑 JSON 原文。`delivery.truncated` 为 true 时，按 `delivery.spill.retrievalHint` 领取保存的完整结果后再验收；存储不可用或保存失败会明确报错。`execution` 报告产生此次结果的子会话请求头及字段来源，冷恢复时取续跑这一轮的值。`null`/`unknown` 表示未观察到，不能据此确认服务端的思考预算。普通专家通过自己的预设明确选择父会话工具模式；导入的 Claude 格式专家保持受限的 native 工具。
 
 **在哪里看被召唤的专家**：专家以普通子智能体的身份运行（会话标题为 `expert:<名称>`），不是客户端「智能体团队」功能里的 teammate，所以不会出现在该面板的“成员”名单里。启用了「智能体团队」的 BaiLan 客户端会在面板的“成员”之外另列一栏“子智能体”，显示本会话召唤过的专家及其运行状态，点击可打开对应会话。本地专家可以读取根会话的团队任务板。需要补充信息时，用团队的 `list_agents` 查到可续写专家的 `target`，再用 `send_message` 发送。
 
@@ -202,7 +200,7 @@ Find the project's documented startup command and trace it to its entry file. Ci
 
 手势注入后，persona 仍按文件层前置链现场解析：**项目层 `<cwd>/.dsh/experts/<name>.md` > 全局层 `~/.dsh/experts/<name>.md` > 内置 `skills/expert-orchestration/experts/<name>.md`**（仅按 name 精确匹配）。这些快捷指令读取原生专家文件。`.claude/agents` 定义通过 `summon_expert` 召唤。文件修改在下次使用时生效。三层全部未命中时手势显式报加载失败，不会凭记忆模拟专家。
 
-边界与冲突裁决：手势**仅覆盖稳定花名册**——文件层专家（随建随变）与来源包专家（随来源管理）不注册手势；手势名与既有技能同名冲突由宿主确定性裁决（同层 rank 升序：项目 `.dsh/skills`=100 < 项目 `.agents/skills`=200 < 本 preset 手势=300 < 全局 `~/.dsh/skills`=400 < `~/.agents/skills`=500；跨层就近层整体胜出，败者告警忽略）——用户项目层自建同名技能确定性地优先于手势。两代宿主（0.1.7-alpha.2 与 0.2.x）技能声明行格式与手势机制逐维一致（验证记录见 `docs/internal/verification/`）；已部署 preset 的手势层随下一次 VERSION 标记刷新生效（需重启级验证的项见该记录「待用户重启后补测」）。
+边界与冲突裁决：手势**仅覆盖稳定花名册**——文件层专家（随建随变）与来源包专家（随来源管理）不注册手势；手势名与既有技能同名冲突由宿主确定性裁决（同层 rank 升序：项目 `.dsh/skills`=100 < 项目 `.agents/skills`=200 < 本 preset 手势=300 < 全局 `~/.dsh/skills`=400 < `~/.agents/skills`=500；跨层就近层整体胜出，败者告警忽略）——用户项目层自建同名技能确定性地优先于手势。已部署 preset 的手势层随下一次 VERSION 标记刷新生效；发布验证以当前客户端 package manifest 与现行文档契约为准。
 
 ## 📚 专家来源项目
 
@@ -231,7 +229,7 @@ Find the project's documented startup command and trace it to its entry file. Ci
 
 本 preset 不硬编码任何特定部署的工具名（搜索/浏览器/外部 API），所有机制基于 DSH 标准工具 + 两个零依赖 Python 脚本，可直接跨环境使用。
 
-**宿主代际实测状态（v2.6.0，用户裁决 1B）**：本轮发布门禁仅对现宿主 `0.2.1-alpha.1` 做了实测（npm pack 产物完整性、tarball 独立加载、声明一致性、PROTOCOL 刷新沙箱演练——均通过）；`0.1.7-alpha.2` 线的 peer/engines 声明保持覆盖但本轮未复测，以静态兼容为准；真实插件装载、summon 端到端、任务板读写、设置页渲染、commit-msg hook 安装执行等需要重启宿主的验证，标注为**待用户重启宿主后补测**。
+**当前验收状态**：客户端根版本以 `package.json` 为准（当前 `0.2.2-rc.7`），插件包版本为 `2.9.8`；当前实现与宿主回归已由现行测试覆盖，历史 alpha 记录不作为 rc.7 验收证据。
 
 ## 🤝 致谢
 

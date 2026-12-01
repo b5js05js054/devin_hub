@@ -31,7 +31,7 @@ async function waitForExpertEvent(ctx, jobs, agent, activeIds, signal) {
   }
 }
 
-/** Run nested summons under job control and keep their initiating turn open for delivery. */
+/** Run summons under optional job control and keep background turns open for delivery. */
 export function createSummonDispatcher(ctx) {
   const turns = new WeakMap()
   ctx.on?.('agent/pre-step', ({ agent, signal }, next) => {
@@ -50,8 +50,9 @@ export function createSummonDispatcher(ctx) {
     if (activeIds.size) return waitForExpertEvent(ctx, jobs, agent, activeIds, signal)
   })
 
-  return (exec, label, run) => {
-    if (exec?.parent === undefined) return run(exec)
+  return (exec, label, run, { background } = {}) => {
+    const useBackground = background === undefined ? exec?.parent !== undefined : background === true
+    if (!useBackground) return run(exec)
     exec.signal.throwIfAborted()
     const agent = exec.agent
     if (!agent) throw new Error('召唤专家需要主会话')
@@ -67,7 +68,7 @@ export function createSummonDispatcher(ctx) {
         const cancelled = () => turn?.signal.aborted ? { status: 'killed', notifyOwner: false } : { status: 'killed' }
         return {
           cancel: reason => controller.abort(reason),
-          done: run({ agent, signal }).then(
+          done: run({ agent, signal, parent: exec.parent, callId: exec.callId, rootCallId: exec.rootCallId }).then(
             value => signal.aborted ? cancelled() : { status: 'completed', result: JSON.stringify(value) },
             error => signal.aborted ? cancelled() : { status: 'failed', detail: String(error?.message ?? error) },
           ),

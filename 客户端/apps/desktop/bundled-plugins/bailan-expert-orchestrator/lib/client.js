@@ -220,6 +220,18 @@ window.__ModuleLoader__.load({
 			};
 		}
 		var scanFindingSchema = vLooseRecord();
+		/** v2.2 行级专家（来源行展开清单 + per-expert 启停）：enabled 为 roster 布尔，
+		 *  disabled 为显式停用（host expertEnabled 缺省=启用、只存停用项）。 */
+		var fileEntrySchema = vObject({
+			file: vString(1, 512),
+			slug: vOptional(vString(1, 128)),
+			name: vNullable(vString(0, 256)),
+			title: vNullable(vString(0, 512)),
+			enabled: vBoolean(),
+			shadowed: vOptional(vBoolean()),
+			disabled: vOptional(vBoolean()),
+			custom: vOptional(vBoolean()),
+		});
 		var sourceEntrySchema = vObject({
 			id: vString(1, 128),
 			name: vString(1, 128),
@@ -268,18 +280,6 @@ window.__ModuleLoader__.load({
 			members: vArray(dedupMemberSchema),
 			representative: vObject({ sourceId: vString(1, 128), file: vString(1, 512) }),
 			rule: vString(0, 64),
-		});
-		/** v2.2 行级专家（来源行展开清单 + per-expert 启停）：enabled 为 roster 布尔，
-		 *  disabled 为显式停用（host expertEnabled 缺省=启用、只存停用项）。 */
-		var fileEntrySchema = vObject({
-			file: vString(1, 512),
-			slug: vOptional(vString(1, 128)),
-			name: vNullable(vString(0, 256)),
-			title: vNullable(vString(0, 512)),
-			enabled: vBoolean(),
-			shadowed: vOptional(vBoolean()),
-			disabled: vOptional(vBoolean()),
-			custom: vOptional(vBoolean()),
 		});
 		/** v2.2 自定义专家摘要（顶层 customExperts[]；prompt 不下发只给长度）。 */
 		var customExpertSummarySchema = vObject({

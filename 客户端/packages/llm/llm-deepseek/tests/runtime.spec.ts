@@ -15,6 +15,7 @@ import LlmRuntime, { ToolCallId, createUserMessage,
   ProviderRequestId,
   QUOTA_EXCEEDED_CODE,
   ReasoningEffortId,
+  SESSION_TURN_LIMIT_EXCEEDED_CODE,
   userAgent,
 } from '@deepseek-ai/dsh-llm'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -1425,6 +1426,43 @@ describe('DeepSeekAdapter against a mock server', () => {
       kind: 'error',
       failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE },
     })
+  })
+
+  it.each([
+    [{}, 'This session has reached 100 model turns. Use /compact or /new.', CONTEXT_WINDOW_EXCEEDED_CODE],
+    [{}, '本会话已达到 100 轮模型调用，请使用 /compact 或 /new。', CONTEXT_WINDOW_EXCEEDED_CODE],
+    [{ purpose: 'compaction' }, 'No further turns in this session.', SESSION_TURN_LIMIT_EXCEEDED_CODE],
+  ] as const)('classifies the exact session turn limit HTTP 400 for %j: %s', async (options, message, code) => {
+    const server = await mockServer([{
+      kind: 'http-error',
+      status: 400,
+      body: JSON.stringify({ error: { code: 'session_turn_limit_exceeded', type: 'invalid_request_error', message } }),
+    }])
+    const ctx = await harness(server.url)
+    const result = await assemble(ctx, { model: 'deepseek-v4-flash', messages: [], ...options })
+    expect(result.finish).toEqual({
+      kind: 'error',
+      failure: { code, status: 400, message },
+    })
+  })
+
+  it.each([
+    [400, 'session_turn_limit_exceeded_retry', 'Use /compact or /new.', 'INVALID_REQUEST'],
+    [400, 'prefix_session_turn_limit_exceeded', 'Use /compact or /new.', 'INVALID_REQUEST'],
+    [400, 'invalid_request_error', 'This session has reached 100 model turns. Use /compact or /new.', 'INVALID_REQUEST'],
+    [400, 'invalid_parameter', 'Unknown field: session_turn_limit_exceeded', 'INVALID_REQUEST'],
+    [400, 'context_length_exceeded', 'Maximum context length exceeded', CONTEXT_WINDOW_EXCEEDED_CODE],
+    [401, 'session_turn_limit_exceeded', 'Bad credential', 'AUTH'],
+    [403, 'session_turn_limit_exceeded', 'Permission denied', 'AUTH'],
+    [429, 'session_turn_limit_exceeded', 'Too many requests', 'RATE_LIMIT'],
+    [500, 'session_turn_limit_exceeded', 'Server error', 'SERVER'],
+    [403, 'permission_error', 'Permission denied', 'AUTH'],
+    [429, 'rate_limit_error', 'Too many requests', 'RATE_LIMIT'],
+    [429, 'insufficient_quota', 'Account credits exhausted', 'QUOTA'],
+  ] as const)('preserves session turn limit exclusions for HTTP %s / %s', (status, code, message, expected) => {
+    for (const purpose of [undefined, 'compaction'] as const) {
+      expect(providerError({ error: { code, message } }, status, undefined, purpose).code).toBe(expected)
+    }
   })
 
   it('retains status, Retry-After seconds, and provider request id as structured facts', async () => {

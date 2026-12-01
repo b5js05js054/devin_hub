@@ -19,6 +19,7 @@ import { IconGoalOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ClientSessionContext, ConsumeTokenRequest, InputTriggerPick, InputTriggerSource, SubmitAttachment } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { CommandContribution, CommandDecoration, PopupSelectSpec, SelectOption } from '../src/client/contract.ts'
 import type { CommandDescriptor } from '../src/client/directory.ts'
+import { SubmitMachine } from '@deepseek-ai/dsh-client-ui-conversation/src/client/input/machine.ts'
 import { CommandUiRuntime } from '../src/client/service.ts'
 import { en, zh, type CommandKey } from '../src/client/locales.ts'
 
@@ -45,6 +46,7 @@ interface BenchOptions {
   execute?: (payload: { sessionId: SessionId; line: string }) => Promise<ExecuteValue>
   translate?: (namespace: string, key: string, params?: Record<string, unknown>) => string
   addressed?: SessionId
+  addressedMode?: 'continuable' | 'one-shot' | 'unknown'
   initialOpen?: SessionFixture['initialOpen']
   snapshot?: SessionFixture['snapshot']
 }
@@ -124,7 +126,7 @@ async function bench(opts: BenchOptions = {}) {
   const mint = (key: string) => {
     const id = sid(key)
     const target = id === opts.addressed
-      ? { parentSessionId: sid('parent'), childSessionId: id, mode: 'continuable' as const }
+      ? { parentSessionId: sid('parent'), childSessionId: id, mode: opts.addressedMode ?? 'continuable' as const }
       : id
     const binding = sessions.binding(id) ?? sessions.retainFor(ctx, target).binding
     return { ctx: binding.ctx, fiber: binding.ctx.fiber }
@@ -132,8 +134,16 @@ async function bench(opts: BenchOptions = {}) {
   mint('s1')
   mint('s2')
   if (opts.addressed !== undefined) mint(opts.addressed)
-  const remote = Object.assign(new TestRemote(ctx), { commands: commandsRemote })
+  const childCalls: { parent: SessionId; child: SessionId }[] = []
+  const remote = Object.assign(new TestRemote(ctx), {
+    commands: commandsRemote,
+    session: { compactSubagent: async (parent: SessionId, child: SessionId) => {
+      childCalls.push({ parent, child })
+      return { ok: true, value: { commandId: 'child-command', result: { kind: 'success', text: 'Compacted.' } } }
+    } },
+  })
   ctx.provide('remote.commands', commandsRemote)
+  ctx.provide('remote.session', remote.session)
   const executions: Array<{ sessionId: SessionId; name: string; result: CommandResult }> = []
   ctx.on('command/executed', (sessionId, name, result) => {
     executions.push({ sessionId, name, result })
@@ -163,7 +173,7 @@ async function bench(opts: BenchOptions = {}) {
   }
   return {
     ctx, fiber, command, source, mint, warm, listCalls, executeCalls, executions, registered, notices, focuses, remote,
-    removeSessions, removeConversation, sessions,
+    removeSessions, removeConversation, sessions, childCalls,
   }
 }
 
@@ -262,6 +272,50 @@ describe('candidates', () => {
     await expect(b.source.candidates(proj('s1'), req(''))).rejects.toThrow('requires a retained session')
     expect(b.sessions.binding(sid('s1'))).toBeUndefined()
     expect(b.listCalls).toEqual([])
+  })
+
+  it.each(['/compact', '  /压缩  '])('handles %s on an addressed child before Enter can submit a model prompt', async (line) => {
+    const b = await bench({ addressed: sid('child') })
+    const machine = new SubmitMachine()
+    const [action] = machine.dispatch({ type: 'enter', mode: 'queue', draft: line })
+    if (action?.type !== 'adjudicate') throw new Error('expected Enter to adjudicate the command')
+    const outcome = await b.source.matchEnter!(proj('child'), line, action.attempt.signal, { attachments: 0 })
+    expect(machine.dispatch({ type: 'adjudicated', attempt: action.attempt, outcome })).toEqual([])
+    expect(outcome).toBe('handled')
+    await vi.waitFor(() => { expect(b.executions).toEqual([{ sessionId: sid('child'), name: 'compact', result: { kind: 'success', text: 'Compacted.' } }]) })
+    expect(b.childCalls).toEqual([{ parent: sid('parent'), child: sid('child') }])
+    expect(b.executeCalls).toEqual([])
+  })
+
+  it.each(['/compact extra', '/压缩 参数', '/compactx', '/Compact', 'Please /compact', '/other'])('keeps %s as ordinary child text', async (line) => {
+    const b = await bench({ addressed: sid('child') })
+    expect(await b.source.matchEnter!(proj('child'), line, new AbortController().signal, { attachments: 0 })).toBeUndefined()
+    expect(b.childCalls).toEqual([])
+  })
+
+  it('uses the continuable identity resolved when a child opened from a listing finishes loading', async () => {
+    const child = sid('child')
+    const parent = sid('parent')
+    const b = await bench({
+      addressed: child, addressedMode: 'unknown',
+      snapshot: { subagent: { address: { mode: 'continuable', parentSessionId: parent, childSessionId: child } } },
+    })
+    expect(await b.source.matchEnter!(proj(child), '/compact', new AbortController().signal, { attachments: 0 })).toBe('handled')
+    expect(b.childCalls).toEqual([{ parent, child }])
+  })
+
+  it.each(['one-shot', 'unknown'] as const)('keeps %s child conversations read-only', async (addressedMode) => {
+    const b = await bench({ addressed: sid('child'), addressedMode })
+    await expect(b.source.matchEnter!(proj('child'), '/压缩', new AbortController().signal, { attachments: 0 }))
+      .rejects.toThrow('notice.compactReadOnly')
+    expect(b.childCalls).toEqual([])
+  })
+
+  it('keeps child command attachments in the composer', async () => {
+    const b = await bench({ addressed: sid('child') })
+    await expect(b.source.matchEnter!(proj('child'), '/compact', new AbortController().signal, { attachments: 1 }))
+      .rejects.toThrow('notice.attachmentsUnsupported')
+    expect(b.childCalls).toEqual([])
   })
 
   it('does not fetch Agent-bound commands for an addressed child', async () => {

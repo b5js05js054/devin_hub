@@ -42,6 +42,15 @@ const TOKEN_ALIASES = new Map(
 )
 
 /**
+ * Look up a localized first-party command spelling.
+ * @param token - exact typed name without its leading slash.
+ * @returns the built-in name associated with this spelling.
+ */
+export function builtinTokenName(token: string): BuiltinCommandName | undefined {
+  return TOKEN_ALIASES.get(token)
+}
+
+/**
  * Resolve typed spelling against the current Session's effective definitions.
  * @param token - typed name without its leading slash.
  * @param descriptors - effective descriptors in the Session's ready catalog.
@@ -53,7 +62,7 @@ export function resolveCommand(
 ): CommandDescriptor | undefined {
   const exact = descriptors.find(descriptor => descriptor.name === token)
   if (exact !== undefined) return exact
-  const name = TOKEN_ALIASES.get(token)
+  const name = builtinTokenName(token)
   if (name === undefined) return undefined
   return descriptors.find(descriptor => descriptor.definitionId === BUILTINS[name])
 }

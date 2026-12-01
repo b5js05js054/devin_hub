@@ -136,7 +136,10 @@ it('delivers the expert answer after the dispatching program times out', async (
   expect(ends).toEqual(['completed'])
   expect(parent.inbox.nextStep.filter(m => m.source.kind === 'tool-jobs')).toHaveLength(1)
   const collected = await call('return await tools.job_output({ job_id: ' + JSON.stringify(job!.id) + ' })')
-  expect(collected.value).toMatchObject({ result: { job: { status: 'completed' }, text: JSON.stringify({ expert: 'generalist', answer: 'review finished' }) } })
+  expect(collected.value).toMatchObject({ result: { job: { status: 'completed' }, text: expect.any(String) } })
+  expect(JSON.parse((collected.value as { result: { text: string } }).result.text)).toMatchObject({ expert: 'generalist', answer: 'review finished',
+    delivery: { truncated: false },
+  })
 })
 
 it('returns a team job and preserves both its answer and its per-expert error', async () => {
@@ -148,10 +151,11 @@ it('returns a team job and preserves both its answer and its per-expert error', 
   release.resolve()
   expect((await ctx.jobs.wait(job!.id, 3000, parent.id)).status).toBe('completed')
   const collected = await call('return await tools.job_output({ job_id: ' + JSON.stringify(job!.id) + ' })')
-  expect(collected.value).toMatchObject({ result: { job: { status: 'completed' }, text: JSON.stringify({ results: [
+  expect(collected.value).toMatchObject({ result: { job: { status: 'completed' }, text: expect.any(String) } })
+  expect(JSON.parse((collected.value as { result: { text: string } }).result.text)).toMatchObject({ results: [
     { expert: 'generalist', ok: true, answer: 'review finished' },
     { expert: 'Missing', ok: false, error: '专家不存在：Missing；可先调用 list_experts 浏览花名册（惯用名见 roster-aliases.json）' },
-  ] }) } })
+  ], delivery: { truncated: false } })
 })
 
 it.each([true, false])('stops a running expert when the owner kills its job (resume %s)', async resume => {
@@ -334,11 +338,14 @@ it('shows each native batch answer and failure in the next model request', async
   parent.followup(createUserMessage({ content: [{ type: 'text', text: 'Get the reviews' }], source: { kind: 'user' } }))
   await parent.whenIdle()
   const result = model.requests.at(-1)?.messages.find(message => message.role === 'tool' && message.source.callId === ToolCallId('batch'))
-  expect(result?.content).toEqual([{ type: 'text', text: [
-    '召唤结果：', '- generalist:', 'review line one', 'review line two',
-    '- Missing: 失败（专家不存在：Missing；可先调用 list_experts 浏览花名册（惯用名见 roster-aliases.json））',
-    '- code-reviewer:', 'Types checked.',
-  ].join('\n') }])
+  expect(result?.content).toEqual([{ type: 'text', text: expect.any(String) }])
+  const rendered = result!.content[0]!
+  if (rendered.type !== 'text') throw new Error('Expected the expert JSON result as text')
+  expect(JSON.parse(rendered.text)).toMatchObject({ results: [
+    { expert: 'generalist', ok: true, answer: 'review line one\nreview line two' },
+    { expert: 'Missing', ok: false, error: '专家不存在：Missing；可先调用 list_experts 浏览花名册（惯用名见 roster-aliases.json）' },
+    { expert: 'code-reviewer', ok: true, answer: 'Types checked.' },
+  ], delivery: { truncated: false } })
 })
 
 it('preserves the answer returned by a direct summon', async () => {
@@ -347,6 +354,7 @@ it('preserves the answer returned by a direct summon', async () => {
   const result = await ctx.tools.execute({
     name: 'summon_expert', agent: parent, arguments: task, callId: ToolCallId('native'), signal: new AbortController().signal,
   })
-  expect(result.value).toEqual({ expert: 'generalist', answer: 'review finished' })
+  expect(result.value).toMatchObject({ expert: 'generalist', answer: 'review finished', delivery: { truncated: false } })
+  expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(result.value) }])
   expect(ctx.jobs.list(parent.id)).toEqual([])
 })

@@ -1,0 +1,13 @@
+# Exercise the real Bash provider used by the recorded parent and child calls.
+- id: pwsh-sandbox
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: bash-sandbox
+  disabled: false
+- id: tool-bash
+  disabled: false
+
+- insert:
+    - id: team-direct-inbox-receipt
+      name: './check-receipt.mjs'

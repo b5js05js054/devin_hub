@@ -125,6 +125,31 @@ describe('LlmRuntime', () => {
     expect(isContextWindowExceededError('input exceeds the model context window limit')).toBe(true)
   })
 
+  it.each([
+    'session_turn_limit_exceeded',
+    '400: {"code":"session_turn_limit_exceeded","type":"invalid_request_error","message":"Turn limit fixture."}',
+    'HTTP 400: {"error":{"code":"session_turn_limit_exceeded","message":"本会话已达到 100 轮模型调用，请使用 /compact 或 /new。"}}',
+  ])('recognizes the exact session turn limit code for context recovery: %s', (detail) => {
+    expect(isContextWindowExceededError(detail)).toBe(true)
+  })
+
+  it.each([
+    'session_turn_limit_exceeded_retry',
+    'prefix_session_turn_limit_exceeded',
+    'xsession_turn_limit_exceeded',
+    'session_turn_limit_exceeded2',
+    'session_turn_limit_exceeded-extra',
+    'session_turn_limit_exceeded.extra',
+    'session_turn_limit_exceed',
+    'SESSION_TURN_LIMIT_EXCEEDED',
+    '400: {"code":"bad_input","message":"Unknown field: session_turn_limit_exceeded"}',
+    '400: {"code":"session_turn_limit_exceeded"',
+    'HTTP 400: This session has reached 100 model turns. Use /compact or /new.',
+    'HTTP 400: 本会话已达到 100 轮模型调用，请使用 /compact 或 /new。',
+  ])('does not treat similar session turn limit text as a recovery code: %s', (detail) => {
+    expect(isContextWindowExceededError(detail)).toBe(false)
+  })
+
   it('does not mistake unrelated input validation for context-window overflow', () => {
     expect(isContextWindowExceededError('invalid request: malformed tool arguments')).toBe(false)
     expect(isContextWindowExceededError('invalid input: temperature exceeds maximum allowed value')).toBe(false)

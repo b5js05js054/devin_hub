@@ -1,0 +1,87 @@
+{
+  "initial": [
+    {
+      "name": "notebook_edit",
+      "description": "Edit one code or Markdown cell in a Jupyter v4 .ipynb file. Read the notebook first. Replacing code clears its outputs and execution count. Cells are never executed.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "Path to the existing .ipynb file."
+          },
+          "edit_mode": {
+            "type": "string",
+            "description": "Operation on the selected cell or insertion position.",
+            "enum": [
+              "insert",
+              "replace",
+              "delete"
+            ]
+          },
+          "cell_id": {
+            "type": "string",
+            "description": "Existing cell id. Supply exactly one of cell_id or cell_index. Insert places the new cell before this id."
+          },
+          "cell_index": {
+            "type": "integer",
+            "description": "Zero-based cell index. Insert at index 0 to prepend or at the cell count to append."
+          },
+          "cell_type": {
+            "type": "string",
+            "description": "Required for insert. Replace defaults to the existing type. Omit for delete.",
+            "enum": [
+              "code",
+              "markdown"
+            ]
+          },
+          "new_source": {
+            "type": "string",
+            "description": "Full cell source for insert or replace, including any newlines. An empty string creates an empty source. Omit for delete."
+          },
+          "sandbox_permissions": {
+            "type": "string",
+            "description": "The narrowest wider sandbox mode for a one-shot retry of the exact operation the sandbox just denied; the retry asks the user for approval.",
+            "enum": [
+              "workspace-write",
+              "danger-full-access"
+            ]
+          },
+          "justification": {
+            "type": "string",
+            "description": "Required with sandbox_permissions: one sentence for the user explaining why this exact file operation needs the wider access. Use the language of the user’s current request."
+          }
+        },
+        "required": [
+          "file_path",
+          "edit_mode"
+        ]
+      }
+    },
+    {
+      "name": "notebook_read",
+      "description": "Read a bounded cell window from a Jupyter v4 .ipynb notebook, including source, stored execution counts, and historical text/error outputs. Cells are never executed; stored outputs may be stale. Images and other rich data are described, not returned as base64.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "Path to the .ipynb file, resolved by the filesystem backend."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Zero-based first cell to return. Defaults to 0."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cells to return. Defaults to 2000; must not exceed 2000."
+          }
+        },
+        "required": [
+          "file_path"
+        ]
+      }
+    }
+  ],
+  "changes": []
+}

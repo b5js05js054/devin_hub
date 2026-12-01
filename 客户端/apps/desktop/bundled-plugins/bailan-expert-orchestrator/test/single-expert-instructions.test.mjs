@@ -89,3 +89,26 @@ test('the caller collects background receipts, consumes direct results, and stop
   for (const result of ['answer', 'results']) assert.ok(guidance.includes(result), result)
   assert.match(guidance, /拒绝.{0,20}安全中断.{0,20}停止/u)
 })
+
+test('independent ready work is batched by dependency and non-overlapping write scope', () => {
+  const section = protocol.match(/^## 3\.[^\n]*\n([\s\S]*?)^## 4\./mu)[1]
+  assert.match(section, /就绪且无依赖[^。\n]*优先[^。\n]*summon_experts/u)
+  assert.match(section, /写入范围互不重叠/u)
+  assert.match(section, /同一文件|前置任务/u)
+  assert.doesNotMatch(section, /同一仓库同一时间只委派一个写型专家|分批串行提交/u)
+  assert.match(section, /readOnly[^。\n]*不是权限沙盒/u)
+})
+
+test('the caller can choose background delivery and uses acceptance rather than a fixed tool-count budget', () => {
+  assert.match(protocol, /background: true/u)
+  assert.match(protocol, /background: false/u)
+  assert.match(protocol, /工具次数[^。\n]*计划估算[^。\n]*非硬上限/u)
+  assert.match(protocol, /超出估算[^。\n]*检查点/u)
+})
+
+test('the caller retrieves spilled results and treats unobserved execution settings as unknown', () => {
+  assert.match(protocol, /delivery[.]truncated/u)
+  assert.match(protocol, /delivery[.]spill[.]retrievalHint/u)
+  assert.match(protocol, /不[^。\n]*重复派工/u)
+  assert.match(protocol, /execution[^。\n]*unknown/u)
+})

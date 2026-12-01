@@ -17,7 +17,7 @@ import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type {
-  DraftAttachmentId, DraftAttachmentSerializationResult, DraftInitializationOptions, DraftInitializationResult, InputTriggerController,
+  CodeReference, CodeReferenceResult, DraftAttachmentId, DraftAttachmentSerializationResult, DraftInitializationOptions, DraftInitializationResult, InputTriggerController,
   SessionInputResolver, SessionInput, SubmitOutcome,
 } from '../contract/input.ts'
 import type { ComposerKeyboard, ReferenceInsert } from '../contract/draft-editor.ts'
@@ -103,6 +103,21 @@ export class InputHub implements SessionInputResolver {
       })
     }
     return this.shell(id).addFiles(references, [])
+  }
+
+  insertCodeReference(id: SessionId, reference: CodeReference): CodeReferenceResult {
+    if (reference.text === '') return 'empty'
+    const binding = this.sessions().binding(id)
+    if (binding === undefined) return 'unavailable'
+    // Bound allocation before looking for a fence and then bound the complete emitted reference.
+    if (reference.text.length > 32_768 || reference.path.length > 4_096) return 'too-large'
+    const runs = reference.text.match(/`+/g) ?? []
+    const fence = '`'.repeat(Math.max(3, ...runs.map(run => run.length + 1)))
+    const shell = this.shellFor(binding)
+    const prefix = shell.draftSnapshot.text === '' ? '' : '\n\n'
+    const text = `${prefix}${reference.path}:${reference.startLine}:${reference.startColumn}-${reference.endLine}:${reference.endColumn}\n${fence}\n${reference.text}\n${fence}\n`
+    if (new TextEncoder().encode(text).byteLength > 32_768) return 'too-large'
+    return shell.appendText(text) ? 'inserted' : 'unavailable'
   }
 
   requestDraftInitialization(binding: SessionBinding, options: DraftInitializationOptions): DraftInitializationResult {

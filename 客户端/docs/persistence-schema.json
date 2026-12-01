@@ -5980,7 +5980,7 @@
       "kind": "event",
       "event": "compaction/summary",
       "surface": false,
-      "digest": "e2f9a41e0989f54ed8cee80f8db2bcf9d60a5c810dc9d45b83fa050b9dce7602",
+      "digest": "66cddd90d9ab4a8e9c0110279e3279116b7a8711a6bc6ee9ddfebd77e0f70eb4",
       "schema": {
         "root": 0,
         "nodes": [
@@ -6009,7 +6009,7 @@
               },
               {
                 "name": "type",
-                "type": 35,
+                "type": 36,
                 "optional": false
               }
             ],
@@ -6019,7 +6019,7 @@
             "kind": "union",
             "types": [
               2,
-              34
+              35
             ]
           },
           {
@@ -6081,8 +6081,13 @@
                 "optional": false
               },
               {
-                "name": "usage",
+                "name": "turnLimitRetry",
                 "type": 33,
+                "optional": true
+              },
+              {
+                "name": "usage",
+                "type": 34,
                 "optional": true
               }
             ],
@@ -6407,6 +6412,22 @@
             "kind": "object",
             "properties": [
               {
+                "name": "message",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "model",
+                "type": 3,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
                 "name": "cacheReadTokens",
                 "type": 5,
                 "optional": true
@@ -6494,7 +6515,7 @@
               },
               {
                 "name": "usage",
-                "type": 33,
+                "type": 34,
                 "optional": true
               }
             ],
@@ -22548,11 +22569,11 @@
       "digest": "07e1a58c58b593f507b8e7f25723bb0aa42baae6e00f5ecfddf28cb1e64d3235",
       "names": [
         "packages/session/session-title/src/types.ts#SessionTitleModelIdentity",
-        "packages/subagent/tool-subagent/src/model-selection.ts#AllowedModelRoute"
+        "packages/subagent/subagent/src/model-selection.ts#AllowedModelRoute"
       ],
       "sources": [
         "packages/session/session-title/src/types.ts:20",
-        "packages/subagent/tool-subagent/src/model-selection.ts:9"
+        "packages/subagent/subagent/src/model-selection.ts:9"
       ]
     },
     {
@@ -22623,7 +22644,7 @@
       "digest": "0bcfaf5566d271028429ac7b562cb59053c9d78b8ae14708c35fac835108d1b1",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:236"
+        "packages/experimental/agent-team/src/types.ts:241"
       ]
     },
     {
@@ -22654,7 +22675,7 @@
       "digest": "0d47a8f3d847243c4488e755ad4cab7a04ac5d4621b9c81865524cf3f4d8536f",
       "names": [],
       "sources": [
-        "packages/subagent/tool-subagent/src/model-selection-state.ts:17"
+        "packages/subagent/subagent/src/model-selection-state.ts:43"
       ]
     },
     {
@@ -23008,7 +23029,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMessageSource"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:138"
+        "packages/experimental/agent-team/src/types.ts:139"
       ]
     },
     {
@@ -23179,7 +23200,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMessageSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:129"
+        "packages/experimental/agent-team/src/types.ts:130"
       ]
     },
     {
@@ -23396,7 +23417,7 @@
         "packages/core/tools/src/index.ts#ToolRestriction"
       ],
       "sources": [
-        "packages/core/tools/src/index.ts:701"
+        "packages/core/tools/src/index.ts:703"
       ]
     },
     {
@@ -23477,7 +23498,7 @@
       "digest": "43f1262d3c3221264aa86902a14771b718ab38489796519f85a4274032308f0f",
       "names": [],
       "sources": [
-        "packages/core/agent/src/types.ts:96"
+        "packages/core/agent/src/types.ts:109"
       ]
     },
     {
@@ -23632,9 +23653,9 @@
         "packages/attachment/attachment/src/brand.ts:6",
         "packages/compaction/compaction/src/brand.ts:4",
         "packages/core/session/src/types.ts:21",
-        "packages/experimental/agent-team/src/types.ts:21",
-        "packages/experimental/agent-team/src/types.ts:33",
-        "packages/experimental/agent-team/src/types.ts:9",
+        "packages/experimental/agent-team/src/types.ts:10",
+        "packages/experimental/agent-team/src/types.ts:22",
+        "packages/experimental/agent-team/src/types.ts:34",
         "packages/experimental/webhook/src/brand.ts:12",
         "packages/experimental/webhook/src/brand.ts:6",
         "packages/experimental/webhook/src/brand.ts:9",
@@ -23726,7 +23747,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamTaskSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:75"
+        "packages/experimental/agent-team/src/types.ts:76"
       ]
     },
     {
@@ -23932,7 +23953,7 @@
       "digest": "5dd766ccd1702a1142ad8b4bd44f2242f8e8a6752669ad3de0a5d224329b1438",
       "names": [],
       "sources": [
-        "packages/compaction/compaction/src/types.ts:82"
+        "packages/compaction/compaction/src/types.ts:84"
       ]
     },
     {
@@ -24031,7 +24052,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMemberSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:48"
+        "packages/experimental/agent-team/src/types.ts:49"
       ]
     },
     {
@@ -24051,6 +24072,11 @@
       "sources": [
         "packages/llm/llm/src/types.ts:491"
       ]
+    },
+    {
+      "digest": "66cddd90d9ab4a8e9c0110279e3279116b7a8711a6bc6ee9ddfebd77e0f70eb4",
+      "names": [],
+      "sources": []
     },
     {
       "digest": "672c4aa2a9b736e3d6e5da6346d2e2ed5e3573f2d0baafa18e7407c9f3fee3db",
@@ -24154,6 +24180,11 @@
     },
     {
       "digest": "6cda0d6d3b4336d83998fe580628426df81c2afbab5d768b8813b56d569120e8",
+      "names": [],
+      "sources": []
+    },
+    {
+      "digest": "6cebf7ccf10009d9f42a056b9053d96f9a868c510b8e7b63588fc351567a1f63",
       "names": [],
       "sources": []
     },
@@ -24769,7 +24800,7 @@
         "packages/core/agent/src/types.ts#InboxTarget"
       ],
       "sources": [
-        "packages/core/agent/src/types.ts:39"
+        "packages/core/agent/src/types.ts:52"
       ]
     },
     {
@@ -24781,11 +24812,6 @@
     },
     {
       "digest": "99135d8a3937977955eaac5f8f04f930dcd1562f8450a54a51cde9b921dd59a6",
-      "names": [],
-      "sources": []
-    },
-    {
-      "digest": "9947aa5938fe19a895298da412917acbf9ffb5093a73ab8baa257e6ae9e63a07",
       "names": [],
       "sources": []
     },
@@ -24871,7 +24897,7 @@
       "names": [],
       "sources": [
         "packages/compaction/compaction/src/types.ts:38",
-        "packages/compaction/compaction/src/types.ts:84"
+        "packages/compaction/compaction/src/types.ts:86"
       ]
     },
     {
@@ -24962,7 +24988,7 @@
       "digest": "a40d12070f6f4a124f32fb3cc86e7857554702e32f0eda3080a25c4b9ac9b18c",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:232"
+        "packages/experimental/agent-team/src/types.ts:237"
       ]
     },
     {
@@ -25038,11 +25064,6 @@
       "sources": [
         "packages/schedule/schedule/src/types.ts:173"
       ]
-    },
-    {
-      "digest": "a99ec0993c62c058e50af9f68922202a3b54f5e259bc2abf1915a73381d2316d",
-      "names": [],
-      "sources": []
     },
     {
       "digest": "a99f76fd149051c363f960bfeeb5b9509587ecaf7591a42797e4bfe810d8987a",
@@ -25216,7 +25237,7 @@
       "digest": "b1ebd5cda47d90d980bb05bffc3f970c51537b9aff15b3bc3d639811727741b1",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:230"
+        "packages/experimental/agent-team/src/types.ts:235"
       ]
     },
     {
@@ -25245,7 +25266,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamTaskStatus"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:72"
+        "packages/experimental/agent-team/src/types.ts:73"
       ]
     },
     {
@@ -25561,7 +25582,7 @@
       "digest": "ca59530d1a4f3e191b4032bc4a20eded0d827db8b5a7efb27b3af9e9b456c6f2",
       "names": [],
       "sources": [
-        "packages/compaction/compaction/src/types.ts:72"
+        "packages/compaction/compaction/src/types.ts:74"
       ]
     },
     {
@@ -25790,7 +25811,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMemberPhase"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:45"
+        "packages/experimental/agent-team/src/types.ts:46"
       ]
     },
     {
@@ -25805,11 +25826,6 @@
     },
     {
       "digest": "e2d0367e5716bc188435e51718ebff8ce873190625fa93b1c5331102d98758fa",
-      "names": [],
-      "sources": []
-    },
-    {
-      "digest": "e2f9a41e0989f54ed8cee80f8db2bcf9d60a5c810dc9d45b83fa050b9dce7602",
       "names": [],
       "sources": []
     },
@@ -25928,10 +25944,17 @@
       "sources": []
     },
     {
+      "digest": "e99017bfc58aa505c3e9c10eb854e72c7579241eb773f2c622da469392d8a931",
+      "names": [],
+      "sources": [
+        "packages/compaction/compaction/src/types.ts:61"
+      ]
+    },
+    {
       "digest": "ea08ec1df0c33108fd03345b9af199cf04dea450aa045d3c683f216311403403",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:234"
+        "packages/experimental/agent-team/src/types.ts:239"
       ]
     },
     {
@@ -26175,6 +26198,11 @@
     },
     {
       "digest": "f9cfc89e8fe085b4fcc9cd32b74b6f103608c54d7d8cd97b47c01de34f252ba3",
+      "names": [],
+      "sources": []
+    },
+    {
+      "digest": "fa5d4f3e86784d3d6c4afea75fd2c2b0f42abce7814c3298b68f34dba5d39daa",
       "names": [],
       "sources": []
     },

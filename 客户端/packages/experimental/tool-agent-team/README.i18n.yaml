@@ -18,17 +18,20 @@
   en: dd0c93ea45e09cfa
   zh: 1956b8eb09b8e749
 /deepseek-ai-dsh-experimental-tool-agent-team/use-this-package/when-to-choose-it:
-  en: 60ea90ce57cca56f
-  zh: 181e48b7d4dcf755
+  en: 1838acc56fc48347
+  zh: 69503cc9106db6be
 /deepseek-ai-dsh-experimental-tool-agent-team/use-this-package/smallest-working-example:
-  en: 9af650a79711b3b3
-  zh: 2930360011b544e0
+  en: 7c47486298dbe9c0
+  zh: 744dc2fe3ec5a8a8
+/deepseek-ai-dsh-experimental-tool-agent-team/use-this-package/child-model-and-preset-selection:
+  en: fd136487371195ea
+  zh: f919b118cdbdbbd1
 /deepseek-ai-dsh-experimental-tool-agent-team/use-this-package/what-the-model-can-do:
   en: 1fa80bce606a04e7
   zh: 79fe4d863cb55603
 /deepseek-ai-dsh-experimental-tool-agent-team/use-this-package/what-success-and-failure-look-like:
-  en: e49a980372c55892
-  zh: d4bcdd36278d040d
+  en: bc1f58ac97a27647
+  zh: cd5b7e7707b61c66
 /deepseek-ai-dsh-experimental-tool-agent-team/understand-the-implementation:
   en: 3952eb1d9de1f988
   zh: 789d51b88f41b710
@@ -39,8 +42,8 @@
   en: 29c1bff5023123be
   zh: 079c4819ec9ef277
 /deepseek-ai-dsh-experimental-tool-agent-team/understand-the-implementation/policy-and-tools:
-  en: 3e730667f904c7bd
-  zh: 7f48e6c07c615d77
+  en: 5d3714df2def4f39
+  zh: a61c813768337eab
 /deepseek-ai-dsh-experimental-tool-agent-team/understand-the-implementation/scoped-registration-and-teardown:
   en: 81253072db5ef4f0
   zh: 444148410ec51fe5
@@ -57,8 +60,8 @@
   en: 3ebf0bf95b1f175f
   zh: be1af86990f24583
 /deepseek-ai-dsh-experimental-tool-agent-team/model-experience/team-policy-and-tools/token-effect:
-  en: 3f49674f937a8ca3
-  zh: 79d34d605732abb1
+  en: b10ff5f723c17f21
+  zh: b50c007e69923135
 /deepseek-ai-dsh-experimental-tool-agent-team/model-experience/team-policy-and-tools/kv-cache-effect:
   en: 2ba143e89873e768
   zh: 4f09446c0fb13cdb

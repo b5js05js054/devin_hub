@@ -3,6 +3,9 @@
 import { hostname } from 'node:os'
 import { resolve } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-commands'
+import type { CommandExecution } from '@deepseek-ai/dsh-commands/types'
+import { withContinuableChild } from '@deepseek-ai/dsh-subagent/internal'
 import type {} from '@deepseek-ai/dsh-fs'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -483,6 +486,33 @@ export class SessionController extends TypertRemoteService {
       ...(principal === undefined ? {} : { principal }),
     }
     return this.commands.prompt(request, source)
+  }
+
+  /**
+   * Run the installed first-party compact command in the addressed child's composition.
+   * @param parentSessionId - live direct parent authorizing access to its child.
+   * @param childSessionId - continuable child whose command lifecycle is recorded.
+   * @param signal - caller cancellation through command settlement.
+   * @returns the child's logged execution, or undefined when the built-in command is unavailable.
+   */
+  @Remote
+  async compactSubagent(
+    parentSessionId: SessionId, childSessionId: SessionId, signal: AbortSignal,
+  ): Promise<CommandExecution | undefined> {
+    if (principalOf(this.ctx.invocation) !== undefined) {
+      throw new RemoteError('remote-access/denied', 'Only the host owner can compact a subagent', {
+        action: 'session/compactSubagent', reason: 'owner-required',
+      })
+    }
+    const children = this.ctx.get('subagents')
+    if (children === undefined) {
+      throw new RemoteError('subagent/delivery-unavailable', 'Subagent control is unavailable', { childSessionId })
+    }
+    return children[withContinuableChild](parentSessionId, childSessionId, signal, async (child) => {
+      const commands = child.ctx.get('commands')
+      if (commands?.find(child, 'compact')?.definitionId !== '@deepseek-ai/dsh-command-compact') return undefined
+      return commands.execute(child, '/compact', [], signal)
+    })
   }
 
   /**

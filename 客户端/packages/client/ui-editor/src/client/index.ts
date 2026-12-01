@@ -11,7 +11,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import { isAbsoluteWorkspacePath, parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
+import type {} from '@deepseek-ai/dsh-client-shortcuts/client'
+import type { IdeAuxiliaryOwner } from './ide-types.ts'
+import { installIdeShortcuts } from './shortcuts.ts'
+import { installIdeAuxiliary } from './auxiliary/index.ts'
+import { openIdeFile } from './file-opener.ts'
+import type { WorkspaceFileParams } from '@deepseek-ai/dsh-api-workspace-files/client'
 import { ideFace } from './face.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { TurnActions, type TurnActionsInjected, type TurnReview } from './TurnActions.tsx'
@@ -39,6 +44,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'ide.workspace': { kind: 'single'; scope: 'session' }
     /** One extra Agent conversation, bound to its own Session. */
     'ide.agent': { kind: 'single'; scope: 'session' }
+    /** Read-only Git and saved-file language tools beneath the editor. */
+    'ide.workspace.auxiliary': { kind: 'list'; scope: 'session'; owner: IdeAuxiliaryOwner }
   }
 }
 
@@ -49,7 +56,7 @@ const NS = 'ide'
 const PANEL_ID = 'ide' as MainPanelId
 
 /** Services this plugin reads. */
-export const inject = ['slots', 'locale', 'remote', 'remote.workspaceFiles', 'remote.session', 'layout', 'theme', 'sessions', 'workspaces', 'sidebarRight']
+export const inject = ['slots', 'locale', 'remote', 'remote.workspaceFiles', 'remote.session', 'layout', 'theme', 'sessions', 'workspaces', 'sidebarRight', 'shortcuts', 'remote.ideGit', 'remote.ideLanguage']
 
 /**
  * Contribute the IDE panel and refresh the Session catalog when leaving it.
@@ -58,6 +65,8 @@ export const inject = ['slots', 'locale', 'remote', 'remote.workspaceFiles', 're
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-editor: dictionaries')
   const t = ctx.locale.bind(NS)
+  const bindCommands = installIdeShortcuts(ctx, t)
+  installIdeAuxiliary(ctx)
   ctx.effect(() => {
     const panelInfo = ctx.layout.panelInfo
     let activePanelId = panelInfo.getSnapshot().activePanelId
@@ -72,6 +81,7 @@ export function apply(ctx: ClientContext): void {
     })
   }, 'ui-editor: refresh Sessions on IDE exit')
   const faces = new Map<SessionId, IdeFace>()
+  let mounted: { readonly sessionId: SessionId; readonly resolve: Parameters<typeof bindCommands>[0] } | undefined
   const theme: IdeFace['hooks']['theme'] = {
     getSnapshot: () => ctx.theme.getTheme(),
     subscribe: listener => ctx.on('theme/change', listener),
@@ -85,13 +95,21 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('ide.workspace', () => ctx.slots.register({
     name: 'ide.workspace',
     locale: NS,
-    children: { 'ide.agent': { kind: 'single', scope: 'session' } },
+    children: { 'ide.agent': { kind: 'single', scope: 'session' }, 'ide.workspace.auxiliary': { kind: 'list', scope: 'session' } },
     store: createIdeStore,
     inject: (sessionId, actions): IdeFace => {
       const tabs = agentTabs(ctx, sessionId, actions)
       const face: IdeFace = {
         ...ideFace(ctx.remote, sessionId, actions),
         mentionFiles: (id, files) => ctx.get('conversation')?.input.mentionFiles(id as SessionId, files) ?? false,
+        insertCodeReference: (id, reference) => ctx.get('conversation')?.input.insertCodeReference(id as SessionId, reference) ?? 'unavailable',
+        bindCommands: (resolve) => {
+          const owner = { sessionId, resolve }
+          mounted = owner
+          const dispose = bindCommands(resolve)
+          return () => { dispose(); if (mounted === owner) mounted = undefined }
+        },
+        revealLocation: location => { actions.revealed(location) },
         revealPath: async (path) => {
           try {
             return (await ctx.remote.session.openWorkspacePath({ path, action: 'reveal' })).ok
@@ -108,19 +126,11 @@ export function apply(ctx: ClientContext): void {
       return face
     },
   }, IdePage))
-  ctx.effect(() => ctx.sidebarRight.registerFallbackOpener((address) => {
+  ctx.effect(() => ctx.sidebarRight.registerFallbackOpener((address, options) => {
     if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) return false
-    const file = parseFileAddress(address)
-    if (file === undefined) return false
-    const owner = file.scope === 'session' && faces.has(file.sessionId as SessionId) ? file.sessionId as SessionId : [...faces.keys()].at(-1)
-    const face = owner === undefined ? undefined : faces.get(owner)
-    if (owner === undefined || face === undefined) return false
-    const cwd = ctx.sessions.list.getSnapshot().byId[owner]?.cwd
-    const full = file.scope === 'session' && !isAbsoluteWorkspacePath(file.path) && cwd !== undefined
-      ? `${cwd.replace(/[/\\]+$/, '')}/${file.path}`
-      : file.path
-    face.openFile(full, full.slice(full.lastIndexOf('/') + 1))
-    return true
+    const value = options?.params
+    const params: WorkspaceFileParams | undefined = value !== undefined && 'line' in value ? value : undefined
+    return openIdeFile(address, params, faces, mounted?.sessionId, id => ctx.sessions.list.getSnapshot().byId[id]?.cwd)
   }), 'ui-editor: file opener')
   const reviews = createSnapshotStore<Record<string, TurnReview | undefined>>({})
   const setReview = (key: string, value: TurnReview): void => { reviews.update((state) => { state[key] = value }) }

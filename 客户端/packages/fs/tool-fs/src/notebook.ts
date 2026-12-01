@@ -26,6 +26,7 @@ interface NotebookCell {
   type: string
   sourceIsArray: boolean
   id?: string
+  node: Node
 }
 
 /** Check model arguments before requesting approval or reading the file.
@@ -64,7 +65,11 @@ function rejectDuplicateKeys(node: Node): void {
   }
 }
 
-function parseNotebook(text: string) {
+/** Parse strict v4 JSON and shared cell identities without interpreting stored outputs.
+ * @param text - complete notebook text bounded by the caller.
+ * @returns validated cell nodes, unique ids, and notebook minor version.
+ */
+export function parseNotebook(text: string) {
   const errors: ParseError[] = []
   const root = parseTree(text, errors, { disallowComments: true, allowTrailingComma: false })
   if (!root || errors.length) throw new Error('Expected a Jupyter .ipynb file containing valid JSON.')
@@ -82,7 +87,7 @@ function parseNotebook(text: string) {
       || !(source?.type === 'string' || source?.type === 'array' && source.children?.every(line => line.type === 'string'))) {
       throw new Error(`Invalid notebook cell at index ${index}. Expected cell_type, metadata, and text source.`)
     }
-    const cell = { type, sourceIsArray: source.type === 'array', offset: node.offset, length: node.length }
+    const cell = { type, sourceIsArray: source.type === 'array', offset: node.offset, length: node.length, node }
     const idNode = findNodeAtLocation(node, ['id'])
     if (idNode === undefined && minor < 5) return cell
     const id: unknown = idNode?.value

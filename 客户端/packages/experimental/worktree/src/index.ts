@@ -9,7 +9,8 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { PREPARE_DIRECTORY } from './directory.ts'
-import { runCommand } from './process.ts'
+import { WorktreeIsolation } from './isolation.ts'
+import { filterOverrides, runCommand } from './process.ts'
 import type { ProcessConfig } from './process.ts'
 import type { CreatedWorktree, CreateWorktreeRequest } from './types.ts'
 
@@ -31,6 +32,8 @@ export interface Config {
   graceMs?: number
   /** Maximum captured bytes per subprocess output stream. */
   maxOutputBytes?: number
+  /** Local subagent provider names whose new children use isolated worktrees; empty disables integration. */
+  subagentProviders?: string[]
 }
 
 type ResolvedConfig = Required<Config> & ProcessConfig
@@ -64,6 +67,7 @@ export class WorktreeService extends Service {
     timeoutMs: z.number().default(60_000),
     graceMs: z.number().default(3_000),
     maxOutputBytes: z.number().default(65_536),
+    subagentProviders: z.array(z.string()).default([]),
   })
 
   private readonly config: ResolvedConfig
@@ -86,10 +90,19 @@ export class WorktreeService extends Service {
         throw new Error(`worktree: ${key} must be a positive integer no greater than ${MAX_TIMER_DELAY_MS}`)
       }
     }
+    if (this.config.subagentProviders.some(provider => provider.trim().length === 0)) {
+      throw new Error('worktree: subagentProviders entries must not be empty')
+    }
     ctx.effect(() => async () => {
       this.lifetime.abort(new Error('worktree service disposed'))
       await Promise.allSettled(this.pending)
     })
+    if (this.config.subagentProviders.length !== 0) {
+      ctx.inject(['sessions', 'sessionProjections', 'subagents'], (isolationCtx) => {
+        new WorktreeIsolation(isolationCtx, { ...this.config, providers: this.config.subagentProviders }, this.lifetime.signal,
+          (agent, signal) => this.create(agent, {}, signal))
+      })
+    }
   }
 
   /**
@@ -150,22 +163,7 @@ export class WorktreeService extends Service {
         [this.config.nodeCommand, '--input-type=module', '-e', PREPARE_DIRECTORY, poolPath, path], signal)
       await run(repositoryRoot, ['--work-tree', repositoryRoot, 'worktree', 'add', '--no-checkout', '-b', branch, '--', path, baseCommit])
       const configured = await run(path, ['config', '--null', '--name-only', '--get-regexp', '^filter\\.'], [0, 1])
-      const drivers = new Set<string>()
-      for (const key of configured.stdout.split('\0')) {
-        const separator = key.lastIndexOf('.')
-        if (separator > 'filter.'.length && ['clean', 'smudge', 'process', 'required'].includes(key.slice(separator + 1))) {
-          drivers.add(key.slice('filter.'.length, separator))
-        }
-      }
-      const overrides: NodeJS.ProcessEnv = { GIT_CONFIG_COUNT: String(drivers.size * 4) }
-      let index = 0
-      for (const driver of drivers) {
-        for (const attribute of ['clean', 'smudge', 'process', 'required']) {
-          overrides[`GIT_CONFIG_KEY_${index}`] = `filter.${driver}.${attribute}`
-          overrides[`GIT_CONFIG_VALUE_${index}`] = attribute === 'required' ? 'false' : ''
-          index++
-        }
-      }
+      const overrides = filterOverrides(configured.stdout)
       await run(path, ['--work-tree', path, 'reset', '--hard', '--no-recurse-submodules', baseCommit], undefined, overrides)
       const canonicalPath = await this.ctx.workingDirectory.set(agent, path, signal)
       return { path: canonicalPath, branch, baseCommit, repositoryRoot }

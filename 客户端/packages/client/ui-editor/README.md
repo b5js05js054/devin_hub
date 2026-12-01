@@ -39,7 +39,7 @@ Click or right-click blank space in the file tree to choose **New file** or **Ne
 
 ### Search and quick open
 
-Press `Ctrl/Cmd+P` to open a file by name, or `Ctrl/Cmd+Shift+F` to search file contents; the search button in the file column opens the same panel, where you can switch between **Files** and **Content**. Results come from the Host's `search`, so they cover folders you have not expanded. The query is plain text, not a regular expression. Use the arrow keys and `Enter`, or click, to open a result; a content result opens the file at the matching line and column. The search skips version-control and build folders such as `.git`, `node_modules` and `dist`, and a notice says when the results are partial because a limit was reached or something could not be read; an empty result never covers the skipped folders.
+On desktop, press `Ctrl/Cmd+Shift+P` to open a file by name, or `Ctrl/Cmd+Shift+F` to search file contents; Web uses `Ctrl/Cmd+Alt+Shift+P` for quick open and `Ctrl/Cmd+Alt+Shift+F` for content search. The search button in the file column opens the same panel, where you can switch between **Files** and **Content**. Results come from the Host's `search`, so they cover folders you have not expanded. The query is plain text, not a regular expression. Use the arrow keys and `Enter`, or click, to open a result; a content result opens the file at the matching line and column. The search skips version-control and build folders such as `.git`, `node_modules` and `dist`, and a notice says when the results are partial because a limit was reached or something could not be read; an empty result never covers the skipped folders.
 
 Read failures show the reported error code and message instead of inferring that a file is binary or too large. **Retry** reads the same path again. If a reread fails after the editor has loaded, the visible text and unsaved edits stay in place; a successful read clears the diagnostic.
 
@@ -47,13 +47,31 @@ Read failures show the reported error code and message instead of inferring that
 
 In the file tree, the arrow keys move and fold or expand folders, `Enter` opens, `F2` renames and `Delete` moves the selection to the recycle bin. A tab closes with its close button or a middle click, and the column separators resize with the arrow keys. When closing an unsaved tab, choose **Save and close**, **Discard changes** or **Cancel**. A failed save or a newer unsaved edit keeps the tab open. Renaming or deleting an entry with unsaved edits asks for confirmation.
 
+The application shortcut registry owns IDE commands and user overrides; Monaco does not run a second save handler. Desktop defaults are `Ctrl/Cmd+S` to save, `Ctrl/Cmd+Shift+W` to close and `Ctrl/Cmd+Alt+L` to reference a selection. Web uses `Ctrl/Cmd+Alt+S`, `Ctrl/Cmd+Alt+Shift+W` and `Ctrl/Cmd+Alt+L`; Web Linux leaves these commands unbound for explicit assignment.
+
+### Selection references and navigation
+
+Select code and choose **Reference selection in Agent draft** to append its unsaved text, path and precise range to the currently selected Agent's existing draft without sending it. Coordinates are one-based UTF-16 with an exclusive end. Existing text and reference chips remain intact. Empty selections reference nothing; the complete UTF-8 reference, including its path and code fence, must fit 32 KiB and is never clipped. A later ordinary send logs the frozen text through the normal conversation path; later file edits do not change it.
+
+**Tab actions** closes the active tab, other tabs or tabs to its right using the same unsaved-change confirmation; **Reopen closed tab** rereads its path rather than restoring discarded text. Back and forward restore visited cursor locations. Explicit resource-opening parameters reveal a line, column or range in the addressed Session; URL query and fragment suffixes never supply locations.
+
+Up to 20 tab paths and limited cursor/scroll values are saved per Session and workspace in versioned browser preferences. No file contents, drafts or review baselines are stored there. Reload rereads disk; dirty drafts survive workspace changes only in the live Session store and are lost when that store is released. Corrupt, oversized or inaccessible preferences are ignored.
+
 ### Review the Agent's edits
 
 When the Agent changes an open file and you have no unsaved edits in it, the editor highlights the added and removed lines and shows a review bar. Use **Accept all** or **Reject all** for the whole file, or the **Accept** and **Reject** strip that sits directly above one changed block; changes separated by at most six unchanged lines form one block. Accepting makes the current disk text the new baseline. Rejecting writes the earlier text back for that block. Edits you save yourself join the baseline, so the review keeps showing only the Agent's changes; a block you edited inside counts as yours.
 
+Use **Previous change** and **Next change** to move between review blocks without accepting or rejecting them.
+
+### Git and language tools
+
+The collapsible workspace tools show read-only Git branch/status grouped into staged, unstaged and untracked files, with staged or unstaged text diffs for tracked files, plus saved-file definitions, references and diagnostics through the existing LSP. Results open locations in this workspace. Unsaved editor text is not sent to the language server; unavailable providers, partial results and failures are displayed explicitly.
+
 ### Layout and conversation
 
 Drag the separators to resize the file and Agent columns, and collapse either column to a narrow rail. The Agent column embeds the Session's conversation, so you can send instructions and read the Agent's replies without leaving the editor. Each Agent tab shows its Session title as it arrives; before a title is available, it shows its numbered Agent label. Leaving IDE refreshes the history list from the Host so available titles appear in the sidebar.
+
+Narrow windows temporarily hide side columns without changing saved widths or collapse preferences. The editor toolbar opens either column temporarily; Escape returns focus to its opener. **Focus editor** toggles a temporary editor-only view and moves focus into the editor. Widening the window restores the saved columns unless editor-only mode is active.
 
 ### Terminal
 
@@ -74,6 +92,8 @@ The plugin registers a root-scoped `main` panel with a sidebar entry, and one se
 ### State and I/O
 
 The page reads and writes only through its store actions and an injected face. The face calls the `workspaceFiles` Remote: `list` for the tree, `read` for file text, `write` with the version of the text the draft derives from for saves, and `changes` to learn that the Agent edited a file. Every disk observation updates the store's `disk` text and `diskVersion`; the save `version` follows only while the draft has no unsaved edits, which is what makes the Host refuse a save over a newer change. The `baseline` text is the last text the user accepted.
+
+The Host entry registers separate `ideGit` and `ideLanguage` TypertRemote providers when included in composition. Both derive filesystem scope from the Session's workspace, reject traversal and symlink escapes, and inherit Session sandbox/subprocess ownership, cancellation and bounded results. Git operations are read-only; diffs address one literal path and disable external diff/text conversion. Language operations use saved files through the existing LSP; a missing provider returns unavailable. The `ide.workspace.auxiliary` list slot receives plain path/cursor/dirty data and an injected navigation callback.
 
 ### Review
 
@@ -115,17 +135,19 @@ These pages cover the services and slots this panel uses.
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as the package is a browser-side editing surface that registers nothing model-facing.
+Indirectly, through the conversation draft the user sends with the selected file’s path, range and unsaved text.
 
 #### KV Cache effect
 
-None; this package neither assembles nor sends a provider request.
+The cached system prefix remains reusable. Sending a selection appends user-message tokens in proportion to the excerpt.
 
 ## Known Limitations and Deferred Work
 
-- A text file only; images and other binary files do not open.
+- Supported images have a preview; other binary files do not open as editable text.
+- Dirty editor drafts and review baselines are not persisted across a released Session store or application restart.
+- Language tools read saved files only; no completion, index/buffer synchronization or cross-workspace navigation is provided. Git tools are read-only and do not fetch or run hooks.
 - Editing a file the Agent is changing can end in a conflict notice, because a save is refused when the disk version moved.
-- Monaco runs without language workers, so it provides highlighting but no type checking or completion.
+- Monaco runs without language workers; optional saved-file diagnostics come from the separate Host LSP provider.
 
 <a id="known-limitations-and-deferred-work"></a>
 

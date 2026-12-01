@@ -66,6 +66,8 @@ interface SubagentHost {
   prepareContinuable(name: string, request: ContinuableCreateRequest): Promise<ContinuableCreateSpec>
   /** Build the lifecycle observer for one Activation residency epoch. */
   observeActivation(provider: string, childId: SessionId, parent: Agent): ActivationObserver
+  /** Finalize host-owned diagnostics only after child resources close. */
+  finalizeResult(info: import('./types.ts').SubagentResultInfo, result: SubagentResult): Promise<SubagentResult>
 }
 
 /** Inputs shared by fresh and resumed Activation materialization. */
@@ -74,7 +76,7 @@ interface MaterializeBase {
   provider: string
   parent: Agent
   signal: AbortSignal
-  delivery: SubagentActivationSpec['delivery']
+  delivery: Activation['delivery']
 }
 
 /** Creation inputs for a local residency or one external backend execution. */
@@ -615,6 +617,48 @@ export class SubagentManager {
     return this.deliverToChild(parent, childId, content, { source, signal, delivery: 'steer' })
   }
 
+  /**
+   * Run a host operation in a direct continuable child's composition and retain it through settlement.
+   * @param parent - exact live parent authorizing the operation.
+   * @param childId - durable identity of the receiving child.
+   * @param signal - caller cancellation.
+   * @param run - operation to start under the child lock.
+   * @returns the operation's result.
+   */
+  async withContinuableChild<T>(
+    parent: Agent, childId: SessionId, signal: AbortSignal, run: (child: Agent) => Promise<T>,
+  ): Promise<T> {
+    this.assertAdmitting(parent)
+    const releaseHold = this.holdOwnership(parent, childId)
+    try {
+      const { done } = await this.locks.run(childId, async () => {
+        signal.throwIfAborted()
+        this.assertAdmitting(parent)
+        const resident = this.resident.get(childId)
+        const activation = resident ?? await this.restoreChild(parent, childId, signal, undefined)
+        try {
+          this.authorizeLineage(parent, childId, activation.parent.id)
+          if (activation.parent !== parent) throw new SubagentError('subagent belongs to a different parent activation', 'UNAUTHORIZED')
+          if (activation.kind !== 'local') throw new SubagentError('operation requires a continuable child', 'NOT_RESUMABLE')
+          if (activation.closing !== undefined) throw new SubagentError('subagent is closing', 'ACTIVATION_CLOSING')
+          signal.throwIfAborted()
+          // Release the lock at admission so concurrent commands can observe the Agent's busy state.
+          const operation = run(activation.handle.agent)
+          activation.controls.add(operation)
+          return { done: operation.finally(() => {
+            activation.controls.delete(operation)
+            this.wake(activation)
+          }) }
+        } finally {
+          if (resident === undefined) this.announce(activation)
+        }
+      })
+      return await done
+    } finally {
+      releaseHold()
+    }
+  }
+
   /** Admit local input synchronously before any teardown can begin. */
   private deliver(activation: Activation, message: UserMessage, delivery: SubagentDelivery): void {
     if (activation.closing !== undefined) {
@@ -668,7 +712,7 @@ export class SubagentManager {
        * between this operation's failure and its releaser running, which no test can schedule
        * deterministically: the ownership edge then belongs to that live Activation, so the
        * conservative keep leaves it for finishDisposal's releaseOwnership. */
-      if (live !== undefined && live.closing === undefined) return
+      if (live?.parent === parent && live.closing === undefined) return
       if (parentActivation.ownedChildren.delete(childId)) this.wake(parentActivation)
     }
   }
@@ -925,7 +969,10 @@ export class SubagentManager {
           setup,
         })
 
-      resource = { kind: 'local', handle, outputStart: handle.agent.session.seq, structured, failureAt: undefined, poke: Promise.withResolvers<void>() }
+      resource = {
+        kind: 'local', handle, outputStart: handle.agent.session.seq, structured, failureAt: undefined,
+        controls: new Set(), poke: Promise.withResolvers<void>(),
+      }
     }
     const observer = this.host.observeActivation(provider, childId, parent)
 
@@ -933,6 +980,7 @@ export class SubagentManager {
       pool,
       releaseSlot,
       childId,
+      provider,
       ...resource,
       parent,
       delivery: inputs.delivery,
@@ -1089,7 +1137,7 @@ export class SubagentManager {
     if (activation.closing !== undefined) return 'closed'
     if (activation.poke !== observation) return 'retry'
     const inbox = activation.handle.agent.inbox
-    if (activation.ownedChildren.size > 0) return 'wait'
+    if (activation.ownedChildren.size > 0 || activation.controls.size > 0) return 'wait'
     if (activation.failureAt === undefined && (inbox.nextTurn.length > 0 || inbox.nextStep.length > 0)) return 'wait'
     return 'ready'
   }
@@ -1142,6 +1190,7 @@ export class SubagentManager {
             ))
           }
           await idle
+          await Promise.allSettled(activation.controls)
           await this.flushFinalState(activation)
         }
         result = captureLocalResult(activation)
@@ -1163,6 +1212,19 @@ export class SubagentManager {
         'ACTIVATION_TEARDOWN_FAILED',
         { cause: error },
       ))
+    }
+
+    try {
+      result = await this.host.finalizeResult({
+        provider: activation.provider, id: childId, parent: activation.parent, session: child?.session,
+      }, result)
+    } catch (error: unknown) {
+      const message = `subagent "${childId}" result finalization failed: ${detail(error)}`
+      failures.push(new SubagentError(message, 'ACTIVATION_TEARDOWN_FAILED', { cause: error }))
+      result = {
+        ...result, stopReason: 'error',
+        diagnostic: [result.diagnostic, message].filter(part => part !== undefined).join('\n'),
+      }
     }
 
     let failure: SubagentError | undefined
@@ -1189,7 +1251,7 @@ export class SubagentManager {
 
   /** Deliver the captured execution result to the durable direct parent after cleanup. */
   private notifySettlement(activation: Activation, terminal: SubagentResult): void {
-    if (!activation.announced || activation.delivery === 'caller') return
+    if (!activation.announced || activation.delivery !== 'parent') return
     try {
       const parent = this.ctx.agents.get(activation.parent.id)
       if (parent !== activation.parent) return
@@ -1257,7 +1319,10 @@ export class SubagentManager {
     while (true) {
       const live = await this.locks.run(childId, async () => {
         const activation = this.resident.get(childId)
-        if (activation === undefined) return this.coldResume(parent, childId, content, options)
+        if (activation === undefined) {
+          const restored = await this.restoreChild(parent, childId, options.signal, options.resumeDelivery ?? 'parent')
+          return this.submitMaterialized(restored, content, options, parent)
+        }
         requireLocalActivation(activation)
         const disposal = activation.closing
         /* v8 ignore next 3 -- the send-versus-dispose cutoff needs a delivery to
@@ -1327,23 +1392,21 @@ export class SubagentManager {
   }
 
   /**
-   * Cold-resume a persisted child and submit the waiting turn. The descriptor
-   * supplies every reconstruction input; no subagent provider is dispatched.
+   * Restore the exact direct child's persisted composition under its delivery lock.
+   * The caller owns admission and settlement of the restored activation.
    */
-  private async coldResume(
+  private async restoreChild(
     parent: Agent,
     childId: SessionId,
-    content: ContentBlock[],
-    options: ChildDeliveryOptions,
-  ): Promise<MessageId> {
+    signal: AbortSignal,
+    delivery: Activation['delivery'],
+  ): Promise<Activation> {
     const query = this.requireSessionQuery()
     let observation: SessionObservation
     try {
-      observation = await query.observeSession(childId, {
-        signal: options.signal,
-      })
+      observation = await query.observeSession(childId, { signal })
     } catch (error: unknown) {
-      options.signal.throwIfAborted()
+      signal.throwIfAborted()
       throw new SubagentError(`subagent "${childId}" is unavailable`, 'NOT_RESUMABLE', { cause: error })
     }
     using source = observation
@@ -1357,14 +1420,13 @@ export class SubagentManager {
         'NOT_RESUMABLE',
       )
     }
-    let activation: Activation
     try {
       const independentlySelected = hasIndependentPresetSelection(ownEvents)
       const agentPreset = independentlySelected ? source.projections?.values.agentPreset : undefined
       if (independentlySelected && typeof agentPreset !== 'string') {
         throw new SubagentError(`subagent "${childId}" has no agent preset projection for restoration`, 'NOT_RESUMABLE')
       }
-      activation = await this.materialize({
+      return await this.materialize({
         kind: 'local',
         childId,
         provider: descriptor.provider,
@@ -1377,15 +1439,14 @@ export class SubagentManager {
             : {},
         },
         composition: { agentPreset: agentPreset ?? undefined, persona: descriptor.persona, toolFilter: descriptor.toolFilter },
-        signal: options.signal,
-        delivery: options.resumeDelivery ?? 'parent',
+        signal,
+        delivery,
       })
     } catch (error: unknown) {
-      options.signal.throwIfAborted()
+      signal.throwIfAborted()
       if (error instanceof SubagentError) throw error
       throw new SubagentError(`subagent "${childId}" is unavailable`, 'NOT_RESUMABLE', { cause: error })
     }
-    return await this.submitMaterialized(activation, content, options, parent)
   }
 
   /** Admit a materialized child, commit its creation fact, and release it on failure. */
@@ -1435,6 +1496,7 @@ export class SubagentManager {
     this.acquireOwnership(parent, activation.childId)
     try {
       this.deliver(activation, message, options.delivery)
+      activation.delivery ??= options.resumeDelivery ?? 'parent'
     } finally {
       this.wake(activation)
     }

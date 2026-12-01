@@ -61,13 +61,13 @@ kind: "package-reference"
 
 roster 列出 Lead、正式 teammate 和可寻址的本地子代理。任意深度的普通专家都能访问根任务板。只有正式 teammate 才有 `provisioning` 和 `failed` 状态。`running` 表示正在执行轮次，`inactive` 的成员可接收后续消息。
 
-只有 Lead 可以创建 teammate 或中断它们。
+只有 Lead 可以创建 teammate 或中断它们。`spawnTeammate()` 将可选的子级 `agentOptions` 与 fresh 子级 `agentPreset` 转交共享 subagent runtime；面向模型的路由和 preset 白名单由 [Team 工具](../tool-agent-team/README.zh.md#child-model-and-preset-selection)在创建前执行。
 
 ### teammate 之间的消息
 
 成员可以给同树其他成员发送消息。`listMembers()` 返回正式 teammate 的名字，以及每个本地可续写专家唯一的 `subagent:<session id>` 地址，专家执行期间也可查询。启动标签相同的专家使用各自的地址。投递成功返回目标收件箱的 `MessageId`。
 
-Steer 让 running target 在最近的步骤边界接收消息，并启动或冷恢复 inactive target。成功表示 inbox 接收，不表示模型已处理或已完成单独的同步存储 flush。获准消息遵循普通 Agent 的持久化和 inbox 恢复策略。
+Steer 让 running target 在最近的步骤边界接收消息，并启动或冷恢复 inactive target。成功表示 inbox 接收，不表示已读、模型已处理、任务完成或已完成单独的同步存储 flush。获准消息遵循普通 Agent 的持久化和 inbox 恢复策略。
 
 ### 共享任务板
 
@@ -181,7 +181,7 @@ Mailbox 投影与 checkpoint 准入保留本地声明的校验器之外获准内
 
 #### 模型看到什么
 
-每条 peer 消息都是以发送者名称为前缀的用户角色消息，后接原始内容块。roster、task 和历史 mailbox 记录仍仅存在于日志。
+每条 peer 消息都是以发送者名称为前缀的用户角色消息，后接原始内容块。其 `agent-message` 来源标明实际发送 agent；用户角色不会把 peer 内容变成人类指令或权限授予。teammate 初始任务仍是 subagent 委派请求，同样不代表新的人类授权。roster、task 和历史 mailbox 记录仍仅存在于日志。
 
 #### Token 影响
 
@@ -200,7 +200,7 @@ Peer 消息追加在 target 可复用历史前缀之后。冷恢复会先复用�
 
 - **完整视图广播** — 每次 roster 或任务变化都会把完整 roster 和未删除任务板（含描述）发给所有已连接浏览器，即使它正在查看其他 Session。
 - **实验原型，无稳定性承诺**——本包公开发布，但孵化期间约定仍可自由变更。
-- **本地工作区**——在同一 checkout 下工作的代理能看到彼此的修改，调用方负责文件锁、worktree 创建及合并。
+- **本地工作区**——除非选定提供方显式启用 [worktree 服务](../worktree/README.zh.md)，否则 agent 共用继承的 checkout。调用方仍负责文件锁和合并。
 - **write scope 仅作提示**——Bash、formatter、代码生成器与直接外部写入可以绕过文件版本检查；Lead 必须协调 owner 并检查最终 diff。
 - **扁平且不可变的 roster**——只有 Lead 可以创建直接 teammate；不支持嵌套 Team、重命名、删除或名字复用。
 - **不会自动释放 owner**——成员不活动、interrupt、进程退出与工作失败都不会释放任务 owner。
@@ -220,6 +220,6 @@ promotion 到产品角色组需要按[实验子树规则](../AGENTS.md)审查公
 
 #### 未来方向
 
-尚未决定的探索方向包括嵌套 Team、自动释放 owner 的策略、跨进程 mailbox 事务，以及通过 worktree 实现文件系统隔离；这些都没有承诺。
+尚未决定的探索方向包括嵌套 Team、自动释放 owner 的策略和跨进程 mailbox 事务；这些都没有承诺。
 
 </details>

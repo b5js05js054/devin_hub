@@ -1015,6 +1015,45 @@ describe('mapStopReason / mapUsage', () => {
   })
 
   it.each([
+    '第三方接口 HTTP 400: {"error":{"code":"session_turn_limit_exceeded","message":"This session has reached 100 model turns. Use /compact or /new."}}',
+    '400 session_turn_limit_exceeded: 本会话已达到 100 轮模型调用，请使用 /compact 或 /new。',
+  ])('maps the exact session turn limit code to context recovery: %s', (errorMessage) => {
+    const message = assistant({ stopReason: 'error', errorMessage })
+    expect(mapStopReason(message))
+      .toEqual({ kind: 'error', failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE, message: errorMessage } })
+    expect(mapStopReason(message, undefined, 'compaction'))
+      .toEqual({ kind: 'error', failure: { code: 'SESSION_TURN_LIMIT_EXCEEDED', message: errorMessage } })
+  })
+
+  it.each([
+    ['HTTP 400: session_turn_limit_exceeded_retry', 'INVALID_REQUEST'],
+    ['HTTP 400: prefix_session_turn_limit_exceeded', 'INVALID_REQUEST'],
+    ['HTTP 400: session_turn_limit_exceeded-extra', 'INVALID_REQUEST'],
+    ['HTTP 400: This session has reached 100 model turns. Use /compact or /new.', 'INVALID_REQUEST'],
+    ['HTTP 400: {"error":{"code":"bad_input","message":"Unknown field: session_turn_limit_exceeded"}}', 'INVALID_REQUEST'],
+    ['HTTP 400: {"error":{"code":"context_length_exceeded"}}', CONTEXT_WINDOW_EXCEEDED_CODE],
+    ['HTTP 401: {"error":{"code":"session_turn_limit_exceeded"}}', 'AUTH'],
+    ['HTTP 403: {"error":{"code":"session_turn_limit_exceeded","message":"permission denied"}}', 'PERMISSION_DENIED'],
+    ['429: {"code":"session_turn_limit_exceeded","message":"rate limit reached"}', 'RATE_LIMIT'],
+    ['HTTP 403: permission denied', 'PERMISSION_DENIED'],
+    ['HTTP 429: rate limit reached', 'RATE_LIMIT'],
+    ['HTTP 429: insufficient_quota', 'QUOTA'],
+  ])('preserves session turn limit exclusions: %s', (errorMessage, code) => {
+    for (const purpose of [undefined, 'compaction'] as const) {
+      expect(mapStopReason(assistant({ stopReason: 'error', errorMessage }), undefined, purpose))
+        .toEqual({ kind: 'error', failure: { code, message: errorMessage } })
+    }
+  })
+
+  it('keeps an aborted session turn limit response cancelled', () => {
+    const errorMessage = 'session_turn_limit_exceeded: Use /compact or /new.'
+    for (const purpose of [undefined, 'compaction'] as const) {
+      expect(mapStopReason(assistant({ stopReason: 'aborted', errorMessage }), undefined, purpose))
+        .toEqual({ kind: 'aborted', failure: { code: 'ABORTED', message: errorMessage } })
+    }
+  })
+
+  it.each([
     'other side closed',
     'HTTP2 request did not get a response',
     'WebSocket closed unexpectedly',

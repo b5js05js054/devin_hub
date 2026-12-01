@@ -13,7 +13,7 @@ import {
   resolveTargetPolicy,
 } from '@deepseek-ai/dsh-compaction-basic/src/config.ts'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
-import LlmRuntime, { createUserMessage, ToolCallId, CONTEXT_WINDOW_EXCEEDED_CODE, createSystemMessage, createToolResultMessage, LlmAdapter , createMessage } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { COMPACTION_REFUSED_CODE, LlmError, createUserMessage, ToolCallId, CONTEXT_WINDOW_EXCEEDED_CODE, createSystemMessage, createToolResultMessage, LlmAdapter , createMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type {
   ContentBlock,
@@ -1496,6 +1496,47 @@ describe('default one-shot summarizer', () => {
     expect(lastText).toContain('## Primary Request and Intent')
   })
 
+  it('keeps system updates, tool results and attachments in transcript order on a turn-limit retry', async () => {
+    const { ctx, compact } = await summarizerHarness([{ type: 'text', text: 'small summary' }])
+    const calls: GenerateOptions[] = []
+    ctx.on('llm/stream', async function* (options, next) {
+      calls.push(options)
+      if (calls.length === 1) {
+        yield { type: 'finish', reason: { kind: 'error', failure: { code: 'SESSION_TURN_LIMIT_EXCEEDED', message: 'turn limit' } } }
+        return
+      }
+      yield* next()
+    })
+    const system = createSystemMessage('initial system')
+    const callId = ToolCallId('read-1')
+    const file: ContentBlock = { type: 'file', attachment: { attachmentId: AttachmentId('file-id'), name: 'notes.txt', bytes: 5 } }
+    const image: ContentBlock = { type: 'image', attachment: {
+      attachmentId: AttachmentId('image-id'), mediaType: 'image/png', bytes: 1, width: 1, height: 1,
+    }, offloaded: true }
+    await compact.runSummarize({ messages: [
+      system,
+      createUserMessage({ source: { kind: 'user' }, content: [file, image] }),
+      createSystemMessage('updated system'),
+      createMessage({ role: 'developer', source: { kind: 'test' }, content: [
+        { type: 'tool-addition', toolName: 'read' }, { type: 'tool-removal', toolName: 'write' },
+      ] }),
+      createMessage({ role: 'assistant', source: { kind: 'model', provider: MODEL, model: MODEL, replayState: 'private replay' },
+        content: [{ type: 'reasoning', text: 'private reasoning' }, { type: 'tool-call', name: 'read', id: callId, arguments: '{}' }] }),
+      createToolResultMessage({ callId, isError: true, content: [{ type: 'text', text: 'read failed' }] }),
+    ] }, agent(conversation(1), MODEL))
+
+    const retry = calls[1]?.messages
+    expect(retry?.map(message => message.role)).toEqual(['system', 'user'])
+    expect(retry?.[0]).toEqual(system)
+    const blocks = retry?.[1]?.content ?? []
+    expect(blocks).toContainEqual(file)
+    expect(blocks).toContainEqual(image)
+    expect(blocks.map(block => block.type === 'text' ? block.text : block.type).join('\n')).toMatch(
+      /file.*image.*updated system.*tool-addition.*tool-removal.*"id":"read-1".*"toolCallId":"read-1","isError":true.*read failed/s,
+    )
+    expect(JSON.stringify(retry)).not.toContain('private')
+  })
+
   it('applies the routed model policy without changing the replayed prefix', async () => {
     const { ctx, compact } = await summarizerHarness(
       [{ type: 'text', text: 'unused default summary' }],
@@ -1888,7 +1929,10 @@ describe('automatic listener and loader composition', () => {
     expect(summarizedText(compact.calls[0]!.input)).toContain('tool result middle pruned')
   })
 
-  it('retries from a durable prune when later overflow summarization throws', async () => {
+  it.each([
+    new Error('summary unavailable after prune'),
+    new LlmError('the route owns compression', COMPACTION_REFUSED_CODE),
+  ])('retries from a durable prune when later overflow summarization throws $message', async (error) => {
     const ctx = createContext(10_000)
     const warnings: string[] = []
     ctx.logger.warn = ((message: string) => void warnings.push(message)) as typeof ctx.logger.warn
@@ -1903,15 +1947,15 @@ describe('automatic listener and loader composition', () => {
       thresholdRatio: 1,
       retainTokens: 900,
     })
-    compact.error = new Error('summary unavailable after prune')
+    compact.error = error
     const session = oversizedToolResult(3_000, true)
 
     expect(await recover(ctx, agent(session, MODEL), overflow())).toBe(true)
     expect(session.surface.replaceGeneration).toBe(1)
     expect(session.snapshotEvents().filter(event => event.type === 'tool/result')).toHaveLength(2)
     expect(session.snapshotEvents().findLast(event => event.type === 'compaction/end')?.data)
-      .toMatchObject({ error: 'summary unavailable after prune' })
-    expect(warnings).toContainEqual(expect.stringContaining('retrying from the replacement surface'))
+      .toMatchObject({ error: error.message })
+    if (!(error instanceof LlmError)) expect(warnings).toContainEqual(expect.stringContaining('retrying from the replacement surface'))
   })
 
   it('lets cancellation win when summary throws after a durable prune', async () => {

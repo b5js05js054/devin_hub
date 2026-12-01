@@ -33,7 +33,7 @@ import type { CommandDescriptor } from './directory.ts'
 import { CommandDirectory } from './directory.ts'
 import { PopupSelectController } from './popup.ts'
 import { builtinRowFace, sectionRows } from './presentation.ts'
-import { claimToken } from './resolution.ts'
+import { builtinTokenName, claimToken } from './resolution.ts'
 import type { TokenSegment } from './popup.ts'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
@@ -74,7 +74,7 @@ interface LiveState {
 
 /** Command surface: session-keyed directory + '/' source + contribution registry + per-session popups. */
 export class CommandUiRuntime extends Service implements CommandUiContract {
-  static inject = ['inputTriggers', 'sessions', 'remote', 'remote.commands']
+  static inject = ['inputTriggers', 'sessions', 'remote', 'remote.commands', 'remote.session']
 
   private readonly directory: CommandDirectory
   private readonly live: LiveState = {
@@ -271,7 +271,7 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
     // Menu-pick execute consumes the trigger span before the detached run
     // (scoped event; the input owns the CAS guard).
     this.consumeVia(pick.session.sessionId, { via: 'menu', span: pick.span })
-    this.runDetached(desc, pick.session, `/${name}`)
+    this.runDetached(pick.session, `/${name}`)
     return 'handled'
   }
 
@@ -332,6 +332,19 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
     const refuseAttachments = (): never => {
       throw new Error(this.t('notice.attachmentsUnsupported', { command: typedName }))
     }
+    if (bare && builtinTokenName(typedName) === 'compact') {
+      const sessions = this.sessions()
+      const address = sessions.binding(session.sessionId)?.session.getSnapshot().subagent?.address
+        ?? sessions.subagentAddress(session.sessionId)
+      if (address !== undefined) {
+        signal.throwIfAborted()
+        if (address.mode !== 'continuable') throw new Error(this.t('notice.compactReadOnly'))
+        if (envelope.attachments > 0) refuseAttachments()
+        this.consumeVia(session.sessionId, { via: 'enter', token })
+        this.runDetached(session, '/compact', address.parentSessionId)
+        return 'handled'
+      }
+    }
     const contribution = this.live.contributions.get(typedName)
     if (contribution !== undefined && contribution.available(session)) {
       if (!bare) return undefined
@@ -361,7 +374,7 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
     if (!bare) return undefined
     if (envelope.attachments > 0) refuseAttachments()
     this.consumeVia(session.sessionId, { via: 'enter', token })
-    this.runDetached(desc, session, canonical)
+    this.runDetached(session, canonical)
     return 'handled'
   }
 
@@ -419,8 +432,11 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
     session: ClientSessionContext,
     line: string,
     attachments: readonly SubmitAttachment[] = [],
+    compactParent?: SessionId,
   ): Promise<SubmitOutcome> {
-    const result = await this.ctx.remote.commands.execute(session.sessionId, line, attachments)
+    const result = compactParent === undefined
+      ? await this.ctx.remote.commands.execute(session.sessionId, line, attachments)
+      : await this.ctx.remote.session.compactSubagent(compactParent, session.sessionId)
     if (!result.ok) throw new Error(`command.execute failed: ${result.error.code}: ${result.error.message}`)
     if (result.value === undefined) return { kind: 'error', text: `unknown or malformed command: ${line}` }
     this.notifyExecuted(session.sessionId, submittedCommandName(line), result.value.result)
@@ -463,11 +479,11 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
    * entered a handler and therefore never logged — falls back to the composer
    * notice as immediate feedback.
    */
-  private runDetached(desc: CommandDescriptor, session: ClientSessionContext, line: string): void {
-    void this.execute(session, line).then(
+  private runDetached(session: ClientSessionContext, line: string, compactParent?: SessionId): void {
+    void this.execute(session, line, [], compactParent).then(
       (outcome) => {
         // matched:false maps to an error outcome with no logged lifecycle.
-        if (outcome.kind === 'error') this.noticeFor(session.sessionId, 'error', outcome.text ?? `/${desc.name} failed`)
+        if (outcome.kind === 'error') this.noticeFor(session.sessionId, 'error', outcome.text ?? `${line} failed`)
       },
       (error: unknown) => {
         this.noticeFor(session.sessionId, 'error', error instanceof Error ? error.message : String(error))

@@ -72,7 +72,9 @@ async function localRelay(expertReply: string, mode: Mode) {
       req.setEncoding('utf8')
       for await (const chunk of req) body += chunk
       const request: WireRequest = JSON.parse(body)
-      const isChild = request.messages.some(message => message.role === 'user' && text(message).startsWith(task.task))
+      const isChild = request.messages.some(message => message.role === 'user' && (
+        text(message).startsWith(task.task) || text(message).includes('【断点续跑】上一次执行中断')
+      ))
       const calls = isChild ? child : parent
       calls.push(request)
       const result = request.messages.findLast(message => message.role === 'tool')
@@ -91,7 +93,7 @@ async function localRelay(expertReply: string, mode: Mode) {
   return { url: 'http://127.0.0.1:' + address.port, parent, child }
 }
 
-async function stageProfile(home: string, mode: Mode, relayUrl: string) {
+async function stageProfile(home: string, mode: Mode, relayUrl: string, failBeforeHeader: boolean) {
   const profile = join(home, 'profiles', 'headless')
   await mkdir(profile, { recursive: true })
   const bundle = 'bailan-expert-orchestrator'
@@ -119,6 +121,14 @@ export function apply(ctx) {
   ctx.on('agent/created', async ({ agent }) => {
     if (!agent.session.header.parentSession) await ctx.agentPresets.select(agent, 'expert-orchestrator')
   }, { prepend: true })
+  let failOnce = ${failBeforeHeader}
+  ctx.on('agent/request', ({ agent }, next) => {
+    if (failOnce && agent.session.header.parentSession) {
+      failOnce = false
+      throw new Error('Fixture interruption before the first child request header')
+    }
+    return next()
+  })
 }
 `)
   await writeFile(join(profile, 'cordis.patch.yml'), `- id: llm-deepseek
@@ -159,7 +169,7 @@ async function readSessions(home: string) {
   return { parent, child }
 }
 
-async function launch(expertReply: string, mode: Mode = 'native') {
+async function launch(expertReply: string, mode: Mode = 'native', failBeforeHeader = false) {
   const relay = await localRelay(expertReply, mode)
   const root = await mkdtemp(join(tmpdir(), 'expert-interruption-'))
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 3 }), 60_000)
@@ -167,7 +177,7 @@ async function launch(expertReply: string, mode: Mode = 'native') {
   const home = join(root, '.dsh')
   const temp = join(root, 'temp')
   await Promise.all([mkdir(cwd), mkdir(temp)])
-  const runtime = await stageProfile(home, mode, relay.url)
+  const runtime = await stageProfile(home, mode, relay.url, failBeforeHeader)
   const env: NodeJS.ProcessEnv = {}
   for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT', 'SystemDrive', 'ProgramFiles', 'ProgramFiles(x86)', 'LANG']) {
     if (process.env[key] !== undefined) env[key] = process.env[key]
@@ -187,8 +197,13 @@ async function launch(expertReply: string, mode: Mode = 'native') {
   expect(relay.parent.length, diagnostics).toBe(mode === 'ptc' ? 4 : 3)
   const { parent, child } = await readSessions(home)
   expect(child.events.filter(e => e.type === 'tool/call')).toHaveLength(0)
-  expect(child.events.filter(e => e.type === 'turn/end').map(e => e.data.reason.kind)).toEqual(['completed'])
-  expect(child.events.filter(e => e.type === 'assistant/message').map(e => text(e.data.message))).toEqual([expertReply])
+  expect(child.events.filter(e => e.type === 'turn/end').map(e => e.data.reason.kind)).toEqual(failBeforeHeader ? ['error', 'completed'] : ['completed'])
+  if (failBeforeHeader) {
+    expect(child.events.findIndex(e => e.type === 'request/header')).toBeGreaterThan(child.events.findIndex(e => e.type === 'turn/end'))
+  }
+  const replies = child.events.filter(e => e.type === 'assistant/message').map(e => text(e.data.message))
+  if (failBeforeHeader) expect(replies.at(-1)).toBe(expertReply)
+  else expect(replies).toEqual([expertReply])
   expect(relay.child).toHaveLength(1)
   expect([...relay.parent, ...relay.child].every(request => request.model === model && request.stream)).toBe(true)
   const receipts = parent.events.filter(e => e.type === 'tool/result').map(e => e.data.message)
@@ -211,7 +226,7 @@ async function launch(expertReply: string, mode: Mode = 'native') {
   const lastReceipt = receipts.at(-1)!
   expect(wireResults.at(-1)?.tool_call_id).toBe(lastReceipt.toolCallId)
   expect(text(wireResults.at(-1)!)).toContain(text(lastReceipt))
-  return { parent, calls, receipts, receipt: lastReceipt, visible, skillRoot }
+  return { parent, child, calls, receipts, receipt: lastReceipt, visible, skillRoot }
 }
 
 async function directSummon(expertReply: string) {
@@ -236,8 +251,34 @@ it('preserves a text-only expert report that quotes the relay notice', async () 
   const report = `The sample card is blue. Its printed example reads ${notice}`
   const { receipt, visible } = await directSummon(report)
   expect(receipt.isError).toBe(false)
-  expect(text(receipt)).toBe(report)
-  expect(visible).toBe(report)
+  const result = JSON.parse(text(receipt))
+  expect(result.answer).toBe(report)
+  expect(result.execution).toEqual({
+    provider: { value: 'relay', source: 'request-header' },
+    model: { value: model, source: 'request-header' },
+    reasoningEffort: { value: null, source: 'unknown' },
+    toolMode: { value: 'native', source: 'request-header' },
+  })
+  expect(result.delivery).toMatchObject({ maxBytes: 32768, truncated: false })
+  expect(JSON.parse(visible)).toEqual(result)
+}, testDeadline)
+
+it('delivers the cold-resumed child request header after an error before the first request', async () => {
+  const report = 'The recovered report is blue.'
+  const { child, receipt, visible } = await launch(report, 'native', true)
+  const headers = child.events.filter(event => event.type === 'request/header')
+  expect(headers).toHaveLength(1)
+  const { config, tools } = headers[0]!.data.header
+  expect(tools?.map(tool => tool.name)).toContain('read')
+  expect(receipt.isError).toBe(false)
+  const result = JSON.parse(text(receipt))
+  expect(result.answer).toContain(report)
+  expect(result.answer).toContain('【断点续跑】')
+  expect(result.execution).toEqual({
+    provider: { value: config.provider, source: 'request-header' }, model: { value: config.model, source: 'request-header' },
+    reasoningEffort: { value: null, source: 'unknown' }, toolMode: { value: 'native', source: 'request-header' },
+  })
+  expect(JSON.parse(visible)).toEqual(result)
 }, testDeadline)
 
 it('returns the failed background job and interruption reason for a nested expert summon', async () => {

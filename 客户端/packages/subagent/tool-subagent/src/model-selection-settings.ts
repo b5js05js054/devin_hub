@@ -7,22 +7,10 @@ import {
   AllowedModelRouteSchema,
   assertAllowedModelRoutes,
   type AllowedModelRoute,
-} from './model-selection.ts'
+  type SubagentModelSelectionSettings,
+} from '@deepseek-ai/dsh-subagent/internal'
 
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    /** User preference sampled when a new Session receives delegation tools. */
-    subagentModelSelection: SubagentModelSelectionConfig
-  }
-}
-
-/** Stored user preference; the shipped composition defaults it off. */
-export interface SubagentModelSelectionSettings {
-  /** Whether newly composed top-level Sessions receive model selection. */
-  enabled: boolean
-  /** Exact child LLM routes offered to newly composed top-level Sessions. */
-  allowedModels: AllowedModelRoute[]
-}
+export type { SubagentModelSelectionSettings } from '@deepseek-ai/dsh-subagent/internal'
 
 /** Optional deployment base for the preference. */
 export interface Config {

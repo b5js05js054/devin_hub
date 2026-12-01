@@ -216,6 +216,19 @@ export interface SessionInput extends InputTarget {
   readonly state: SnapshotStore<InputState>
 }
 
+/** Snapshot of an editable code selection; coordinates are one-based UTF-16, end-exclusive. */
+export interface CodeReference {
+  readonly path: string
+  readonly startLine: number
+  readonly startColumn: number
+  readonly endLine: number
+  readonly endColumn: number
+  readonly text: string
+}
+
+/** Explicit insertion feedback; a refused snapshot never changes the target draft. */
+export type CodeReferenceResult = 'inserted' | 'empty' | 'too-large' | 'unavailable'
+
 /** Session-addressed access to the per-session input facade. */
 export interface SessionInputResolver {
   /** Resolve the facade for one session-scope ctx. */
@@ -235,6 +248,15 @@ export interface SessionInputResolver {
    * @returns false when the Session is unavailable, its composer is mid-submission, or a path cannot be mentioned.
    */
   mentionFiles(id: SessionId, files: readonly { readonly path: string; readonly directory: boolean }[]): boolean
+  /**
+   * Append a code snapshot without replacing existing text/chips or submitting it.
+   * The complete formatted reference is limited to 32 KiB UTF-8. Ordinary user send
+   * serializes this plain text through the existing durable Session submission.
+   * @param id - exact retained target Session.
+   * @param reference - path, half-open selection and unsaved draft text.
+   * @returns explicit feedback; empty selection does not imply the current line or whole file.
+   */
+  insertCodeReference(id: SessionId, reference: CodeReference): CodeReferenceResult
 }
 
 /** Initial text for a target Session; attachments remain under their existing owner. */

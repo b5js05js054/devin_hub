@@ -15,3 +15,4 @@
 |---|---|---|---|
 | `plugin:translator/request` | `@deepseek-ai/dsh-experimental-translator` | Provider-independent translation input, retained before dispatch. | <code>TranslationRequestRecord</code> · [`packages/experimental/translator/src/types.ts`](../packages/experimental/translator/src/types.ts) |
 | `plugin:translator/result` | `@deepseek-ai/dsh-experimental-translator` | Successful translation, retained before it is returned to the consumer. | <code>TranslationResultRecord</code> · [`packages/experimental/translator/src/types.ts`](../packages/experimental/translator/src/types.ts) |
+| `plugin:worktree/isolation` | `@deepseek-ai/dsh-experimental-worktree` | Child-owned worktree identity and whole cleanup outcome; no automatic merge. | <code>IsolationRecord</code> · [`packages/experimental/worktree/src/isolation-state.ts`](../packages/experimental/worktree/src/isolation-state.ts) |

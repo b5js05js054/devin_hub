@@ -33,8 +33,11 @@
   en: a740e5e9bdd661d9
   zh: 712a5458fc8b3615
 /deepseek-ai-dsh-subagent/use-this-package/messaging-interrupting-and-discovering:
-  en: a7ebe86ad014b836
-  zh: f35499aea61e40ee
+  en: c7da2db38d343b7c
+  zh: 53fdbb385e4a0088
+/deepseek-ai-dsh-subagent/use-this-package/host-result-finalization:
+  en: cf9c2b69af184706
+  zh: 22b2418b617eaf03
 /deepseek-ai-dsh-subagent/use-this-package/failure-and-recovery:
   en: 245fb0d5c3df5ccf
   zh: e69eed9e5070ce25
@@ -45,14 +48,14 @@
   en: ed526b6f34a3d6bf
   zh: 47a90717b89d4c79
 /deepseek-ai-dsh-subagent/understand-the-implementation/source-map:
-  en: 410b6215e3a29221
-  zh: d17d6ea102fe8f87
+  en: b23d4c085db1fdf2
+  zh: a698519d4dbf60a5
 /deepseek-ai-dsh-subagent/understand-the-implementation/provider-preparation-and-structured-output:
   en: f78c5e931f3a3676
   zh: 3c63f637dbaa8101
 /deepseek-ai-dsh-subagent/understand-the-implementation/activation-settlement:
-  en: 3cac7a3d58cda7ea
-  zh: 74e3234e5101bd1d
+  en: 5678a1b5ef67e8e1
+  zh: 0c7be2442c59f7a5
 /deepseek-ai-dsh-subagent/understand-the-implementation/restoring-child-composition:
   en: 24ad1612d7888125
   zh: a3df924097b0936a
@@ -93,8 +96,8 @@
   en: 59e848fca82a46fb
   zh: fcd6a8a2bb58609f
 /deepseek-ai-dsh-subagent/known-limitations-and-deferred-work:
-  en: b663a2e94185901c
-  zh: 8d2937aa203bda59
+  en: 6e9ec8115a25b8cd
+  zh: 10e5b27270f3d42a
 /deepseek-ai-dsh-subagent/known-limitations-and-deferred-work/dev-note:
   en: 25cc0909348666bb
   zh: 95517f12de100049

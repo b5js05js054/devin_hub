@@ -23,6 +23,8 @@ import { globalProfilesPath, loadExpertProfiles, profileForExpert, projectProfil
 import { checkOriginChain, originChainEnabled, renderOriginChainMarker } from './origin-chain.js'
 import { acquireCwdWriteLock } from './cwd-lock.js'
 import { createSummonDispatcher, renderSummonReceipt, summonOutputSchema } from './summon-job.js'
+import { executionFromSession, liveChildAgent, unknownExecution } from './summon-execution.js'
+import { DEFAULT_MAX_RESULT_BYTES, normalizeMaxResultBytes, prepareSummonResult, renderSummonResult } from './summon-result.js'
 import { createOscillationDetector, oscillationEnabled, oscillationThreshold } from './oscillation.js'
 import { preflightEffort } from './effort-preflight.js'
 import { budgetMaybeEnabled, budgetNoticeFromEnvelope } from './budget.js'
@@ -755,6 +757,76 @@ export async function autoClaimSummonedTasks({ taskText, owner, cwd = process.cw
     : joined
 }
 
+/** Policy failures remain machine-readable without changing unrelated execution errors. */
+function summonPolicyError(code, message, details = {}) {
+  return Object.assign(new Error(message), { refusal: { code, message, ...details } })
+}
+
+function isPlanningSummon(expert, taskText) {
+  const planner = ['project-manager', '高级项目经理', '项目牧羊人', '项目推进专员'].includes(expert.name)
+  return planner && /只规划不执行|只负责规划|planning only|plan only/iu.test(taskText)
+}
+
+/** Explicit implementation bindings require a ready snapshot and a confirmed CAS claim.
+ *  Claims already committed remain running on any later failure; callers reconcile the board.
+ *  The advisory auto-claim switch never disables this dispatch prerequisite.
+ *  Cross-process atomicity belongs to taskboard.py's platform-specific board_lock. */
+async function claimImplementationTasks({ taskText, owner, cwd, claimedIds, timeoutMs }) {
+  const ids = parseTaskIdList(taskText)
+  if (ids.length === 0) return ''
+  const committed = []
+  const refuse = (code, why, details = {}) => {
+    throw summonPolicyError(code, `拒绝实施派工：${why}；专家未启动，请核对任务板后重新派工`, { taskIds: ids, claimedTaskIds: [...committed], ...details })
+  }
+  if (ids.length > AUTOCLAIM_MAX_IDS) refuse('task_binding_limit', `绑定任务超过 ${AUTOCLAIM_MAX_IDS} 个，不能截断实施门禁`)
+  for (const id of ids) {
+    if (claimedIds?.has(id)) refuse('task_already_bound', `${id} 已在本批次绑定，不能重复派工`, { taskId: id })
+  }
+  for (const id of ids) claimedIds?.add(id)
+  const located = locateAutoClaimBoard(cwd)
+  if (!located.ok) refuse('taskboard_unavailable', located.reason)
+  try {
+    const snapshot = await runTaskboard(cwd, ['--board', located.board, '--json', 'list'], timeoutMs)
+    if (snapshot.code !== 0) {
+      refuse('taskboard_unavailable', snapshot.timedOut ? '任务板检查超时' : claimFailureReason(snapshot.json, snapshot.stderr, snapshot.stdout))
+    }
+    const env = parseTaskboardEnvelope(snapshot.stdout)
+    const tasks = env?.ok === true && env.cmd === 'list' ? env.data?.tasks : null
+    let revision = env?.revision
+    if (!Array.isArray(tasks) || !Number.isSafeInteger(revision) || revision < 0) refuse('taskboard_invalid', '任务板快照或 CAS revision 无法确认')
+    const byId = new Map()
+    for (const task of tasks) {
+      if (!task || typeof task.id !== 'string' || byId.has(task.id)) refuse('taskboard_invalid', '任务板条目无法唯一定位')
+      byId.set(task.id, task)
+    }
+    for (const id of ids) {
+      const task = byId.get(id)
+      if (!task) refuse('task_not_found', `${id} 不在任务板中`, { taskId: id })
+      // ready is the board's approved/dispatchable state; draft has no approval yet.
+      if (task.status !== 'ready') refuse('task_not_ready', `${id} 状态为 ${task.status}，须批准后进入 ready`, { taskId: id, status: task.status })
+      if (typeof task.owner !== 'string' || !Array.isArray(task.dep) || task.dep.some(id => typeof id !== 'string')) refuse('taskboard_invalid', `${id} 的 owner/依赖无法确认`, { taskId: id })
+      if (task.owner) refuse('task_owned', `${id} 已有 owner=${task.owner}，不能覆盖`, { taskId: id })
+      const unmet = task.dep.filter(dep => byId.get(dep)?.status !== 'done')
+      if (unmet.length) refuse('task_dependencies_unsatisfied', `${id} 依赖未满足：${unmet.join('、')}`, { taskId: id, dependencies: unmet })
+    }
+    for (const id of ids) {
+      const claim = await runTaskboard(cwd, ['--board', located.board, '--json', 'claim', id, owner, '--expected-revision', String(revision)], timeoutMs)
+      const env = parseTaskboardEnvelope(claim.stdout)
+      const task = env?.data?.task
+      if (claim.code !== 0 || env?.ok !== true || env.cmd !== 'claim' || env.revision !== revision + 1 || task?.id !== id || task.status !== 'running' || task.owner !== owner) {
+        const why = claim.timedOut ? '认领超时，写入结果未知，请先核对板现状' : claimFailureReason(claim.json, claim.stderr, claim.stdout)
+        refuse('task_claim_failed', `${id} CAS 认领失败或无法确认：${why}`, { taskId: id, outcomeUnknown: claim.timedOut || claim.code === 0 })
+      }
+      committed.push(id)
+      revision = env.revision
+    }
+    return ids.map(id => `【auto-claim】${id} 已自动认领（owner=${owner}，板=${basename(located.board)}）`).join('；')
+  } catch (error) {
+    if (error?.refusal) throw error
+    refuse('taskboard_unavailable', `任务板检查/认领异常：${error?.message ?? error}`)
+  }
+}
+
 /** #16 预算 summon 盘点（T27）：预算开关开启且任务书显式引用任务 id 时，逐个读
  *  taskboard.py --json budget 结构化信封，经 budgetNoticeFromEnvelope 翻成达档提示行
  *  （执法面在 taskboard.py，JS 只消费信封、不复制任何计数/阈值语义——这也是 #20 自动
@@ -1223,7 +1295,7 @@ function renderExpertList(value) {
  *  autoClaimCwd 可显式覆盖发起会话的工作区，用于任务板、项目专家与档案。
  *  autoClaimTimeoutMs 控制任务板子进程超时。autoClaim 支持宿主设置的动态值。
  *  profilesPaths 可单独覆盖专家档案位置。 */
-export function registerExpertTools(ctx, { dst, providerName: configuredProvider = 'spawn', getExpertContentImpl, autoClaimCwd, autoClaimTimeoutMs = AUTOCLAIM_TIMEOUT_MS, autoClaim, profilesPaths } = {}) {
+export function registerExpertTools(ctx, { dst, providerName: configuredProvider = 'spawn', getExpertContentImpl, autoClaimCwd, autoClaimTimeoutMs = AUTOCLAIM_TIMEOUT_MS, autoClaim, profilesPaths, maxResultBytes = DEFAULT_MAX_RESULT_BYTES } = {}) {
   // 注册守卫探测式双轨（dsh-expert-291 T1）：alpha.2 起 SubagentRuntime 无 start，
   // 新 API = startActivation + getProvider（宿主源码 lib/index.js:3032/:3268 实证）
   // 走新轨；旧宿主（start 为函数）保留回退轨（两代兼容不得回退——旧面行为逐字节
@@ -1271,6 +1343,18 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
     return agent?.session?.header?.cwd ?? process.cwd()
   }
   const profilePaths = (cwd) => profilesPaths ?? { homePath: globalProfilesPath(), projectPath: projectProfilesPath(cwd) }
+  const resultBudget = () => normalizeMaxResultBytes(typeof maxResultBytes === 'object' ? maxResultBytes?.get?.() : maxResultBytes)
+  const spillDependencies = (exec, label) => {
+    const spillStore = ctx.get?.('spillStore')
+    const sessionId = exec?.agent?.session?.header?.id
+    const callId = exec?.callId
+    if (!spillStore || typeof spillStore.saveText !== 'function' || typeof sessionId !== 'string' || typeof callId !== 'string') return {}
+    return {
+      spillStore,
+      owner: { sessionId },
+      source: { kind: 'tool', toolName: label.startsWith('experts:') ? 'summon_experts' : 'summon_expert', callId, label: 'result' },
+    }
+  }
 
   const loadState = () => {
     const roster = loadRoster(dst)
@@ -1379,6 +1463,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
           ...(agentOptions ? { agentOptions } : {}),
           signal: exec.signal,
         })
+    const childSession = liveChildAgent(ctx, run.childId ?? run.id)?.session
     // Activation startup uses the caller's signal. Once published, disposal owns cancellation.
     let disposal
     const dispose = () => disposal ??= Promise.resolve().then(() => run.dispose?.())
@@ -1394,7 +1479,14 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
       if (result?.stopReason !== 'completed') {
         throw new Error(`专家执行未正常完成（stopReason=${result?.stopReason ?? 'unknown'}）${text ? '：' + text.slice(0, 500) : ''}`)
       }
-      return { expert: expert.name ?? query, answer: text }
+      return {
+        expert: expert.name ?? query,
+        answer: text,
+        execution: executionFromSession(childSession),
+      }
+    } catch (error) {
+      error.execution = executionFromSession(childSession)
+      throw error
     } finally {
       signal?.removeEventListener('abort', onAbort)
       await dispose()
@@ -1410,8 +1502,18 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
   const runExpertContinuable = async (seam, { providerName, query, expert, promptText, resumeTaskText, persona, exec, cwd, toolFilter, agentOptions, agentPreset }) => {
     const personaKeys = agentPreset ? { agentPreset } : { persona, toolFilter }
     const watcher = createSettlementWatcher(seam)
+    const finalized = new Map()
     let childId
+    let offResult
+    let execution = unknownExecution()
     try {
+      // A cold resume has a new Session with the same child id. Finalization runs before subagent/end, even for a child that finishes before admission returns.
+      offResult = ctx.on('subagent/result', (info, next) => {
+        if (info.parent === exec.agent && (childId === undefined || info.id === childId)) {
+          finalized.set(info.id, executionFromSession(info.session))
+        }
+        return next()
+      })
       // 疑问3（T12 回炉）：exec.signal 缺省时两处宿主调用面补永不中止 signal（宿主
       // d.ts 非可选 + 裸 throwIfAborted，见 NEVER_ABORT_SIGNAL 注记）；取消语义判
       // 定（exec.signal?.aborted）仍读原始 signal。
@@ -1446,7 +1548,11 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
         } catch { /* 已尽力 */ }
       }
       const nextSettlement = async () => {
+        // Older hosts only expose the live Session. Capture it once per activation while it is still resident.
+        const resident = liveChildAgent(ctx, childId)?.session
         const info = await watcher.next(childId, signal, interruptTurn)
+        execution = finalized.get(childId) ?? executionFromSession(resident)
+        finalized.delete(childId)
         try {
           return { stopReason: info.stopReason, text: expertReplyText(info.lastAssistantMessage ?? info.output, info.stopReason, signal) }
         } catch (error) {
@@ -1456,7 +1562,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
       }
       const first = await nextSettlement()
       if (first.stopReason === 'completed') {
-        return { expert: expert.name ?? query, answer: first.text }
+        return { expert: expert.name ?? query, answer: first.text, execution }
       }
       const firstReason = first.stopReason
       if (!RESUMABLE_STOP_REASONS.includes(firstReason) || exec.signal?.aborted) {
@@ -1477,18 +1583,23 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
       if (resumed.stopReason === 'completed') {
         return {
           expert: expert.name ?? query,
+          execution,
           answer: `${resumed.text}\n【断点续跑】首轮中断（stopReason=${firstReason}），已按持久会话恢复并完成恰好 1 个续跑 turn`,
         }
       }
       reclaimChild()
       throw new Error(`专家执行未正常完成（stopReason=${firstReason}），已自动续跑恰好 1 个 turn 后仍中断（stopReason=${resumed.stopReason ?? 'unknown'}）——按一次性纪律以检查点+全新代理重跑`)
+    } catch (error) {
+      error.execution = execution
+      throw error
     } finally {
+      offResult?.()
       watcher.dispose()
       if (exec.signal?.aborted && childId) await seam.drainChildren?.(exec.agent, [childId])
     }
   }
 
-  const runExpert = async (query, task, exec, { cwd, claimedIds, readOnly = false }) => {
+  const runExpert = async (query, task, exec, { cwd, claimedIds, readOnly = false, claimTasks = claimImplementationTasks }) => {
     exec?.signal?.throwIfAborted()
     const taskText = typeof task === 'string' ? task.trim() : ''
     if (!taskText) throw new Error('task 必填：给专家的自包含任务说明（含全部必要上下文）')
@@ -1536,16 +1647,18 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
     // 档案执行期重读：summon 入口现场读 expert-profiles.json（项目层 > 全局层，
     // profilesPaths 仅供自测注入）——热改文件后新 summon 即生效、恢复文件即回滚
     // （验收 (d)）；档案在此一次性快照，在途 summon/run 不被任何机制触碰（热改只
-    // 影响新 summon，构造性边界）。读取失败/无档案/该专家未配置 → profile=null，
-    // persona 与 start spec 走既有路径逐字节一致（向后兼容硬要求）。
+    // 影响新 summon，构造性边界）。文件缺失/该专家未配置保持默认；存在但无法
+    // 读取或解析时拒绝新 summon，不得以无档案权限继续派发。
     let profile = null
     try {
       const paths = profilePaths(cwd)
-      const profiles = loadExpertProfiles(expert.claude ? { ...paths, strictExpert: expert.name } : paths)
+      const profiles = expert.claude
+        ? loadExpertProfiles({ ...paths, strictExpert: expert.name })
+        : loadExpertProfiles(paths, message => { throw new Error(message) })
       profile = profileForExpert(profiles, expert.name ?? query)
     } catch (error) {
       if (expert.claude) throw new Error(`无法确认专家 ${expert.name} 的档案权限：${error.message}`)
-      console.warn(`[dsh-expert-orchestrator] 专家档案读取失败（该专家按无档案行为）：${error?.message ?? error}`)
+      throw summonPolicyError('expert_profile_unavailable', `无法确认专家 ${expert.name ?? query} 的档案权限，拒绝派工：${error?.message ?? error}；请修复档案后重试`)
     }
     const childAllow = expert.claude
       ? claudeToolAllow(ctx, exec.agent, expert.claude, profile, EXPERT_TOOLS_DENY_LIST, presetChannel)
@@ -1594,8 +1707,10 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
     // 设计文档 dsh-expert-alpha4-t3-design.md）。注册/激活失败 fail-fast（此点在
     // cwd 写锁与在途计数之前：被拒派工不在板上/锁面/计数面留任何痕迹）。通道
     // 判定与门禁同源（presetChannel），≤alpha.2 直传通道此段整体跳过。──
+    const presentation = childAllow === null ? executionFromSession(exec.agent.session).toolMode.value : 'native'
     const presetRecipe = presetChannel ? {
       persona,
+      ...(presentation === 'native' || presentation === 'ptc' ? { presentation } : {}),
       toolFilter: childAllow === null ? buildPresetChannelToolFilter(profileEffect, toolFilter) : null,
       ...(childAllow === null ? {} : { childAllow }),
       browser: profileEffect?.isToolAvailable('browser') ?? true,
@@ -1654,15 +1769,16 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
       //（「任务书最后一行恒为链标记」是 §5 复制约定与到达探针的锚点）。
       let promptText = withLessonHint(baseTask, expert.name, lesson)
       if (chain) promptText = `${promptText}\n${renderOriginChainMarker(chain)}`
-      // WP-4a 派工即回写（回炉第 1 轮改时序）：派发入口先 claim、后跑专家——
-      // 专家拿到任务书时条目已 running。fail-open：claim 任何失败只产出提示行，
-      // 绝不阻塞派工；专家执行失败/召唤失败时条目保持 running 不回滚，提示行
-      // 附到错误信息尾部供编排者按板处置（reassign/fail）。
+      // 实施任务绑定是强制派工前置条件；只读、明确的 PM 规划和自由召唤保留旧行为。
       let claimHint = ''
-      try {
-        claimHint = await autoClaimSummonedTasks({ taskText: baseTask, owner: expert.name ?? query, cwd, claimedIds, timeoutMs: autoClaimTimeoutMs, enabled: autoClaim })
-      } catch (error) {
-        console.warn(`[dsh-expert-orchestrator] auto-claim 异常（已忽略，不阻塞派工）：${error?.message ?? error}`)
+      if (!readOnly && !isPlanningSummon(expert, baseTask) && parseTaskIdList(baseTask).length) {
+        claimHint = await claimTasks({ taskText: baseTask, owner: expert.name ?? query, cwd, claimedIds, timeoutMs: autoClaimTimeoutMs })
+      } else {
+        try {
+          claimHint = await autoClaimSummonedTasks({ taskText: baseTask, owner: expert.name ?? query, cwd, claimedIds, timeoutMs: autoClaimTimeoutMs, enabled: autoClaim })
+        } catch (error) {
+          console.warn(`[dsh-expert-orchestrator] auto-claim 异常（已忽略，不阻塞派工）：${error?.message ?? error}`)
+        }
       }
       // ── #16 工具调用硬预算（T27）：summon 消费面——预算开启且任务书显式引用任务时盘点
       // budget --json 信封，已达档位的附【预算】提示行（wrap-up/interrupt 档语义的编排侧
@@ -1813,14 +1929,24 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
         expert: { type: 'string', required: true, description: 'Expert name to summon (roster native name, or a legacy alias listed in roster-aliases.json).' },
         task: { type: 'string', required: true, description: 'The complete, self-contained task for the expert (max 8000 chars).' },
         readOnly: { type: 'boolean', description: 'Declare this delegation read-only: it will not contend for the per-cwd write lock. Omit (default) for write-capable delegations.' },
+        background: { type: 'boolean', description: 'Choose background job delivery. Omit to preserve native synchronous/PTC background behavior.' },
       },
       output: {
-        schema: summonOutputSchema({ expert: { type: 'string', required: true }, answer: { type: 'string', required: true } }),
-        render: (_args, value) => value.kind === 'background' ? renderSummonReceipt(value.jobId) : [{ type: 'text', text: value.answer }],
+        schema: summonOutputSchema({ expert: { type: 'string', required: true }, answer: { type: 'string' }, ok: { type: 'boolean' }, error: { type: 'string' }, refusal: { type: 'json' }, execution: { type: 'json', required: true }, delivery: { type: 'json', required: true } }),
+        render: (_args, value) => value.kind === 'background' ? renderSummonReceipt(value.jobId) : [{ type: 'text', text: renderSummonResult(value) }],
       },
       async execute(args, exec) {
-        return dispatchSummon(exec, `expert:${args.expert}`, async owner =>
-          runExpert(args.expert, args.task, owner, { cwd: await workspaceCwd(owner), readOnly: args.readOnly === true }))
+        const label = `expert:${args.expert}`
+        return dispatchSummon(exec, label, async owner => {
+          let raw
+          try {
+            raw = await runExpert(args.expert, args.task, owner, { cwd: await workspaceCwd(owner), readOnly: args.readOnly === true })
+          } catch (error) {
+            if (!error?.refusal) throw error
+            raw = { expert: args.expert, ok: false, error: error.message, refusal: error.refusal, execution: unknownExecution() }
+          }
+          return prepareSummonResult(raw, { maxResultBytes: resultBudget(), ...spillDependencies(owner, label) })
+        }, { background: args.background })
       },
     }),
   )
@@ -1831,6 +1957,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
       description:
         'Delegate distinct tasks with { experts: [{ expert, task }] }. Up to 8 experts run with concurrency 4. Read each returned result, including failures alongside successful answers. If the receipt contains jobId, collect job_output after notification or use job_kill to cancel the team job. Report a safety interruption or refusal for the affected expert and stop its delegation.',
       parameters: {
+        background: { type: 'boolean', description: 'Choose background job delivery. Omit to preserve native synchronous/PTC background behavior.' },
         experts: {
           type: 'array',
           required: true,
@@ -1847,14 +1974,8 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
         },
       },
       output: {
-        schema: summonOutputSchema({ results: { type: 'array', required: true, items: { type: 'json' } } }),
-        render: (_args, value) => {
-          if (value.kind === 'background') return renderSummonReceipt(value.jobId)
-          const lines = value.results.map(r => r.ok
-            ? `- ${r.expert}:\n${r.answer}`
-            : `- ${r.expert}: 失败（${r.error ?? '未知错误'}）`)
-          return [{ type: 'text', text: ['召唤结果：', ...lines].join('\n') }]
-        },
+        schema: summonOutputSchema({ results: { type: 'array', required: true, items: { type: 'json' } }, delivery: { type: 'json', required: true } }),
+        render: (_args, value) => value.kind === 'background' ? renderSummonReceipt(value.jobId) : [{ type: 'text', text: renderSummonResult(value) }],
       },
       async execute(args, exec) {
         if (exec?.agent === undefined) throw new Error('summon_experts 必须在有 agent 的会话中调用')
@@ -1872,16 +1993,24 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
         return dispatchSummon(exec, `experts:${specs.map(spec => spec.expert).join(', ')}`, async owner => {
           const cwd = await workspaceCwd(owner)
           const claimedIds = new Set()
+          // One board revision covers every task; serialize only batch prerequisites, not expert execution.
+          let claimTail = Promise.resolve()
+          const claimTasks = options => {
+            const pending = claimTail.then(() => claimImplementationTasks(options))
+            claimTail = pending.catch(() => { /* The item reports this refusal; distinct tasks may still proceed. */ })
+            return pending
+          }
           const results = await mapPool(specs, SUMMON_CONCURRENCY, async spec => {
             try {
-              const { expert, answer } = await runExpert(spec.expert, spec.task, owner, { cwd, claimedIds, readOnly: spec.readOnly })
-              return { expert, ok: true, answer }
+              const result = await runExpert(spec.expert, spec.task, owner, { cwd, claimedIds, readOnly: spec.readOnly, claimTasks })
+              return { ...result, ok: true }
             } catch (error) {
-              return { expert: spec.expert, ok: false, error: String(error?.message ?? error) }
+              return { expert: spec.expert, ok: false, error: String(error?.message ?? error), ...(error?.refusal ? { refusal: error.refusal } : {}), execution: error?.execution ?? unknownExecution() }
             }
           })
-          return { results }
-        })
+          const label = `experts:${specs.map(spec => spec.expert).join(', ')}`
+          return prepareSummonResult({ results }, { maxResultBytes: resultBudget(), ...spillDependencies(owner, label) })
+        }, { background: args.background })
       },
     }),
   )

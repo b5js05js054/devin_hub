@@ -13,6 +13,7 @@ import { applyReadTool, READ_LIMIT, STREAM_MIN_SIZE } from './read.ts'
 import { applyWriteTool } from './write.ts'
 import { applyEditTool } from './edit.ts'
 import { applyNotebookEditTool } from './notebook-edit.ts'
+import { applyNotebookReadTool } from './notebook-read.ts'
 import { applyReadImageTool } from './read-image.ts'
 import { READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from './read-render.ts'
 import { FsSandboxController } from './sandbox.ts'
@@ -25,7 +26,7 @@ export const inject = ['tools', 'fs', 'systemPrompt', 'workingDirectory']
 
 /** Plugin config (all optional — `Config` supplies the defaults). */
 export interface Config {
-  /** Register `read` and its guidance. Defaults to true. */
+  /** Register `read`, its guidance, and `notebook_read`. Defaults to true. */
   read?: boolean
   /** Register `read_image` while an attachment store is mounted. Defaults to true. */
   readImage?: boolean
@@ -33,13 +34,13 @@ export interface Config {
   write?: boolean
   /** Register `edit`, its guidance, and `notebook_edit`. Defaults to true. */
   edit?: boolean
-  /** Default and maximum number of lines returned by one `read` call. */
+  /** Default and maximum lines for `read`, or cells for `notebook_read`. */
   readLimit?: number
-  /** Maximum characters returned for a single line before truncation. */
+  /** Maximum characters per text line, or per notebook source and aggregate stored-output text. */
   readMaxLineLength?: number
-  /** Maximum bytes returned for the selected lines of one `read` call. */
+  /** Maximum selected text bytes, or complete notebook canonical/rendered/metadata result bytes. */
   readMaxBytes?: number
-  /** Files at or above this size stream instead of loading whole into memory. */
+  /** Text streaming threshold and inclusive notebook acquisition byte cap. */
   readStreamMinSize?: number
 }
 
@@ -73,12 +74,14 @@ export function apply(ctx: Context, config: Config): void {
   assertPositiveInteger('readMaxBytes', resolved.readMaxBytes)
   assertPositiveInteger('readStreamMinSize', resolved.readStreamMinSize)
   if (resolved.read) {
-    applyReadTool(ctx, {
+    const caps = {
       limit: resolved.readLimit,
       maxLineLength: resolved.readMaxLineLength,
       maxBytes: resolved.readMaxBytes,
       streamMinSize: resolved.readStreamMinSize,
-    })
+    }
+    applyReadTool(ctx, caps)
+    applyNotebookReadTool(ctx, caps)
   }
   // read_image is composition-conditional: without a mounted attachment store
   // the deployment cannot durably commit image bytes, so the tool never

@@ -963,10 +963,11 @@ describe('deriveReplayScript', () => {
     expect(deriveReplayScript(events)).toEqual([{ kind: 'chunks', chunks: errChunks }])
   })
 
-  it('inserts compaction/summary output between the calls surrounding it', () => {
+  it.each([false, true])('replays a compaction span in call order (summary retry: %s)', (retried) => {
     const overflow: StreamChunk[] = [
       { type: 'finish', reason: { kind: 'error', failure: { message: 'too large', code: 'CONTEXT_WINDOW_EXCEEDED' } } },
     ]
+    const retry = { model: 'limited-model', message: 'session turn limit' }
     const block = { type: 'text' as const, text: 'durable checkpoint' }
     const rawOutput = [block]
     const usage = { inputTokens: 9, outputTokens: 2 }
@@ -994,6 +995,7 @@ describe('deriveReplayScript', () => {
           summary: rawOutput,
           rawOutput,
           llmStreamCall: true,
+          ...retried ? { turnLimitRetry: retry } : {},
           shadowedRange: { start: SessionSeq(1), end: SessionSeq(1) },
           shadowedSeqs: [SessionSeq(1)],
           shadowedTokenCount: 20,
@@ -1007,6 +1009,9 @@ describe('deriveReplayScript', () => {
 
     expect(deriveReplayScript(events)).toEqual([
       { kind: 'chunks', chunks: overflow },
+      ...retried ? [{ kind: 'chunks', chunks: [{ type: 'finish', reason: {
+        kind: 'error', failure: { code: 'SESSION_TURN_LIMIT_EXCEEDED', message: retry.message },
+      } }] }] : [],
       { kind: 'chunks', chunks: summaryChunks },
       { kind: 'chunks', chunks: TEXT_CHUNKS },
     ])

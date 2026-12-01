@@ -11,12 +11,13 @@ import {
   CompactionId,
   ManualCompactionError,
   compactCheckpointSource,
+  isCompactionRefused,
   toolPairingBalancedAfter,
   toolPairingBalancedBefore,
 } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
-import { createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, errorChain, LlmError, SESSION_TURN_LIMIT_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
 import type { Message, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
@@ -291,6 +292,12 @@ function throwManualFailure(failure: TransactionFailure): never {
       { cause: failure.error },
     )
   }
+  if (failure.error instanceof LlmError && failure.error.code === SESSION_TURN_LIMIT_EXCEEDED_CODE) {
+    throw new ManualCompactionError('session-turn-limit',
+      'The summary reached the session turn limit. Select another model or change the configured summary model, then run /compact again.',
+      { cause: failure.error },
+    )
+  }
   throw new ManualCompactionError(
     'summary',
     'manual compaction could not produce a smaller summary',
@@ -402,7 +409,7 @@ async function summarizeCompaction(
     } catch (error: unknown) {
       if (signal?.aborted === true) throw error
       assertStable(dependencies, agent.session, prepared)
-      if (!dependencies.recover(error, agent, prepared.shadowedSeqs, signal)) throw error
+      if (isCompactionRefused(error) || !dependencies.recover(error, agent, prepared.shadowedSeqs, signal)) throw error
       prepared = prepareCompaction(dependencies, agent.session,
         validateSurfaceRegion(agent.session, prepared.start, prepared.end))
     }
@@ -486,7 +493,11 @@ function commitCompactionBody(
     checkpointMessage,
   } = summarized
   const callRecord = summarized.llmStreamCall === true
-    ? { rawOutput: summarized.rawOutput, llmStreamCall: true as const }
+    ? {
+      rawOutput: summarized.rawOutput,
+      llmStreamCall: true as const,
+      ...summarized.turnLimitRetry === undefined ? {} : { turnLimitRetry: summarized.turnLimitRetry },
+    }
     : summarized.rawOutput === undefined ? {} : { rawOutput: summarized.rawOutput }
   const summaryEvent = session.append('compaction/summary', {
     compactionId: startEvent.data.compactionId,

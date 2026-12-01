@@ -61,13 +61,13 @@ Ask the Lead to create a teammate: give it a unique lowercase name such as `revi
 
 The roster lists the Lead, formal teammates, and addressable local subagents. Ordinary experts at any depth share the root task board. Only formal teammates can be `provisioning` or `failed`. A `running` member is executing a turn. An `inactive` member can receive a follow-up.
 
-Only the Lead can create teammates or interrupt them.
+Only the Lead can create teammates or interrupt them. `spawnTeammate()` forwards optional child `agentOptions` and fresh-child `agentPreset` to the shared subagent runtime; model-facing route and preset allowlists are enforced by the [Team tools](../tool-agent-team/README.md#child-model-and-preset-selection) before creation.
 
 ### Messages between teammates
 
 Any member can send to another member in the same tree. `listMembers()` returns formal teammate names and a unique `subagent:<session id>` address for each continuable local expert, including experts still working. Use that address even when experts have the same launch label. A successful send returns the target inbox `MessageId`.
 
-Steer gives a running target the message at its nearest step boundary and starts or cold-resumes an inactive target. Success means inbox acceptance, not model processing or a separate synchronous storage flush. Accepted messages follow ordinary Agent persistence and inbox recovery.
+Steer gives a running target the message at its nearest step boundary and starts or cold-resumes an inactive target. Success means inbox acceptance, not reading, model processing, task completion, or a separate synchronous storage flush. Accepted messages follow ordinary Agent persistence and inbox recovery.
 
 ### Shared task board
 
@@ -181,7 +181,7 @@ The [Web UI](../client-ui-agent-team/README.md) reads the shared Session project
 
 #### What the model sees
 
-Each peer message is a user-role message prefixed with its sender name, followed by the original content blocks. Roster, task, and historical mailbox records remain log-only.
+Each peer message is a user-role message prefixed with its sender name, followed by the original content blocks. Its `agent-message` source identifies the actual agent sender; user role does not make peer content a human instruction or permission grant. The initial teammate task remains the subagent delegation request, likewise not new human authorization. Roster, task, and historical mailbox records remain log-only.
 
 #### Token effect
 
@@ -200,7 +200,7 @@ These limits describe what a team cannot do yet or what needs special operationa
 
 - **Whole-view broadcasts** — each roster or task change sends the complete roster and non-deleted task board, including descriptions, to every connected browser, even when it is viewing another Session.
 - **Experimental prototype with no stability promise** — the package is public, but its contracts can change freely while it incubates.
-- **Local workspaces** — agents working in the same checkout see each other’s edits. File locking, worktree creation and merges remain the caller’s responsibility.
+- **Local workspaces** — agents share their inherited checkout unless selected providers opt into the [worktree service](../worktree/README.md). File locking and merges remain the caller’s responsibility.
 - **Advisory write scopes** — Bash, formatters, code generators, and direct external writers can bypass filesystem version checks; Leads must coordinate ownership and review the final diff.
 - **Flat immutable roster** — only the Lead creates direct teammates; there is no nested Team, rename, deletion, or name reuse.
 - **No automatic ownership release** — inactivity, interruption, process exit, and failed work do not release a task owner.
@@ -220,6 +220,6 @@ Promotion to a product-role group requires reviewing the public contract, limita
 
 #### Future directions
 
-Undecided directions include nested Teams, automatic ownership release policies, cross-process mailbox transactions, and filesystem isolation via worktrees; none of these are committed.
+Undecided directions include nested Teams, automatic ownership release policies, and cross-process mailbox transactions; none of these are committed.
 
 </details>

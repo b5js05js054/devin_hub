@@ -46,8 +46,11 @@ interface ActivationBase {
   readonly releaseSlot: () => void
   /** The durable child this Activation is an epoch of. */
   readonly childId: SessionId
+  /** Provider selected for this residency epoch. */
+  readonly provider: string
   readonly parent: Agent
-  readonly delivery: 'parent' | 'caller'
+  /** The first accepted message selects the recipient. Command-only restoration has none. */
+  delivery: 'parent' | 'caller' | undefined
   readonly result: PromiseWithResolvers<SubagentResult>
   /** Published synchronously before teardown; subsequent callers share this transaction. */
   closing: Promise<void> | undefined
@@ -82,6 +85,8 @@ export type ActivationResource =
     readonly structured: StructuredAttachment | undefined
     /** Latest live failure not superseded by a later committed turn ending. */
     failureAt: SessionLogOffset | undefined
+    /** Host operations still recording their outcome on this Session. */
+    readonly controls: Set<Promise<unknown>>
     /** Renewed when local settlement must recheck input or owned children. */
     poke: PromiseWithResolvers<void>
   }
