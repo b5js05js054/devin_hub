@@ -5,6 +5,7 @@ import type { AgentOptions } from '@deepseek-ai/dsh-agent/types'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SubagentTask } from '@deepseek-ai/dsh-subagent/client'
 
 /** Identifies the implicit team rooted at one top-level Session. */
 export type TeamId = Branded<'TeamId'>
@@ -171,6 +172,8 @@ export interface SpawnTeammateRequest {
   readonly provider: string
   /** Child LLM defaults or validated tool selection; omission inherits the provider's defaults. */
   readonly agentOptions?: AgentOptions
+  /** Optional work classification for Host smart model routing. */
+  readonly task?: SubagentTask
   /** Independent fresh-child preset; omission inherits the Lead composition. Forks cannot select one. */
   readonly agentPreset?: string
   readonly signal: AbortSignal

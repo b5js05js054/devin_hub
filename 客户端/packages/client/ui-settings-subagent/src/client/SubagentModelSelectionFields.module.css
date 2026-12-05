@@ -24,6 +24,39 @@
   gap: 10px;
 }
 
+.smartModels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px;
+}
+
+.smartField {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-primary);
+}
+
+.smartMenu {
+  display: block;
+  min-width: 0;
+}
+
+.smartTrigger {
+  justify-content: space-between;
+  width: 100%;
+}
+
+.smartValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .hint,
 .notice,
 .invalid,

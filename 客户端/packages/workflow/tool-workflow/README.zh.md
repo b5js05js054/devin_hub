@@ -33,6 +33,10 @@ kind: "package-reference"
 
 前台成功返回包络 `{ kind: 'foreground', runId, agentsStarted, result }`，向模型渲染为 `workflow "<name>" completed (<count> agent<optional-s>).`，后接 `Return value:` 与美化打印的 JSON。无法启动的工作流——脚本解析或 meta 校验失败——返回模型可以修正的错误。取消与执行失败返回 `Error: workflow run was cancelled` 或 `Error: workflow run failed: <error>`；部分输出绝不会被报告为成功。
 
+### 标注委派任务
+
+脚本中的 `agent(prompt, opts?)` 调用接受成对的 `taskKind` 和 `taskComplexity` 字段。类型可选 `implementation`、`execution`、`planning`、`judgment`、`selection` 或 `extraction`，复杂度可选 `simple`、`standard` 或 `complex`。Session 启用[智能模型路由](../../subagent/tool-subagent/README.zh.md#smart-model-routing)时，宿主为全新本地子级选择已授权模型及其支持的推理强度，覆盖路由选项。fork 和外部子级保留配置的路由。混合工作应拆为聚焦的调用；省略分类时，保守地按复杂任务使用主力模型。
+
 ### 运行期间的预期
 
 脚本运行期间，父级轮次会等待：工具启动运行、等待其结果，并始终对该运行执行 dispose（资源释放），因此脚本及其子 agent 在每条路径上完全停稳——包括从父级步骤中止信号桥接而来的取消。模型只看到最终结果，永远不会看到中间子 agent 消息；子 agent 自己的工作不会进入父级对话。

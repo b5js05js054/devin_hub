@@ -918,6 +918,13 @@ async function verifyHeaders(scenario: HeadlessScenario, actualLogs: readonly Se
     schemaSets[index] as unknown[],
   ))
 
+  const configPath = join(scenario.dir, 'request-configs.expected.json')
+  const configs: unknown = existsSync(configPath) ? JSON.parse(await readFile(configPath, 'utf8')) : undefined
+  if (configs !== undefined) {
+    expect(Array.isArray(configs), `${scenario.name}: per-role request configs`).toBe(true)
+    expect(configs, `${scenario.name}: one config per Session role`).toHaveLength(actualLogs.length)
+  }
+
   const childPrompts = new Map<number, string>()
   const childSchemas = new Map<number, unknown[][]>()
   for (const index of scenario.manifest.header.childSystemPrompts ?? []) {
@@ -939,7 +946,11 @@ async function verifyHeaders(scenario: HeadlessScenario, actualLogs: readonly Se
     for (const [index, header] of headers.entries()) {
       const selectedSchemas = childSchemas.get(logIndex)?.[index]
       const base = reconstructed[index] ?? reconstructed[0]
-      const expected = selectedSchemas === undefined ? base : { ...base as JsonObject, tools: selectedSchemas }
+      const expected = {
+        ...base as JsonObject,
+        ...selectedSchemas === undefined ? {} : { tools: selectedSchemas },
+        ...Array.isArray(configs) ? { config: configs[logIndex] } : {},
+      }
       expect(header, `${scenario.name}: request header ${index + 1}`).toEqual(expected)
     }
     if (prompts.length > 0) {

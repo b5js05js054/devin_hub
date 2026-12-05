@@ -48,6 +48,8 @@ An owning consumer may set `WorkflowStartRequest.subagentProvider` and lower `Wo
 
 The Node PTC provider's `maxPendingCalls` also limits workflow concurrency: child startup, result waits and disposal use those slots. Progress batches use at most one additional slot. Leave headroom when setting `maxConcurrentAgents`.
 
+`agent(prompt, opts)` accepts optional `taskKind` and `taskComplexity` together. Kinds are `implementation`, `execution`, `planning`, `judgment`, `selection`, and `extraction`; complexity is `simple`, `standard`, or `complex`. The engine validates both fields in the script and Host callback, then passes `task: { kind, complexity }` to the child runtime. When Host smart routing is enabled, classify independent tasks by their actual work and difficulty without an extra model call. Implementation, core execution, complex planning, and mixed or uncertain work use the primary model; simple judgment, selection, and extraction may use the lightweight model. Smart routing selects models only for supported local fresh providers; fork and external providers retain their configured models.
+
 ### Results and failures
 
 The script runs with top-level `await`; `meta` and `args` arrive as JSON data. Every `agent()` call starts a managed subagent Activation under the run's fixed parent and waits for its text or structured result. The workflow records its own members and collects their results without adding them to the parent's subagent catalog or sending child settlement notices to the parent model. The final lossless-JSON return value becomes the run result; an ordinary child failure resolves `agent()` to `null`.

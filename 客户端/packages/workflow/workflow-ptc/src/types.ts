@@ -7,6 +7,7 @@
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { WorkflowMeta } from '@deepseek-ai/dsh-workflow'
+import type { SubagentTask } from '@deepseek-ai/dsh-subagent'
 
 /**
  * Ordinary script limits enforced by the guest helpers.
@@ -44,6 +45,8 @@ export interface ChildStartRequest {
   provider?: string
   /** The per-child model override, if the call passed one. */
   model?: string
+  /** Optional work classification supplied together by the script. */
+  task?: SubagentTask
 }
 
 /**

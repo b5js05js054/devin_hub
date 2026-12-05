@@ -6,6 +6,9 @@ import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
 import { parentAgentOptionsForDelegation } from '@deepseek-ai/dsh-subagent'
 import {
   ChildAgentOptionsSchema,
+  SUBAGENT_TASK_PARAMETERS,
+  SMART_SUBAGENT_ROUTING_GUIDANCE,
+  subagentTaskFromRequest,
   SubagentPresetSelection,
   assertAllowedModelSelection,
   captureSubagentModelSelection,
@@ -15,6 +18,7 @@ import {
   requestedAgentOptions,
   registerListSubagentModels,
   subagentModelSelectionProjectionDefinition,
+  subagentSmartRoutingProjectionDefinition,
 } from '@deepseek-ai/dsh-subagent/internal'
 import type { DelegationModelRequest, ModelSelectionPolicy, PresetSelectionConfig, PresetSelectionRequest } from '@deepseek-ai/dsh-subagent/internal'
 import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
@@ -209,7 +213,11 @@ function install(
     register(scoped.systemPrompt.section({
       name: 'team:policy',
       order: scoped.systemPrompt.getSectionOrder('TEAM_POLICY'),
-      text: teamPolicy(config.interrupt),
+      text: selectionPolicy?.smartRouting === undefined
+        ? teamPolicy(config.interrupt)
+        : `${teamPolicy(config.interrupt)}
+
+${SMART_SUBAGENT_ROUTING_GUIDANCE}`,
     }))
     register(scoped.systemPrompt.context({
       name: 'team:identity',
@@ -233,6 +241,7 @@ function install(
         name: { type: 'string', required: true, description: 'Unique lower-kebab-case teammate name.' },
         description: { type: 'string', required: true, description: 'Short description of the delegated responsibility.' },
         prompt: { type: 'string', required: true, description: 'Complete initial task for the teammate.' },
+        ...SUBAGENT_TASK_PARAMETERS,
         context: {
           type: 'string',
           enum: ['fresh', 'fork'],
@@ -251,6 +260,7 @@ function install(
       async execute(args, exec) {
         const agent = callingAgent(exec.agent, 'spawn_teammate')
         const context = args.context ?? 'fresh'
+        const task = subagentTaskFromRequest(args)
         const presetRequest = args as PresetSelectionRequest
         if (context === 'fork' && presetRequest.agent_preset !== undefined) {
           throw new Error('fork teammates inherit the Lead preset and cannot select agent_preset')
@@ -261,17 +271,22 @@ function install(
         if (subagentProvider === undefined) throw new Error(`subagent provider "${provider}" is not registered`)
         if (context === 'fresh') presets.assertProvider(subagentProvider)
         const modelRequest = args as DelegationModelRequest
+        const smartRouting = selectionPolicy?.smartRouting !== undefined && context === 'fresh'
+          && subagentProvider.prepareContinuable !== undefined && !subagentProvider.inheritsParentContext
         const configured = context === 'fresh' ? config.agentOptions : undefined
-        const requiresPreflight = hasDelegationModelRequest(modelRequest) || hasConfiguredLlmSelection(configured)
+        const requiresPreflight = !smartRouting
+          && (hasDelegationModelRequest(modelRequest) || hasConfiguredLlmSelection(configured))
         const parentOptions = parentAgentOptionsForDelegation(agent)
         const providerDefaults = subagentProvider.agentRouteDefaults
-        const options = requestedAgentOptions(
-          parentOptions,
-          requiresPreflight && providerDefaults !== undefined ? { ...providerDefaults, ...configured } : configured,
-          modelRequest,
-          selectionPolicy !== undefined,
-        )
-        assertAllowedModelSelection(selectionPolicy, parentOptions, options, modelRequest)
+        const options = smartRouting
+          ? configured?.maxTokens === undefined ? undefined : { maxTokens: configured.maxTokens }
+          : requestedAgentOptions(
+            parentOptions,
+            requiresPreflight && providerDefaults !== undefined ? { ...providerDefaults, ...configured } : configured,
+            modelRequest,
+            selectionPolicy !== undefined,
+          )
+        if (!smartRouting) assertAllowedModelSelection(selectionPolicy, parentOptions, options, modelRequest)
         if (options !== undefined && !subagentProvider.capabilities.agentOptions) {
           throw new Error(`subagent provider "${provider}" does not support child agentOptions`)
         }
@@ -290,6 +305,7 @@ function install(
           prompt: [{ type: 'text', text: args.prompt }],
           context,
           provider,
+          ...task === undefined ? {} : { task },
           ...options === undefined ? {} : { agentOptions: options },
           ...agentPreset === undefined ? {} : { agentPreset },
           signal: exec.signal,
@@ -496,6 +512,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     throw new Error('tool-agent-team: modelSelectionSettings requires the Host subagent-model-selection-settings service')
   }
   ctx.sessionProjections.register(subagentModelSelectionProjectionDefinition)
+  ctx.sessionProjections.register(subagentSmartRoutingProjectionDefinition)
   const resolved: ResolvedConfig = {
     ...config,
     interrupt: config.interrupt ?? true,

@@ -7,6 +7,7 @@ import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type { SubagentActivation } from '@deepseek-ai/dsh-subagent'
+import { subagentTaskFromRequest } from '@deepseek-ai/dsh-subagent/internal'
 import { assertObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import { assertNever, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
@@ -47,6 +48,11 @@ function childRequest(value: unknown): ChildStartRequest {
   const prompt = text(request.prompt, 'prompt')
   const provider = request.provider === undefined ? undefined : text(request.provider, 'provider')
   const model = request.model === undefined ? undefined : text(request.model, 'model')
+  const classification = request.task === undefined ? undefined : object(request.task)
+  const task = classification === undefined ? undefined : subagentTaskFromRequest({
+    task_kind: text(classification.kind, 'task kind'),
+    task_complexity: text(classification.complexity, 'task complexity'),
+  })
   let schema: ObjectJsonSchema | undefined
   if (request.schema !== undefined) {
     const candidate = object(request.schema)
@@ -58,6 +64,7 @@ function childRequest(value: unknown): ChildStartRequest {
     ...provider === undefined ? {} : { provider },
     ...model === undefined ? {} : { model },
     ...schema === undefined ? {} : { schema },
+    ...task === undefined ? {} : { task },
   }
 }
 
@@ -209,6 +216,7 @@ export class PtcWorkflowRun implements WorkflowRun {
         cwd: await this.cwd,
         prompt: [{ type: 'text', text: request.prompt }],
         parent: this.parent,
+        ...request.task === undefined ? {} : { task: request.task },
         ...request.schema === undefined ? {} : { outputSchema: request.schema },
         ...request.provider === undefined && request.model === undefined ? {} : {
           agentOptions: {

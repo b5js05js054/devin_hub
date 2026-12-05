@@ -14,7 +14,7 @@ const taskboard = fileURLToPath(new URL('../skills/expert-orchestration/tools/ta
 const python = process.env.DSH_EXPERT_ORCHESTRATOR_PYTHON || (process.platform === 'win32' ? 'python' : 'python3')
 const output = [{ type: 'text', text: 'implemented' }]
 
-function fixture(t, { continuable = false, autoClaim = true } = {}) {
+function fixture(t, { continuable = false, activation = false, autoClaim = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'expert-tools-policy-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   for (const [key, value] of Object.entries({
@@ -36,7 +36,7 @@ function fixture(t, { continuable = false, autoClaim = true } = {}) {
   const registered = new Map()
   const starts = []
   const start = (...args) => {
-    const binding = args[continuable ? 0 : 1]?.request ?? args[continuable ? 0 : 1]
+    const binding = args[continuable || activation ? 0 : 1]?.request ?? args[continuable || activation ? 0 : 1]
     if (/Implement T[12]\./u.test(binding.prompt?.[0]?.text ?? '') && existsSync(board)) {
       const id = binding.prompt[0].text.match(/Implement (T[12])/u)[1]
       assert.equal(JSON.parse(readFileSync(board, 'utf8')).tasks[id].status, 'running', 'Claim must be committed before expert startup')
@@ -46,14 +46,14 @@ function fixture(t, { continuable = false, autoClaim = true } = {}) {
       events.emit('subagent/end', { id: 'child', stopReason: 'completed', lastAssistantMessage: output })
       return { childId: 'child' }
     }
-    return { result: Promise.resolve({ stopReason: 'completed', output }) }
+    return { ...(activation ? { childId: 'child' } : {}), result: Promise.resolve({ stopReason: 'completed', output }) }
   }
   registerExpertTools({
     tools: { register: tool => registered.set(tool.name, tool) },
     on(event, listener) { events.on(event, listener); return () => events.off(event, listener) },
     subagents: {
       getProvider: () => ({ capabilities: { persona: true, toolFilter: true }, ...(continuable ? { prepareContinuable() {} } : {}) }),
-      ...(continuable ? { startActivation: start, sendMessage() { throw new Error('Unexpected continuation') } } : { start }),
+      ...(continuable ? { startActivation: start, sendMessage() { throw new Error('Unexpected continuation') } } : activation ? { startActivation: start } : { start }),
     },
   }, { dst: root, autoClaim, profilesPaths: { homePath: profile, projectPath: join(root, '.dsh', 'expert-profiles.json') }, getExpertContentImpl: () => ({ content: 'Complete the delegated task.' }) })
   const exec = { agent: { id: 'parent', session: { header: { cwd: root } } }, signal: new AbortController().signal }
@@ -96,6 +96,44 @@ for (const continuable of [false, true]) {
     assert.equal(calls.some(args => args.includes('claim')), false)
     assert.equal(f.command('show', 'T1').data.task.status, 'draft')
     assert.equal(existsSync(join(f.root, '.expert-bus', 'cwd-write.lock')), false)
+  })
+}
+
+for (const [continuable, activation] of [[false, false], [false, true], [true, true]]) {
+  test(`task metadata reaches a ${continuable ? 'continuable' : activation ? 'activation' : 'legacy one-shot'} expert request`, async t => {
+    const f = fixture(t, { continuable, activation, autoClaim: false })
+    const result = await f.run({ task: 'Extract the record ids.', readOnly: true, taskKind: 'extraction', taskComplexity: 'simple' })
+    assert.match(result.answer, /implemented/u)
+    const spec = f.starts[0][continuable || activation ? 0 : 1]
+    assert.deepEqual((spec.request ?? spec).task, { kind: 'extraction', complexity: 'simple' })
+  })
+}
+
+test('task metadata remains distinct for each expert in a batch', async t => {
+  const f = fixture(t, { autoClaim: false })
+  const result = await f.batch([
+    { expert: 'backend-engineer', task: 'Plan the interface.', readOnly: true, taskKind: 'planning', taskComplexity: 'complex' },
+    { expert: 'project-manager', task: 'Select one row.', readOnly: true, taskKind: 'selection', taskComplexity: 'simple' },
+  ])
+  assert.deepEqual(result.results.map(item => item.ok), [true, true])
+  assert.deepEqual(f.starts.map(args => args[1].task), [
+    { kind: 'planning', complexity: 'complex' }, { kind: 'selection', complexity: 'simple' },
+  ])
+})
+
+for (const classification of [
+  { taskKind: 'extraction' }, { taskComplexity: 'simple' },
+  { taskKind: 'unknown', taskComplexity: 'simple' },
+  { taskKind: 'extraction', taskComplexity: 'unknown' },
+  { taskKind: null, taskComplexity: 'simple' },
+]) {
+  test(`task classification rejects before dispatch: ${JSON.stringify(classification)}`, async t => {
+    const f = fixture(t, { autoClaim: false })
+    const args = { expert: 'backend-engineer', task: 'Read the input.', readOnly: true, ...classification }
+    await assert.rejects(f.run(args), /taskKind|taskComplexity/u)
+    const batch = await f.batch([args])
+    assert.equal(batch.results[0].ok, false)
+    assert.equal(f.starts.length, 0)
   })
 }
 

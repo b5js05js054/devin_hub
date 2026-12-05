@@ -51,6 +51,22 @@ try {
   console.warn('[bailan-expert-orchestrator] @deepseek-ai/dsh-tools not resolvable — using identity defineTool fallback')
 }
 
+const TASK_KINDS = ['implementation', 'execution', 'planning', 'judgment', 'selection', 'extraction']
+const TASK_COMPLEXITIES = ['simple', 'standard', 'complex']
+const EXPERT_TASK_PARAMETERS = {
+  taskKind: { type: 'string', enum: TASK_KINDS, description: 'Optional work category; supply together with taskComplexity. Classify the actual work after splitting independent tasks, rather than matching keywords.' },
+  taskComplexity: { type: 'string', enum: TASK_COMPLEXITIES, description: 'Optional task difficulty: simple, standard, or complex; supply together with taskKind.' },
+}
+const TASK_ROUTING_GUIDANCE = 'When Host smart routing is enabled, split independent work and supply taskKind plus taskComplexity for each delegation based on its actual work and difficulty. Implementation, core execution, complex planning and mixed or uncertain work use the primary model; simple judgment, selection and extraction may use the lightweight model. Do not make a separate LLM classification call. The Host selects models for supported local fresh agents; fork and external providers retain their configured models.'
+
+/** Validate optional task classification before expert startup or taskboard writes. */
+function expertTaskFromRequest({ taskKind, taskComplexity }) {
+  if (taskKind === undefined && taskComplexity === undefined) return undefined
+  if (taskKind === undefined || taskComplexity === undefined) throw new Error('taskKind and taskComplexity must be supplied together')
+  if (!TASK_KINDS.includes(taskKind) || !TASK_COMPLEXITIES.includes(taskComplexity)) throw new Error('unsupported taskKind or taskComplexity')
+  return { kind: taskKind, complexity: taskComplexity }
+}
+
 const SUMMON_CONCURRENCY = 4
 /** 单条任务的 Unicode 码点上限（与 Agency 一致）。 */
 const SUMMON_TASK_MAX_CHARS = 8000
@@ -1424,7 +1440,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
   // 新建路径 composition 只读 request.agentPreset，persona/toolFilter 直传键被
   // 静默丢弃，绝不发送）；null=既有直传通道（persona/toolFilter 原样，≤alpha.2
   // 逐字节不变）。
-  const runExpertOneShot = async ({ providerName, query, expert, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset }) => {
+  const runExpertOneShot = async ({ providerName, query, expert, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata }) => {
     const personaKeys = agentPreset ? { agentPreset } : { persona, toolFilter }
     // 发射双轨（T1）：alpha.2 无 start——新轨 startActivation(spec) 顶层带
     // provider/label/signal，request 内嵌 prompt 等（宿主 :3032 实证；返回
@@ -1443,6 +1459,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
             parent: exec.agent,
             cwd,
             ...personaKeys,
+            ...(taskMetadata === undefined ? {} : { task: taskMetadata }),
             // #19 model 热调（T15）：仅档案配置了 model 且 provider 声明 agentOptions
             // 能力时才带该键（无档案/未配置 → 键不存在，payload 与既有行为一致）。
             ...(agentOptions ? { agentOptions } : {}),
@@ -1455,6 +1472,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
           parent: exec.agent,
           cwd,
           ...personaKeys,
+          ...(taskMetadata === undefined ? {} : { task: taskMetadata }),
           // #19 model 热调（T15）：仅档案配置了 model 且 provider 声明 agentOptions
           // 能力时才带该键（无档案/未配置 → 键不存在，payload 与既有行为一致）。
           ...(agentOptions ? { agentOptions } : {}),
@@ -1500,7 +1518,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
   // 点数据（任务板最新检查点 + bus 汇报 + 中断前部分产出）。取消（aborted）与
   // 拒绝（refusal）不续跑；续跑后再中断按一次性纪律抛错交编排者处置。
   // 在途运行引用动态预设；运行结束后，宿主按会话里的 id 从存档配方恢复定义。
-  const runExpertContinuable = async (seam, { providerName, query, expert, promptText, resumeTaskText, persona, exec, cwd, toolFilter, agentOptions, agentPreset }) => {
+  const runExpertContinuable = async (seam, { providerName, query, expert, promptText, resumeTaskText, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata }) => {
     const personaKeys = agentPreset ? { agentPreset } : { persona, toolFilter }
     const watcher = createSettlementWatcher(seam)
     const finalized = new Map()
@@ -1529,6 +1547,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
           parent: exec.agent,
           cwd,
           ...personaKeys,
+          ...(taskMetadata === undefined ? {} : { task: taskMetadata }),
           // #19 model 热调（T15）：ContinuableStartSpec.request 携带 agentOptions，
           // 宿主 continuation manager 据此解析子代理模型（写入持久 descriptor）。
           ...(agentOptions ? { agentOptions } : {}),
@@ -1619,8 +1638,9 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
     }
   }
 
-  const runExpert = async (query, task, exec, { cwd, claimedIds, readOnly = false, claimTasks = claimImplementationTasks }) => {
+  const runExpert = async (query, task, exec, { cwd, claimedIds, readOnly = false, claimTasks = claimImplementationTasks, taskKind, taskComplexity }) => {
     exec?.signal?.throwIfAborted()
+    const taskMetadata = expertTaskFromRequest({ taskKind, taskComplexity })
     const taskText = typeof task === 'string' ? task.trim() : ''
     if (!taskText) throw new Error('task 必填：给专家的自包含任务说明（含全部必要上下文）')
     if ([...taskText].length > SUMMON_TASK_MAX_CHARS) {
@@ -1826,8 +1846,8 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
           saveSummonPreset(dst, agentPreset, presetRecipe)
         }
         const r = seam
-          ? await runExpertContinuable(seam, { providerName, query, expert, promptText, resumeTaskText: baseTask, persona, exec, cwd, toolFilter, agentOptions, agentPreset })
-          : await runExpertOneShot({ providerName, query, expert, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset })
+          ? await runExpertContinuable(seam, { providerName, query, expert, promptText, resumeTaskText: baseTask, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata })
+          : await runExpertOneShot({ providerName, query, expert, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata })
         // ── #20 idle-edge 自动续领（T28）：成功收尾=空闲边沿（开关开启且无其他在途
         // 执行时做一次续领扫描）；续领提示行与既有提示行同通道附 answer 尾（在既有
         // hint 之后，reclaimHint 为空串时输出与既有行为逐字节一致）。
@@ -1944,10 +1964,11 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
     defineTool({
       name: 'summon_expert',
       description:
-        'Delegate one task with { expert, task }. Look up the expert name with list_experts if needed. Use a returned answer directly. If the receipt contains jobId, collect job_output after notification or use job_kill to cancel that job. Report a safety interruption or refusal and stop that delegation.',
+        'Delegate one task with { expert, task }. Look up the expert name with list_experts if needed. Use a returned answer directly. If the receipt contains jobId, collect job_output after notification or use job_kill to cancel that job. Report a safety interruption or refusal and stop that delegation. ' + TASK_ROUTING_GUIDANCE,
       parameters: {
         expert: { type: 'string', required: true, description: 'Expert name to summon (roster native name, or a legacy alias listed in roster-aliases.json).' },
         task: { type: 'string', required: true, description: 'The complete, self-contained task for the expert (max 8000 chars).' },
+        ...EXPERT_TASK_PARAMETERS,
         readOnly: { type: 'boolean', description: 'Declare this delegation read-only: it will not contend for the per-cwd write lock. Omit (default) for write-capable delegations.' },
         background: { type: 'boolean', description: 'Choose background job delivery. Omit to preserve native synchronous/PTC background behavior.' },
       },
@@ -1961,7 +1982,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
           let raw
           let failure
           try {
-            raw = await runExpert(args.expert, args.task, owner, { cwd: await workspaceCwd(owner), readOnly: args.readOnly === true })
+            raw = await runExpert(args.expert, args.task, owner, { cwd: await workspaceCwd(owner), readOnly: args.readOnly === true, taskKind: args.taskKind, taskComplexity: args.taskComplexity })
           } catch (error) {
             if (!error?.refusal && error?.diagnostic === undefined) throw error
             if (!error.refusal) failure = error
@@ -1992,7 +2013,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
     defineTool({
       name: 'summon_experts',
       description:
-        'Delegate distinct tasks with { experts: [{ expert, task }] }. Up to 8 experts run with concurrency 4. Read each returned result, including failures alongside successful answers. If the receipt contains jobId, collect job_output after notification or use job_kill to cancel the team job. Report a safety interruption or refusal for the affected expert and stop its delegation.',
+        'Delegate distinct tasks with { experts: [{ expert, task }] }. Up to 8 experts run with concurrency 4. Read each returned result, including failures alongside successful answers. If the receipt contains jobId, collect job_output after notification or use job_kill to cancel the team job. Report a safety interruption or refusal for the affected expert and stop its delegation. ' + TASK_ROUTING_GUIDANCE,
       parameters: {
         background: { type: 'boolean', description: 'Choose background job delivery. Omit to preserve native synchronous/PTC background behavior.' },
         experts: {
@@ -2005,6 +2026,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
             properties: {
               expert: { type: 'string', required: true, description: 'Expert name to summon.' },
               task: { type: 'string', required: true, description: 'The complete, self-contained task for this expert.' },
+              ...EXPERT_TASK_PARAMETERS,
               readOnly: { type: 'boolean', description: 'Declare this item read-only: it will not contend for the per-cwd write lock.' },
             },
           },
@@ -2025,7 +2047,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
           if (!expert) throw new Error(`experts[${index}].expert 必填`)
           if (!task) throw new Error(`experts[${index}].task 必填`)
           if ([...task].length > SUMMON_TASK_MAX_CHARS) throw new Error(`experts[${index}].task 超长（> ${SUMMON_TASK_MAX_CHARS} 码点）`)
-          return { expert, task, readOnly: item?.readOnly === true }
+          return { expert, task, readOnly: item?.readOnly === true, taskKind: item?.taskKind, taskComplexity: item?.taskComplexity }
         })
         return dispatchSummon(exec, `experts:${specs.map(spec => spec.expert).join(', ')}`, async owner => {
           const cwd = await workspaceCwd(owner)
@@ -2039,7 +2061,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
           }
           const results = await mapPool(specs, SUMMON_CONCURRENCY, async spec => {
             try {
-              const result = await runExpert(spec.expert, spec.task, owner, { cwd, claimedIds, readOnly: spec.readOnly, claimTasks })
+              const result = await runExpert(spec.expert, spec.task, owner, { cwd, claimedIds, readOnly: spec.readOnly, claimTasks, taskKind: spec.taskKind, taskComplexity: spec.taskComplexity })
               return { ...result, ok: true }
             } catch (error) {
               return {

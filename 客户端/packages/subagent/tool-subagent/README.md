@@ -74,9 +74,20 @@ Compose persona and tools in the [preset plugin list](../../preset/agent-preset-
 <a id="selecting-a-child-llm"></a>
 ### Selecting a child LLM
 
-Set `modelSelectionSettings: true` to sample the Host's `subagent-model-selection` preference when each fresh top-level Session is composed. A restored Session without a recorded policy remains disabled, including an explicitly empty restore. When enabled, the non-empty exact provider/model route list is recorded in the Session, inherited by child Sessions, and unchanged by later settings edits. The tool then exposes optional `provider`, `model`, and `reasoning_effort` fields and registers the shared `list_subagent_models` tool. This mode requires a backend that advertises `agentOptions`; both in-process backends and DSH SDK support it, while ACP, Codex, and Claude Code reject it rather than ignore it.
+Set `modelSelectionSettings: true` to sample the Host's `subagent-model-selection-settings` preference when each fresh top-level Session is composed. A restored Session without a recorded policy remains disabled, including an explicitly empty restore. When enabled, the non-empty exact provider/model route list is recorded in the Session, inherited by child Sessions, and unchanged by later settings edits. The tool then exposes optional `provider`, `model`, and `reasoning_effort` fields and registers the shared `list_subagent_models` tool. This mode requires a backend that advertises `agentOptions`; both in-process backends and DSH SDK support it, while ACP, Codex, and Claude Code reject it rather than ignore it.
 
-A call supplies `provider` and `model` together, or supplies only an effort when configured, parent, or provider-owned defaults provide the route. Static `provider.agentRouteDefaults`, when present, form the provider/model baseline; tool configuration and model fields overlay it before route-aware effort merging and exact-route preflight. Providers without these defaults use compatible values from the parent's latest logged request, then the parent's creation options before its first request, while retaining the configured `maxTokens`. Changing the route without an explicit effort clears the inherited route-owned effort, so the selected model resolves its default. The live LLM adapter validates the effective route before child creation. Catalog membership remains advisory, so a model can use an unlisted id when its adapter accepts it.
+With smart routing disabled, a call supplies `provider` and `model` together, or supplies only an effort when configured, parent, or provider-owned defaults provide the route. Static `provider.agentRouteDefaults`, when present, form the provider/model baseline; tool configuration and model fields overlay it before route-aware effort merging and exact-route preflight. Providers without these defaults use compatible values from the parent's latest logged request, then the parent's creation options before its first request, while retaining the configured `maxTokens`. Changing the route without an explicit effort clears the inherited route-owned effort, so the selected model resolves its default. The live LLM adapter validates the effective route before child creation. Catalog membership remains advisory, so a model can use an unlisted id when its adapter accepts it.
+
+<a id="smart-model-routing"></a>
+### Smart model routing
+
+On **Plugins → Subagent**, enable automatic routing and select `primaryModel` and `lightweightModel` in the Host's `subagent-model-selection-settings.smartRouting` preference. Omission of `smartRouting`, or `smartRouting.enabled: false`, leaves it off. The existing `enabled` setting must also be true, and both roles must name exact routes in `allowedModels`; smart routing grants no additional model access. Disabling it retains the configured roles.
+
+A fresh root Session records the enabled role mapping with its route authorization before the first model request. Local descendants inherit that policy. Restored logs without the mapping stay in their previous mode, and later settings edits do not change a captured policy. Start a new root Session to use changed settings.
+
+For fresh local children, the parent agent decomposes independent work and supplies `task_kind` with `task_complexity`. The Host assigns implementation, execution, planning, and every complex task to the primary model. Simple or standard judgment, selection, and extraction use the lightweight model. An unclassified task uses the primary model with complex effort selection. The [subsystem reference](../../../docs/subsystems/subagent.md#task-classification-and-model-policy) defines task values and the model-owned effort mapping.
+
+Smart routing replaces manual provider/model/effort selection and overrides configured route fields while retaining `maxTokens`. An unavailable LLM service or an invalid effective route rejects the start before child creation. Ordinary tools, local Team members, experts, and workflows share this dispatch policy. Fork and external backends, including DSH SDK, retain their existing route behavior.
 
 -----
 
@@ -111,7 +122,8 @@ The tool's description derives from `provider.inheritsParentContext`: a fresh ch
 | [`src/index.ts`](src/index.ts) | Tool registration, provider lifecycle mirroring, activation requests |
 | [`src/preset-selection.ts`](src/preset-selection.ts) | Re-export of shared configured preset validation, allowlist, and description guidance |
 | [`src/model-selection.ts`](src/model-selection.ts) | Re-export of shared request/config merge and live LLM route preflight |
-| [`src/model-selection-settings.ts`](src/model-selection-settings.ts) | Host-owned opt-in setting sampled for new Sessions |
+| [`src/model-selection-settings.ts`](src/model-selection-settings.ts) | Host-owned opt-in settings and shared pre-start option resolution |
+| [`src/smart-routing.ts`](src/smart-routing.ts) | Authorized model-role and supported reasoning-effort selection |
 | [`src/model-selection-state.ts`](src/model-selection-state.ts) | Re-export of the shared Session policy event and projection |
 | [`src/list-models.ts`](src/list-models.ts) | Re-export of runtime-owned discovery acquisition |
 
@@ -139,11 +151,17 @@ Read these pages when the package-level contract is not enough; they move from t
 
 #### What the model sees
 
-The generated default [`subagent` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent) appears under the configured tool name while its provider exists. An enabled Session policy adds `provider`, `model`, and `reasoning_effort` plus route guidance; the backend must support `agentOptions`. `allowedAgentPresets` adds the `agent_preset` enum and guidance from the presets' display descriptions. Context inheritance and continuation support determine the task and follow-up descriptions. A tool restriction removes both the schema and its `tool:<toolName>` guidance section.
+The generated default [`subagent` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-subagent) appears under the configured tool name while its provider exists. An enabled manual Session policy adds `provider`, `model`, and `reasoning_effort` plus route guidance; the backend must support `agentOptions`. Smart routing for a fresh local child exposes `task_kind` and `task_complexity` instead and asks the parent to decompose and classify the work. `allowedAgentPresets` adds the `agent_preset` enum and guidance from the presets' display descriptions. Context inheritance and continuation support determine the task and follow-up descriptions. A tool restriction removes both the schema and its `tool:<toolName>` guidance section.
+
+##### Smart-routing guidance
+
+```markdown
+Smart subagent model routing is enabled. Decompose independent work before delegation and classify each task by kind and complexity. Keep code changes, refactoring, core execution, complex planning, and mixed or uncertain work on the primary model. Use lightweight tasks for simple judgment, selection, or extraction. Classify the actual work and difficulty rather than keywords; do not start a separate classification model call. The host selects the authorized model and its supported reasoning effort for fresh local children; forked and external children retain their configured model. Do not override provider, model, or reasoning effort. Missing task metadata conservatively uses the primary model.
+```
 
 #### Token effect
 
-Fixed schema cost per parent request; LLM selection adds three parameters, while preset selection adds one enum parameter and preset descriptions. Each tool instance adds one schema and one short system-prompt section.
+Fixed schema cost per parent request; manual LLM selection adds three parameters, smart routing adds two task parameters and classification guidance, and preset selection adds one enum parameter and preset descriptions. Each tool instance adds one schema and one short system-prompt section.
 
 #### KV Cache effect
 
@@ -153,7 +171,7 @@ Prefix-stable while provider instances and their configuration are unchanged. Ad
 
 #### What the model sees
 
-A settings-controlled instance whose Session carries a policy exposes the child LLM selection fields and `list_subagent_models`. Calls reject while the optional `ctx.llm` service is unavailable. Discovery returns only registered providers and advertised models in the exact route policy; an unauthorized provider is rejected before its adapter catalog is called, and an exact lookup must be allowed before it resolves the model's reasoning efforts and default. Execution independently enforces the same policy.
+A settings-controlled instance whose Session carries a policy exposes manual LLM fields or smart-routing task fields, and `list_subagent_models`. Calls reject while the optional `ctx.llm` service is unavailable. Discovery returns only registered providers and advertised models in the exact route policy; an unauthorized provider is rejected before its adapter catalog is called, and an exact lookup must be allowed before it resolves the model's reasoning efforts and default. Execution independently enforces the same policy.
 
 #### Token effect
 

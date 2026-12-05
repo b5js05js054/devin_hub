@@ -61,7 +61,7 @@ kind: "package-reference"
 
 roster 列出 Lead、正式 teammate 和可寻址的本地子代理。任意深度的普通专家都能访问根任务板。只有正式 teammate 才有 `provisioning` 和 `failed` 状态。`running` 表示正在执行轮次，`inactive` 的成员可接收后续消息。
 
-只有 Lead 可以创建 teammate 或中断它们。`spawnTeammate()` 将可选的子级 `agentOptions` 与 fresh 子级 `agentPreset` 转交共享 subagent runtime；面向模型的路由和 preset 白名单由 [Team 工具](../tool-agent-team/README.zh.md#child-model-and-preset-selection)在创建前执行。
+只有 Lead 可以创建 teammate 或中断它们。`spawnTeammate()` 将可选的子级 `agentOptions`、工作分类 `task: { kind, complexity }` 与 fresh 子级 `agentPreset` 转交共享 subagent runtime；面向模型的路由和 preset 白名单由 [Team 工具](../tool-agent-team/README.zh.md#child-model-and-preset-selection)在创建前执行。
 
 ### teammate 之间的消息
 

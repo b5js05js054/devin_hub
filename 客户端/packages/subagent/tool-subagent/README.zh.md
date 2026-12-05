@@ -74,9 +74,20 @@ kind: "package-reference"
 <a id="selecting-a-child-llm"></a>
 ### 选择子级 LLM
 
-设置 `modelSelectionSettings: true`，即可在组合每个全新顶层 Session 时读取宿主的 `subagent-model-selection` 偏好。没有已记录策略的恢复 Session 会保持禁用，包括显式为空的恢复。启用后，非空的精确 provider/model 路由列表会记录进 Session、由子 Session 继承，后续设置编辑不会改变它。工具随后公开可选的 `provider`、`model` 与 `reasoning_effort` 字段，并注册共享的 `list_subagent_models` 工具。此模式要求后端声明 `agentOptions`；两个进程内后端和 DSH SDK 支持该能力，而 ACP、Codex 与 Claude Code 会拒绝它，而不是忽略它。
+设置 `modelSelectionSettings: true`，即可在组合每个全新顶层 Session 时读取宿主的 `subagent-model-selection-settings` 偏好。没有已记录策略的恢复 Session 会保持禁用，包括显式为空的恢复。启用后，非空的精确 provider/model 路由列表会记录进 Session、由子 Session 继承，后续设置编辑不会改变它。工具随后公开可选的 `provider`、`model` 与 `reasoning_effort` 字段，并注册共享的 `list_subagent_models` 工具。此模式要求后端声明 `agentOptions`；两个进程内后端和 DSH SDK 支持该能力，而 ACP、Codex 与 Claude Code 会拒绝它，而不是忽略它。
 
-一次调用需同时提供 `provider` 与 `model`；当配置值、父 agent 值或提供方持有的默认值能提供路由时，也可只提供推理等级。静态的 `provider.agentRouteDefaults` 在存在时构成提供方／模型基线；工具配置与模型字段会在路由相关强度合并和确切路由预检前覆盖它。没有这些默认值的提供方会使用父 agent 最新已记录请求中的兼容值，再使用父级首次请求前的创建选项，并保留配置的 `maxTokens`。更改路由但未显式提供推理等级时，会清除继承的路由自有等级，使所选模型解析自己的默认值。实时 LLM 适配器在创建子 agent 前校验有效路由。目录成员资格只提供建议，因此适配器接受时，模型可以使用未列出的 id。
+禁用智能路由时，一次调用需同时提供 `provider` 与 `model`；当配置值、父 agent 值或提供方持有的默认值能提供路由时，也可只提供推理等级。静态的 `provider.agentRouteDefaults` 在存在时构成提供方／模型基线；工具配置与模型字段会在路由相关强度合并和确切路由预检前覆盖它。没有这些默认值的提供方会使用父 agent 最新已记录请求中的兼容值，再使用父级首次请求前的创建选项，并保留配置的 `maxTokens`。更改路由但未显式提供推理等级时，会清除继承的路由自有等级，使所选模型解析自己的默认值。实时 LLM 适配器在创建子 agent 前校验有效路由。目录成员资格只提供建议，因此适配器接受时，模型可以使用未列出的 id。
+
+<a id="smart-model-routing"></a>
+### 智能模型路由
+
+在**插件 → 子智能体**页面启用自动路由，并在宿主的 `subagent-model-selection-settings.smartRouting` 偏好中选择 `primaryModel` 和 `lightweightModel`。省略 `smartRouting` 或设置 `smartRouting.enabled: false` 时保持关闭。原有 `enabled` 设置也必须为 true，两个角色都必须指定 `allowedModels` 中的精确路由；智能路由不会增加模型访问权限。禁用后保留已配置的角色。
+
+全新根 Session 在首次模型请求前将启用的角色映射与路由授权一同记录。本地后代继承该策略。恢复的日志若没有映射，则保持原有模式；后续设置编辑不会改变已捕获的策略。修改设置后需开启新的根 Session 才会使用。
+
+对于全新本地子级，父 agent 先拆分独立工作，再同时提供 `task_kind` 和 `task_complexity`。宿主将实现、执行、规划以及所有复杂任务分配给主力模型。简单或标准难度的判断、选择与抽取使用轻量模型。未分类任务使用主力模型，并按复杂任务选择推理强度。[子系统参考](../../../docs/subsystems/subagent.zh.md#task-classification-and-model-policy)定义任务取值及模型自有的强度映射。
+
+智能路由取代手工提供方／模型／强度选择，覆盖配置的路由字段，同时保留 `maxTokens`。LLM 服务不可用或有效路由无效时，会在创建子级前拒绝启动。普通工具、本地 Team 成员、专家和工作流共用这一派发策略。fork 与外部后端（包括 DSH SDK）保留原有路由行为。
 
 -----
 
@@ -111,7 +122,8 @@ kind: "package-reference"
 | [`src/index.ts`](src/index.ts) | 工具注册、提供方生命周期镜像、activation 请求 |
 | [`src/preset-selection.ts`](src/preset-selection.ts) | 重导出共享的 preset 配置校验、白名单与描述引导 |
 | [`src/model-selection.ts`](src/model-selection.ts) | 重导出共享的请求／配置合并与实时 LLM 路由预检 |
-| [`src/model-selection-settings.ts`](src/model-selection-settings.ts) | 为新 Session 读取的宿主所有 opt-in 设置 |
+| [`src/model-selection-settings.ts`](src/model-selection-settings.ts) | 宿主所有的 opt-in 设置与共享启动前选项解析 |
+| [`src/smart-routing.ts`](src/smart-routing.ts) | 已授权模型角色与受支持推理强度的选择 |
 | [`src/model-selection-state.ts`](src/model-selection-state.ts) | 重导出共享 Session 策略事件与 projection |
 | [`src/list-models.ts`](src/list-models.ts) | 重导出 runtime 所有的发现引用获取函数 |
 
@@ -139,11 +151,17 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-提供方存在时，以配置的工具名称公开生成的默认 [`subagent` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-subagent)。启用的 Session 策略会添加 `provider`、`model`、`reasoning_effort` 和路由指引；后端必须支持 `agentOptions`。`allowedAgentPresets` 增加 `agent_preset` 枚举和来自 preset 显示描述的引导。上下文继承和继续执行能力决定任务与后续消息的描述。工具限制会同时移除 schema 及其 `tool:<toolName>` 指引 section。
+提供方存在时，以配置的工具名称公开生成的默认 [`subagent` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-subagent)。启用的手工 Session 策略会添加 `provider`、`model`、`reasoning_effort` 和路由指引；后端必须支持 `agentOptions`。全新本地子级的智能路由改为公开 `task_kind` 和 `task_complexity`，要求父级拆分并分类工作。`allowedAgentPresets` 增加 `agent_preset` 枚举和来自 preset 显示描述的引导。上下文继承和继续执行能力决定任务与后续消息的描述。工具限制会同时移除 schema 及其 `tool:<toolName>` 指引 section。
+
+##### 智能路由指引
+
+```markdown
+Smart subagent model routing is enabled. Decompose independent work before delegation and classify each task by kind and complexity. Keep code changes, refactoring, core execution, complex planning, and mixed or uncertain work on the primary model. Use lightweight tasks for simple judgment, selection, or extraction. Classify the actual work and difficulty rather than keywords; do not start a separate classification model call. The host selects the authorized model and its supported reasoning effort for fresh local children; forked and external children retain their configured model. Do not override provider, model, or reasoning effort. Missing task metadata conservatively uses the primary model.
+```
 
 #### Token 影响
 
-每个父级请求支付固定的 schema 成本；LLM 选择增加三个参数，preset 选择增加一个枚举参数和 preset 描述。每个工具实例增加一个 schema 和一个简短的系统提示词 section。
+每个父级请求支付固定的 schema 成本；手工 LLM 选择增加三个参数，智能路由增加两个任务参数及分类指引，preset 选择增加一个枚举参数和 preset 描述。每个工具实例增加一个 schema 和一个简短的系统提示词 section。
 
 #### KV Cache 影响
 
@@ -153,7 +171,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-Session 携带策略的 settings 控制实例会公开子级 LLM 选择字段与 `list_subagent_models`。可选 `ctx.llm` 服务不可用时，调用会失败。发现只返回精确路由策略中的已注册提供方与已公布模型；未授权提供方会在调用其适配器目录前被拒绝，精确查询也必须先获准，才会解析模型的推理强度与默认值。执行阶段会独立强制同一策略。
+Session 携带策略的 settings 控制实例会公开手工 LLM 字段或智能路由任务字段，以及 `list_subagent_models`。可选 `ctx.llm` 服务不可用时，调用会失败。发现只返回精确路由策略中的已注册提供方与已公布模型；未授权提供方会在调用其适配器目录前被拒绝，精确查询也必须先获准，才会解析模型的推理强度与默认值。执行阶段会独立强制同一策略。
 
 #### Token 影响
 

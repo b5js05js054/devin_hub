@@ -49,6 +49,14 @@ describe('workflow guest callbacks', () => {
     expect(test.disposed).toEqual([1])
   })
 
+  it.each(['source', 'generated'] as const)('sends classified agent options as task metadata over the %s guest callback', async (entry) => {
+    const test = fixture(`return await agent('Extract the ids.', { taskKind: 'extraction', taskComplexity: 'simple' })`)
+    const run = entry === 'source' ? runWorkflowGuest
+      : (await import(`data:text/javascript,${encodeURIComponent(WORKFLOW_GUEST_SOURCE)}`) as { runWorkflowGuest: typeof runWorkflowGuest }).runWorkflowGuest
+    await expect(run(test.host)).resolves.toMatchObject({ stopReason: 'completed', value: 'Extract the ids.' })
+    expect(test.requests).toEqual([{ prompt: 'Extract the ids.', task: { kind: 'extraction', complexity: 'simple' } }])
+  })
+
   it('keeps combinator functions inside the VM and maps ordinary stage failures to null', async () => {
     const { host } = fixture(`
       const first = await parallel([() => agent('a'), () => { throw new Error('ordinary') }, () => { throw { fatal: true } }])
@@ -325,6 +333,11 @@ describe('workflow script validation', () => {
     ['return await agent("x", {effort: "high"})', 'deferred and not supported'],
     ['return await agent("x", {unknown: true})', 'not recognized'],
     ['return await agent("x", {label: 1})', 'must be a string'],
+    ['return await agent("x", {taskKind: "extraction"})', 'must be supplied together'],
+    ['return await agent("x", {taskComplexity: "simple"})', 'must be supplied together'],
+    ['return await agent("x", {taskKind: "unknown", taskComplexity: "simple"})', 'unsupported subagent task'],
+    ['return await agent("x", {taskKind: "extraction", taskComplexity: "unknown"})', 'unsupported subagent task'],
+    ['return await agent("x", {taskKind: null, taskComplexity: "simple"})', 'must be a string'],
     ['return await agent("x", {schema: {type: "object", pattern: "x"}})', 'outside the supported subset'],
     ['return await parallel(1)', 'requires an array'],
     ['return await parallel([1])', 'not a function'],

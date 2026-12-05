@@ -3,11 +3,19 @@ import type { Volatile } from '@deepseek-ai/cordis'
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { resolveSmartSubagentOptions } from './smart-routing.ts'
+import { SessionSeq } from '@deepseek-ai/dsh-session'
 import {
   AllowedModelRouteSchema,
   assertAllowedModelRoutes,
   type AllowedModelRoute,
   type SubagentModelSelectionSettings,
+  type SmartSubagentRoutingSettings,
+  SmartSubagentRoutingSettingsSchema,
+  assertSmartSubagentRouting,
+  captureSubagentModelSelection,
+  subagentModelSelectionProjectionDefinition, subagentSmartRoutingProjectionDefinition,
+  subagentSmartRoutingPolicy,
 } from '@deepseek-ai/dsh-subagent/internal'
 
 export type { SubagentModelSelectionSettings } from '@deepseek-ai/dsh-subagent/internal'
@@ -18,6 +26,8 @@ export interface Config {
   enabled: Volatile<boolean>
   /** Initial route list inherited when the user document does not override it. */
   allowedModels: Volatile<AllowedModelRoute[]>
+  /** Optional automatic role selection, sampled only for new Sessions. */
+  smartRouting?: Volatile<SmartSubagentRoutingSettings | undefined>
 }
 
 /** Singleton settings owner read when delegation tools are composed for a Session. */
@@ -25,10 +35,40 @@ export class SubagentModelSelectionConfig extends Service {
   static Config = z.object({
     enabled: z.boolean().default(false).volatile(),
     allowedModels: z.array(AllowedModelRouteSchema).default([]).volatile(),
+    smartRouting: SmartSubagentRoutingSettingsSchema.volatile(),
   })
 
   constructor(ctx: Context, private config: Config) {
     super(ctx, 'subagentModelSelection')
+    ctx.inject(['sessionProjections', 'subagents'], (binding) => {
+      binding.sessionProjections.register(subagentModelSelectionProjectionDefinition)
+      binding.sessionProjections.register(subagentSmartRoutingProjectionDefinition)
+      binding.on('agent/created', ({ agent }) => {
+        const parentId = agent.session.header.origin === 'subagent' ? agent.session.header.parentSession : undefined
+        const parent = parentId === undefined ? undefined : binding.get('sessions')?.get(parentId)
+        if (parent !== undefined && subagentSmartRoutingPolicy(binding.sessionProjections, parent) !== undefined) {
+          captureSubagentModelSelection(binding, agent.session, this)
+        } else if (parentId === undefined && agent.session.firstLiveSeq === 0
+          // oxlint-disable-next-line typescript/no-deprecated -- Detect the existing durable seed marker.
+          && agent.session.eventAt(SessionSeq(0))?.type !== 'session/end-seed') {
+          const current = this.current()
+          if (current.enabled && current.smartRouting?.enabled === true) {
+            captureSubagentModelSelection(binding, agent.session, this)
+          }
+        }
+      })
+      binding.on('subagent/resolve-options', async (spec, provider, next) => {
+        const requested = await next()
+        // Fork prefixes and external runtimes retain their independently owned model configuration.
+        if (provider.inheritsParentContext || provider.prepareContinuable === undefined
+          || !provider.capabilities.agentOptions) return requested
+        const policy = subagentSmartRoutingPolicy(binding.sessionProjections, spec.request.parent.session)
+        if (policy === undefined) return requested
+        const llm = binding.get('llm')
+        if (llm === undefined) throw new Error('smart subagent routing requires the llm service')
+        return resolveSmartSubagentOptions(llm, policy, spec.request.task, requested, spec.signal)
+      })
+    })
   }
 
   /**
@@ -42,7 +82,18 @@ export class SubagentModelSelectionConfig extends Service {
     if (enabled && allowedModels.length === 0) {
       throw new Error('enabled subagent model selection requires at least one allowed model')
     }
-    return { enabled, allowedModels: allowedModels.map(route => ({ ...route })) }
+    const smartRouting = this.config.smartRouting?.get()
+    if (enabled) assertSmartSubagentRouting(smartRouting, allowedModels)
+    return {
+      enabled, allowedModels: allowedModels.map(route => ({ ...route })),
+      ...smartRouting === undefined ? {} : {
+        smartRouting: {
+          enabled: smartRouting.enabled,
+          ...smartRouting.primaryModel === undefined ? {} : { primaryModel: { ...smartRouting.primaryModel } },
+          ...smartRouting.lightweightModel === undefined ? {} : { lightweightModel: { ...smartRouting.lightweightModel } },
+        },
+      },
+    }
   }
 
 }

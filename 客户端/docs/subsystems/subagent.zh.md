@@ -107,6 +107,8 @@ interface SubagentStartRequest {
   readonly label?: string
   /** Content delivered as the child's user message. */
   readonly prompt: ContentBlock[]
+  /** Optional planner classification used by an enabled dispatch policy. */
+  readonly task?: SubagentTask
   /**
    * The spawning agent. Its effective directory supplies the default cwd;
    * in-process children retain its origin, lineage, and delegation depth.
@@ -166,8 +168,30 @@ interface ResolvedSubagentStartRequest extends SubagentStartRequest {
 interface ModelSelectionPolicy {
   /** Exact provider/model routes authorized for explicit selection. */
   readonly routes: readonly AllowedModelRoute[]
+  /** Automatic role selection captured when the Session was composed. */
+  readonly smartRouting?: SmartSubagentRoutingPolicy
 }
 ```
+
+<a id="task-classification-and-model-policy"></a>
+## 任务分类与模型策略
+
+`SubagentTask` 包含 `kind` 和 `complexity`。`SubagentTaskKind` 接受 `implementation`、`execution`、`planning`、`judgment`、`selection` 或 `extraction`。`SubagentTaskComplexity` 接受 `simple`、`standard` 或 `complex`。模型和 worker 的 JSON 输入同时使用 `task_kind` 与 `task_complexity`；分类不完整或不受支持时拒绝调用。宿主调用方通过 `request.task` 提供相同分类。
+
+`SmartSubagentRoutingPolicy` 包含精确的 `primaryModel` 与 `lightweightModel` 提供方／模型组合，两者都已由 `allowedModels` 授权。`subagent/model-selection-policy` 事件将此可选映射与列表一同保存。`subagentModelSelectionPolicy` 投影路由列表；`subagentSmartRoutingPolicy` 投影映射或 `null`。全新根 Session 只采样一次宿主设置，本地后代继承策略，恢复的日志若没有映射则保持原有行为。设置编辑不会改变已捕获的策略。
+
+对于携带该策略的全新本地子级，任务分类决定模型：
+
+| 任务 | 复杂度 | 模型角色 |
+|---|---|---|
+| `implementation`、`execution`、`planning` | 任意 | `primaryModel` |
+| `judgment`、`selection`、`extraction` | `simple` 或 `standard` | `lightweightModel` |
+| 任意类型 | `complex` | `primaryModel` |
+| 省略分类 | 按 `complex` 处理 | `primaryModel` |
+
+宿主按声明顺序使用所选模型公布的推理强度。共有 N 档时，`simple` 选择索引 0，`standard` 选择 `floor((N - 1) / 2)`，`complex` 选择 N - 1。模型未公布可调档位时，不传 `reasoningEffort`。智能路由替换提供方、模型与强度选项，保留 `maxTokens` 等非路由选项，然后在子级启动前校验有效 LLM（大语言模型）调用。fork 与外部后端保留原有路由。
+
+parent 作用域的 `subagent/resolve-options` waterfall（瀑布式事件）在子级准备或外部启动前返回 `AgentOptions | undefined`。本地派发先捕获继承选项和委派权限，并解析目录，再进行此异步解析。listener 必须调用 `next()`；默认处理返回已捕获的本地选项，外部子级则返回 `spec.request.agentOptions`。核心在派发前校验确切在线 parent，选项解析后再次检查取消状态、parent 与后端身份是否未变，以及后端选项能力。普通、Team、专家与工作流启动共用这一入口。[设置指南](../../packages/subagent/tool-subagent/README.zh.md#smart-model-routing)负责配置与面向模型的指引。
 
 ## 本地子代理与 activation
 

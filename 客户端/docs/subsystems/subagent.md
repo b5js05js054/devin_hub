@@ -107,6 +107,8 @@ interface SubagentStartRequest {
   readonly label?: string
   /** Content delivered as the child's user message. */
   readonly prompt: ContentBlock[]
+  /** Optional planner classification used by an enabled dispatch policy. */
+  readonly task?: SubagentTask
   /**
    * The spawning agent. Its effective directory supplies the default cwd;
    * in-process children retain its origin, lineage, and delegation depth.
@@ -166,8 +168,30 @@ When model selection is enabled, ordinary delegation tools and Team tools share 
 interface ModelSelectionPolicy {
   /** Exact provider/model routes authorized for explicit selection. */
   readonly routes: readonly AllowedModelRoute[]
+  /** Automatic role selection captured when the Session was composed. */
+  readonly smartRouting?: SmartSubagentRoutingPolicy
 }
 ```
+
+<a id="task-classification-and-model-policy"></a>
+## Task classification and model policy
+
+`SubagentTask` contains a `kind` and a `complexity`. `SubagentTaskKind` accepts `implementation`, `execution`, `planning`, `judgment`, `selection`, or `extraction`. `SubagentTaskComplexity` accepts `simple`, `standard`, or `complex`. Model and worker JSON inputs use `task_kind` and `task_complexity` together; a partial or unsupported classification rejects the call. Host callers supply the same classification as `request.task`.
+
+`SmartSubagentRoutingPolicy` contains exact `primaryModel` and `lightweightModel` provider/model pairs, each already authorized by `allowedModels`. The `subagent/model-selection-policy` event stores this optional mapping with that list. `subagentModelSelectionPolicy` projects the route list; `subagentSmartRoutingPolicy` projects the mapping or `null`. A fresh root samples Host settings once, local descendants inherit, and restored logs without the mapping keep their previous behavior. Settings edits do not alter captured policy.
+
+For a fresh local child with that policy, task classification determines the model:
+
+| Task | Complexity | Model role |
+|---|---|---|
+| `implementation`, `execution`, `planning` | Any | `primaryModel` |
+| `judgment`, `selection`, `extraction` | `simple` or `standard` | `lightweightModel` |
+| Any kind | `complex` | `primaryModel` |
+| Omitted classification | Treated as `complex` | `primaryModel` |
+
+The Host uses the selected model's advertised reasoning efforts in their declared order. With N efforts, `simple` selects index 0, `standard` selects `floor((N - 1) / 2)`, and `complex` selects N - 1. If no adjustable efforts are advertised, it supplies no `reasoningEffort`. Smart routing replaces provider, model, and effort options while preserving non-route options such as `maxTokens`, then validates the effective LLM call before child startup. Fork and external backends retain their existing routes.
+
+The parent-scoped `subagent/resolve-options` waterfall returns `AgentOptions | undefined` before child preparation or external startup. Local dispatch captures inherited options and delegated permissions and resolves the directory before this asynchronous resolution. Listeners must call `next()`; its fallback returns the captured local options or `spec.request.agentOptions` for an external child. The core validates the exact live parent before dispatch, then rechecks cancellation, unchanged parent and backend identities, and backend option capabilities after option resolution. Ordinary, Team, expert, and workflow starts share this entry. The [settings guide](../../packages/subagent/tool-subagent/README.md#smart-model-routing) owns configuration and model-visible guidance.
 
 ## Local children and activations
 

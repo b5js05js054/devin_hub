@@ -37,7 +37,7 @@ import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { Scoped } from '@deepseek-ai/dsh-scope'
 import { assertObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import { Remote, RemoteError, TypertRemoteService, principalOf, type Principal } from '@deepseek-ai/dsh-typert-protocol'
@@ -140,6 +140,14 @@ declare module '@deepseek-ai/cordis' {
   }
 
   interface Events {
+    /**
+     * Resolve child execution options before any child resources are acquired.
+     * @param spec - Authorized activation, including its parent and task.
+     * @param provider - Exact backend that will prepare the child.
+     * @param next - Remaining resolvers, initially returning captured inherited local options or caller-owned external options.
+     * @mode waterfall
+     */
+    'subagent/resolve-options'(this: Scoped<SubagentRuntime>, spec: SubagentActivationSpec, provider: SubagentProvider, next: () => Promise<AgentOptions | undefined>): Promise<AgentOptions | undefined>
     /**
      * A provider became resolvable in the registry.
      * @param provider - the registered provider.
@@ -324,15 +332,32 @@ export class SubagentRuntime extends TypertRemoteService {
       throw new SubagentError('reserved child ids require a local backend', 'UNSUPPORTED_CAPABILITY')
     }
     assertSubagentMaxDepth(spec.request.maxDepth)
-    this.assertCapabilities(provider, { ...spec.request, signal: spec.signal })
     const manager = this.requireManager()
     if (this.ctx.get('agents')?.get(spec.request.parent.id) !== spec.request.parent) {
       throw new SubagentError('subagent creation requires the exact live parent agent', 'UNAUTHORIZED')
     }
     if (spec.request.outputSchema !== undefined) assertObjectJsonSchema(spec.request.outputSchema)
+    this.assertCapabilities(provider, { ...spec.request, signal: spec.signal })
+    const resolveOptions = async (inheritedOptions: AgentOptions | undefined, signal: AbortSignal): Promise<AgentOptions | undefined> => {
+      const agentOptions = await this.ctx.waterfall(
+        scopeTarget(this, spec.request.parent), 'subagent/resolve-options', { ...spec, signal }, provider,
+        () => Promise.resolve(inheritedOptions),
+      )
+      signal.throwIfAborted()
+      if (this.getProvider(spec.provider) !== provider) {
+        throw new SubagentError('subagent provider changed while resolving execution options; retry the delegation', 'UNSUPPORTED_CAPABILITY')
+      }
+      if (this.ctx.get('agents')?.get(spec.request.parent.id) !== spec.request.parent) {
+        throw new SubagentError('parent agent changed while resolving execution options', 'UNAUTHORIZED')
+      }
+      const { agentOptions: _requestedOptions, ...request } = spec.request
+      const requestedOptions = agentOptions === inheritedOptions ? spec.request.agentOptions : agentOptions
+      this.assertCapabilities(provider, { ...request, ...requestedOptions === undefined ? {} : { agentOptions: requestedOptions }, signal })
+      return agentOptions
+    }
     return provider.prepareContinuable === undefined
-      ? manager.startExternal(spec)
-      : manager.startLocal(spec)
+      ? manager.startExternal(spec, resolveOptions)
+      : manager.startLocal(spec, resolveOptions)
   }
 
   /**

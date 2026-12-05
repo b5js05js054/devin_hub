@@ -4,6 +4,7 @@ import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type { AgentOptions } from '@deepseek-ai/dsh-agent'
 import z from '@deepseek-ai/schemastery'
+import type { SmartSubagentRoutingPolicy } from './smart-routing.ts'
 
 /** One exact child LLM route authorized by a user setting. */
 export interface AllowedModelRoute {
@@ -31,6 +32,8 @@ export const ChildAgentOptionsSchema: z<AgentOptions> = z.union([z.object({
 export interface ModelSelectionPolicy {
   /** Exact provider/model routes authorized for explicit selection. */
   readonly routes: readonly AllowedModelRoute[]
+  /** Automatic role selection captured when the Session was composed. */
+  readonly smartRouting?: SmartSubagentRoutingPolicy
 }
 
 /**

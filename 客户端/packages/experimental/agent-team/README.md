@@ -61,7 +61,7 @@ Ask the Lead to create a teammate: give it a unique lowercase name such as `revi
 
 The roster lists the Lead, formal teammates, and addressable local subagents. Ordinary experts at any depth share the root task board. Only formal teammates can be `provisioning` or `failed`. A `running` member is executing a turn. An `inactive` member can receive a follow-up.
 
-Only the Lead can create teammates or interrupt them. `spawnTeammate()` forwards optional child `agentOptions` and fresh-child `agentPreset` to the shared subagent runtime; model-facing route and preset allowlists are enforced by the [Team tools](../tool-agent-team/README.md#child-model-and-preset-selection) before creation.
+Only the Lead can create teammates or interrupt them. `spawnTeammate()` forwards optional child `agentOptions`, work classification `task: { kind, complexity }`, and fresh-child `agentPreset` to the shared subagent runtime; model-facing route and preset allowlists are enforced by the [Team tools](../tool-agent-team/README.md#child-model-and-preset-selection) before creation.
 
 ### Messages between teammates
 

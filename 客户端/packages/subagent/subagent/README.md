@@ -78,6 +78,12 @@ Each local activation reserves its first model call before publication. Further 
 
 Host callers can inspect `ctx.subagents.getCapabilities(provider)` before selecting a backend and pass `request.requiredCapabilities` to enforce their selection when starting the child. See the [subagent capability declarations](../../../docs/subsystems/subagent.md).
 
+### Child option policies
+
+Hosts can resolve child options through the parent-scoped `subagent/resolve-options` waterfall before child preparation or external startup. Local dispatch first captures inherited options and delegated permissions and resolves the directory. A listener must call `next()` and return the effective options; the fallback returns those captured local options or the caller's external options. The service validates the exact live parent before dispatch and rechecks parent identity, backend identity, cancellation, and supported options after resolution. A failure rejects startup before child creation.
+
+The shared entry applies to ordinary delegation, Team members, experts, and workflows. An optional `request.task` classifies delegated work for a Host policy; the [subsystem reference](../../../docs/subsystems/subagent.md#task-classification-and-model-policy) defines its values. The [smart-routing settings](../tool-subagent/README.md#smart-model-routing) select authorized models for fresh local children; fork and external backends retain their existing routes.
+
 ### Child presets
 
 In-process spawn accepts an independent `agentPreset`; fork and external backends reject this option. Without a selection, a local child joins the parent's current preset revision. An explicit id mounts the currently available revision, even when that id matches the parent's. Configure model choices through [`dsh-tool-subagent`](../tool-subagent/README.md#selecting-a-child-preset) and persona and tools in the [preset composition](../../preset/agent-preset-registry/README.md). Cold resume preserves persona and tool restrictions recorded in historical child descriptors.
@@ -126,7 +132,8 @@ This section explains how the service is built and where the observable behavior
 | [`src/continuation-messages.ts`](src/continuation-messages.ts) | Adjacent-Agent messages, return guidance, and settlement notices |
 | [`src/internal.ts`](src/internal.ts) | Internal host adapters, adjacent-Agent tool markers, and shared delegation selection exports |
 | [`src/model-selection.ts`](src/model-selection.ts) | Exact-route allowlists, option merging, and live route preflight |
-| [`src/model-selection-state.ts`](src/model-selection-state.ts) | Durable policy event and Host-only projection shared by delegation consumers |
+| [`src/model-selection-state.ts`](src/model-selection-state.ts) | Durable route authorization and smart-routing projections shared by delegation consumers |
+| [`src/smart-routing.ts`](src/smart-routing.ts) | Shared task classification, role settings, and planner guidance |
 | [`src/preset-selection.ts`](src/preset-selection.ts) | Shared configured preset references and model-selected allowlist enforcement |
 | [`src/model-discovery.ts`](src/model-discovery.ts) | Runtime-owned reference lifecycle for discovery per ToolRuntime realm and exact scope |
 | [`src/list-models.ts`](src/list-models.ts) | Model discovery definition and allowlist-filtered catalog output |

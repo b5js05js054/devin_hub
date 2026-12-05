@@ -19,6 +19,8 @@
 
 打开项目文件夹，新建**白岚专家提供**会话，在输入框选择已配置的模型。预设通过白岚自己的 `spawn` 运行本地 `.claude/agents` 定义。专家使用白岚专家档案指定的模型，未指定时沿用当前会话模型。只需配好所选提供商要求的凭据，无需登录 Claude。可选工具 `subagent_claude_code` 会启动 Claude Code，使用它自己的配置与认证。Claude CLI 命令和 Claude 云端托管会话都需要各自的产品入口。
 
+`summon_expert` 与 `summon_experts.experts` 中每一项接受成对可选的 `taskKind`、`taskComplexity`；原有 `task` 仍为自包含任务文本。类别为 `implementation`、`execution`、`planning`、`judgment`、`selection`、`extraction`，难度为 `simple`、`standard`、`complex`。非法或不完整组合在专家启动及任务板写入前拒绝。单次与可续跑调用均将分类以 `request.task` 传给宿主。宿主启用智能路由时，拆分独立任务并按实际工作和难度标注，不额外调用模型分类。受支持的本地 fresh 专家采用宿主模型角色，覆盖专家档案中的模型与推理等级；fork 和外部提供方保留已配置的模型。
+
 ### 导入项目专家或技能
 
 在**设置 → 白岚专家提供 · 专家来源 → 导入项目专家或技能**中选择本地项目会话、定义类型和一份不超过 64 KiB 的 UTF-8 Markdown。预览显示来源文件名、版本、目标路径、依赖技能和正文，确认后才创建文件。遇到重名或缺少技能时，处理后重新预览。

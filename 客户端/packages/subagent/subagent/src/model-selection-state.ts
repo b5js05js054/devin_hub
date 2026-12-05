@@ -7,6 +7,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import type SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { assertAllowedModelRoutes, type AllowedModelRoute, type ModelSelectionPolicy } from './model-selection.ts'
+import { assertSmartSubagentRouting, type SmartSubagentRoutingPolicy, type SmartSubagentRoutingSettings } from './smart-routing.ts'
 
 /** Stored preference supplied by the Host settings owner. */
 export interface SubagentModelSelectionSettings {
@@ -14,6 +15,8 @@ export interface SubagentModelSelectionSettings {
   enabled: boolean
   /** Exact child LLM routes offered to newly composed top-level Sessions. */
   allowedModels: AllowedModelRoute[]
+  /** Optional default-off automatic role selection for new Sessions. */
+  smartRouting?: SmartSubagentRoutingSettings
 }
 
 /** Read-only Host preference consumed only while composing delegation definitions. */
@@ -43,6 +46,8 @@ declare module '@deepseek-ai/dsh-session/types' {
     'subagent/model-selection-policy': {
       /** Exact routes this Session may select explicitly for a child. */
       allowedModels: AllowedModelRoute[]
+      /** Optional enabled role mapping; absence preserves manual selection. */
+      smartRouting?: SmartSubagentRoutingPolicy
     }
   }
 }
@@ -51,6 +56,8 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
     /** Exact routes authorized for child LLM selection, or null when disabled. */
     subagentModelSelectionPolicy: AllowedModelRoute[] | null
+    /** Automatic model roles captured with the Session's authorization policy. */
+    subagentSmartRoutingPolicy: SmartSubagentRoutingPolicy | null
   }
 }
 
@@ -76,6 +83,42 @@ export const subagentModelSelectionProjectionDefinition = {
   },
 } satisfies ProjectionDefinition<'subagentModelSelectionPolicy', AllowedModelRoute[] | null>
 
+const smartRoutingPolicySchema = zod.object({
+  primaryModel: zod.object({ provider: zod.string().min(1), model: zod.string().min(1) }).strict(),
+  lightweightModel: zod.object({ provider: zod.string().min(1), model: zod.string().min(1) }).strict(),
+}).strict().nullable()
+
+/** Host-only projection of the automatic role mapping in a captured Session policy. */
+export const subagentSmartRoutingProjectionDefinition = {
+  key: 'subagentSmartRoutingPolicy',
+  stateVersion: 1,
+  stateSchema: smartRoutingPolicySchema,
+  init: () => null,
+  apply: (policy, event) => {
+    if (policy !== null || event.type !== 'subagent/model-selection-policy') return policy
+    if (event.data.smartRouting === undefined) return null
+    assertSmartSubagentRouting({ enabled: true, ...event.data.smartRouting }, event.data.allowedModels)
+    return event.data.smartRouting
+  },
+} satisfies ProjectionDefinition<'subagentSmartRoutingPolicy', SmartSubagentRoutingPolicy | null>
+
+/**
+ * Read the automatic model roles captured for one Session.
+ * @param projections - Registry that owns the policy projection.
+ * @param session - Session whose durable policy is read.
+ * @returns A detached role mapping, or undefined when smart routing was disabled.
+ */
+export function subagentSmartRoutingPolicy(
+  projections: Pick<SessionProjectionRegistry, 'stateOf'>,
+  session: Session,
+): SmartSubagentRoutingPolicy | undefined {
+  const policy = projections.stateOf(session, 'subagentSmartRoutingPolicy')
+  return policy == null ? undefined : {
+    primaryModel: { ...policy.primaryModel },
+    lightweightModel: { ...policy.lightweightModel },
+  }
+}
+
 /**
  * Read the exact route list captured for a model-selectable definition.
  * @param projections - registry that owns the policy projection.
@@ -94,15 +137,18 @@ export function subagentModelSelectionPolicy(
  * @param projections - registry that owns the policy projection.
  * @param session - session receiving the model-selectable definition.
  * @param allowedModels - exact routes the definition may select explicitly.
+ * @param smartRouting - Optional enabled model roles recorded with that authorization.
  */
 export function recordSubagentModelSelection(
   projections: Pick<SessionProjectionRegistry, 'stateOf'>,
   session: Session,
   allowedModels: readonly AllowedModelRoute[],
+  smartRouting?: SmartSubagentRoutingPolicy,
 ): void {
   if (subagentModelSelectionPolicy(projections, session) !== undefined) return
   session.append('subagent/model-selection-policy', {
     allowedModels: allowedModels.map(route => ({ ...route })),
+    ...smartRouting === undefined ? {} : { smartRouting },
   })
 }
 
@@ -124,6 +170,7 @@ export function captureSubagentModelSelection(
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
     && target.eventAt(SessionSeq(0))?.type !== 'session/end-seed'
   let allowedModels = subagentModelSelectionPolicy(ctx.sessionProjections, target)
+  let smartRouting = subagentSmartRoutingPolicy(ctx.sessionProjections, target)
   if (allowedModels === undefined) {
     const parentId = target.header.origin === 'subagent' ? target.header.parentSession : undefined
     if (parentId !== undefined) {
@@ -131,11 +178,18 @@ export function captureSubagentModelSelection(
       if (sessions === undefined) throw new Error('tool-subagent: child model-selection inheritance requires the Session registry')
       const parent = sessions.get(parentId)
       allowedModels = parent === undefined ? undefined : subagentModelSelectionPolicy(ctx.sessionProjections, parent)
+      smartRouting = parent === undefined ? undefined : subagentSmartRoutingPolicy(ctx.sessionProjections, parent)
     } else if (freshSession) {
       const current = settings.current()
       allowedModels = current.enabled ? current.allowedModels : undefined
+      if (current.enabled && current.smartRouting?.enabled === true) {
+        smartRouting = assertSmartSubagentRouting(current.smartRouting, current.allowedModels)
+      }
     }
   }
-  if (allowedModels !== undefined) recordSubagentModelSelection(ctx.sessionProjections, target, allowedModels)
-  return allowedModels === undefined ? undefined : { routes: allowedModels }
+  if (allowedModels !== undefined) recordSubagentModelSelection(ctx.sessionProjections, target, allowedModels, smartRouting)
+  return allowedModels === undefined ? undefined : {
+    routes: allowedModels,
+    ...smartRouting === undefined ? {} : { smartRouting },
+  }
 }

@@ -381,9 +381,13 @@ export class SubagentManager {
    * Every earlier failure disposes any created handle and rolls back Activation
    * and parent ownership without returning either id.
    * @param spec - provider, delegation request, and caller cancellation.
+   * @param resolveOptions - resolve the captured inherited options before child creation.
    * @returns the durable child id and accepted initial prompt message id.
    */
-  async startLocal(spec: SubagentActivationSpec): Promise<SubagentActivation & { messageId: MessageId }> {
+  async startLocal(
+    spec: SubagentActivationSpec,
+    resolveOptions: (options: AgentOptions | undefined, signal: AbortSignal) => Promise<AgentOptions | undefined>,
+  ): Promise<SubagentActivation & { messageId: MessageId }> {
     const request = spec.request
     const parent = request.parent
     this.assertAdmitting(parent)
@@ -394,18 +398,8 @@ export class SubagentManager {
     const childDepth = resolveChildDepth(parent, request.maxDepth)
     // Snapshot before any await: invalid descriptor JSON rejects the call
     // before a child exists, and the detached value is what reaches the log.
-    const agentOptions = resolveChildAgentOptions(parent, request.agentOptions, childDepth)
-    const agentProvider = agentOptions.provider
-    const agentModel = agentOptions.model
-    const agentReasoningEffort = agentOptions.reasoningEffort
-    const descriptor = snapshotSubagentDescriptor({
-      mode: 'continuable',
-      provider: spec.provider,
-      label: spec.label,
-      ...agentProvider !== undefined ? { agentProvider } : {},
-      ...agentModel !== undefined ? { agentModel } : {},
-      ...agentReasoningEffort !== undefined ? { agentReasoningEffort } : {},
-    })
+    const inheritedOptions = resolveChildAgentOptions(parent, request.agentOptions, childDepth)
+    const baseDescriptor = snapshotSubagentDescriptor({ mode: 'continuable', provider: spec.provider, label: spec.label })
     // Capture before the first await: a later parent switch belongs to the
     // parent's future, not to this child.
     const delegatedPolicies = captureDelegatedPolicyOverrides(parent)
@@ -417,6 +411,15 @@ export class SubagentManager {
     const releaseHold = this.holdOwnership(parent, childId)
     try {
       const cwd = await this.resolveDirectory(request, signal)
+      const agentOptions = { ...await resolveOptions(inheritedOptions, signal), subagentDepth: childDepth }
+      signal.throwIfAborted()
+      this.assertAdmitting(parent)
+      const descriptor = snapshotSubagentDescriptor({
+        ...baseDescriptor,
+        ...agentOptions.provider === undefined ? {} : { agentProvider: agentOptions.provider },
+        ...agentOptions.model === undefined ? {} : { agentModel: agentOptions.model },
+        ...agentOptions.reasoningEffort === undefined ? {} : { agentReasoningEffort: agentOptions.reasoningEffort },
+      })
       const prepared = await this.host.prepareContinuable(spec.provider, {
         sessionId: childId,
         cwd,
@@ -486,9 +489,13 @@ export class SubagentManager {
   /**
    * Start an external backend under activation ownership.
    * @param spec - task, provider, cancellation, and delivery policy.
+   * @param resolveOptions - resolve execution options before backend startup.
    * @returns the accepted activation and its result/disposal capabilities.
    */
-  async startExternal(spec: SubagentActivationSpec): Promise<SubagentActivation> {
+  async startExternal(
+    spec: SubagentActivationSpec,
+    resolveOptions: (options: AgentOptions | undefined, signal: AbortSignal) => Promise<AgentOptions | undefined>,
+  ): Promise<SubagentActivation> {
     const parent = spec.request.parent
     this.assertAdmitting(parent)
     const pendingId = brandString<SessionId>(randomUUID())
@@ -496,6 +503,8 @@ export class SubagentManager {
     let activation: Activation | undefined
     try {
       const cwd = await this.resolveDirectory(spec.request, spec.signal)
+      const agentOptions = await resolveOptions(spec.request.agentOptions, spec.signal)
+      const { agentOptions: _requestedOptions, ...request } = spec.request
       activation = await this.materialize({
         kind: 'external',
         childId: pendingId,
@@ -504,7 +513,7 @@ export class SubagentManager {
         signal: spec.signal,
         delivery: spec.delivery,
         start: signal => this.host.startExternal(spec.provider, {
-          ...spec.request, cwd, label: spec.label, signal,
+          ...request, ...agentOptions === undefined ? {} : { agentOptions }, cwd, label: spec.label, signal,
         }),
       })
       this.assertAdmitting(parent)

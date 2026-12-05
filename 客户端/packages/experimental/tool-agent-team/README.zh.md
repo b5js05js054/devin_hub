@@ -60,7 +60,7 @@ kind: "package-reference"
 <a id="child-model-and-preset-selection"></a>
 ### 子级模型与 preset 选择
 
-`modelSelectionSettings: true` 要求与[普通 subagent](../../subagent/tool-subagent/README.zh.md#selecting-a-child-llm) 相同的宿主设置服务。全新 root 只捕获一次精确 provider/model 白名单；子级继承该记录策略，没有策略的历史 Session 保持固定路由。后续宿主偏好修改不会改变已记录的决定。启用的 Session 暴露 `provider`、`model`、`reasoning_effort` 与 `list_subagent_models`。provider 和 model 必须同时提供。调用在预留 teammate 名称前执行白名单与有效路由、推理等级预检；禁用时强行传入隐藏选择字段也会拒绝。目录成员资格仍仅供参考。
+`modelSelectionSettings: true` 要求与[普通 subagent](../../subagent/tool-subagent/README.zh.md#selecting-a-child-llm) 相同的宿主设置服务。全新 root 只捕获一次精确 provider/model 白名单；子级继承该记录策略，没有策略的历史 Session 保持固定路由。后续宿主偏好修改不会改变已记录的决定。手动选择的 Session 暴露 `provider`、`model`、`reasoning_effort` 与 `list_subagent_models`。provider 和 model 必须同时提供。手动调用在预留 teammate 名称前执行白名单与有效路由、推理等级预检；禁用时强行传入隐藏选择字段也会拒绝。智能路由为受支持的本地 fresh teammate 覆盖显式和已配置的 LLM 选择，并保留 `maxTokens`；fork 与外部提供方保留原有模型选择行为。可选的 `task_kind` 与 `task_complexity` 必须成对提供，使用共享 subagent 类别与难度；非法组合在预留名称前拒绝。Lead 拆分独立任务，按实际工作与难度标注，不额外调用模型分类。目录成员资格仍仅供参考。
 
 fresh teammate 可以使用 `agentOptions`、配置的 `agentPreset`，或模型从白名单选择的 `agent_preset`。工具发布前会校验 preset 引用；选择不能绕过配置白名单。fork teammate 继承 Lead 的 preset，拒绝显式 preset 覆盖，不应用 fresh 专用默认值。模型选择策略和校验通过 subagent runtime 与普通委派共享，不另建一套 Team 策略。
 

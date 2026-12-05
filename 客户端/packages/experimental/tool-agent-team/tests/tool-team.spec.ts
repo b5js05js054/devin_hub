@@ -200,6 +200,65 @@ describe('dsh-tool-team', () => {
     expect(ctx.tools.get('list_subagent_models', scopeOf(lead.ctx))).toBeUndefined()
   })
 
+  it('passes teammate task metadata through the Team service to child activation', async () => {
+    const { ctx, lead } = await setup(['hang'])
+    const activation = vi.spyOn(ctx.subagents, 'startActivation')
+    const result = await execute(ctx, lead, 'spawn_teammate', {
+      name: 'task-worker', description: 'implement parser', prompt: 'Implement the parser.',
+      task_kind: 'implementation', task_complexity: 'complex',
+    })
+    expect(result.isError, text(result)).toBe(false)
+    const request = activation.mock.calls[0]?.[0].request
+    expect(request?.task).toEqual({ kind: 'implementation', complexity: 'complex' })
+  })
+
+  it.each([
+    { task_kind: 'implementation' },
+    { task_complexity: 'simple' },
+    { task_kind: 'unknown', task_complexity: 'simple' },
+    { task_kind: 'extraction', task_complexity: 'unknown' },
+  ])('rejects incomplete or invalid teammate classification before name reservation: %j', async (metadata) => {
+    const { ctx, lead } = await setup([])
+    const result = await execute(ctx, lead, 'spawn_teammate', {
+      name: 'invalid-task', description: 'invalid classification', prompt: 'wait', ...metadata,
+    })
+    expect(result.isError).toBe(true)
+    expect(ctx.agentTeams.listMembers(lead).some(member => member.name === 'invalid-task')).toBe(false)
+  })
+
+  it('allows smart fresh routing to replace stale configured and explicit routes before preflight', async () => {
+    const { ctx, lead } = await setup(['hang'], false, {
+      modelSelectionSettings: true, agentOptions: { provider: 'stale', model: 'unavailable', maxTokens: 300 },
+    }, {
+      enabled: true, allowedModels: [{ provider: 'mock', model: 'primary' }, { provider: 'mock', model: 'light' }],
+      smartRouting: { enabled: true, primaryModel: { provider: 'mock', model: 'primary' }, lightweightModel: { provider: 'mock', model: 'light' } },
+    })
+    const result = await execute(ctx, lead, 'spawn_teammate', {
+      name: 'smart-worker', description: 'extract ids', prompt: 'Extract ids from the rows.',
+      provider: 'stale', model: 'unavailable', reasoning_effort: 'unsupported',
+      task_kind: 'extraction', task_complexity: 'simple',
+    })
+    expect(result.isError, text(result)).toBe(false)
+    const child = await waitRunning(ctx, spawnedChildId(ctx, lead, result))
+    expect(child.options).toMatchObject({ provider: 'mock', model: 'light', maxTokens: 300 })
+    expect(renderPrompt(await assembly(ctx, lead))).toContain('Decompose independent work')
+  })
+
+  it('retains the parent model for a classified fork teammate in a smart Session', async () => {
+    const { ctx, lead } = await setup([textResponse('parent complete'), 'hang'], false, { modelSelectionSettings: true }, {
+      enabled: true, allowedModels: [{ provider: 'mock', model: 'primary' }, { provider: 'mock', model: 'light' }],
+      smartRouting: { enabled: true, primaryModel: { provider: 'mock', model: 'primary' }, lightweightModel: { provider: 'mock', model: 'light' } },
+    })
+    await runTurn(lead, 'Prepare a completed prefix.')
+    const result = await execute(ctx, lead, 'spawn_teammate', {
+      name: 'fork-worker', description: 'extract ids', prompt: 'Extract ids.', context: 'fork',
+      task_kind: 'extraction', task_complexity: 'simple',
+    })
+    expect(result.isError, text(result)).toBe(false)
+    const child = await waitRunning(ctx, spawnedChildId(ctx, lead, result))
+    expect(child.options).toMatchObject({ provider: lead.options.provider, model: lead.options.model })
+  })
+
   it('selects a Session-authorized fresh route and preflights its reasoning effort before creation', async () => {
     const { ctx, lead, adapter } = await setup(['hang'], false, { modelSelectionSettings: true }, {
       enabled: true, allowedModels: [{ provider: 'chosen', model: 'fast' }],
@@ -452,6 +511,7 @@ describe('dsh-tool-team', () => {
     expect(leadAssembly.tools.map(schema => schema.name).filter(name => TOOL_NAMES.includes(name)).sort())
       .toEqual(TOOL_NAMES)
     const leadPrompt = renderPrompt(leadAssembly)
+    expect(leadPrompt).not.toContain('Smart subagent model routing is enabled')
     expect(leadPrompt).toContain('Agent Teams is available in this session\n\n')
     expect(leadPrompt).toContain('FS_STALE_VERSION')
     expect(leadPrompt).toContain('Bash, formatters, code generators, and scripts are not fully protected')

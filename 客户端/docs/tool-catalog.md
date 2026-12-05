@@ -2567,6 +2567,27 @@ Create one named, durable teammate. Only the Team Lead may call this tool.
       "type": "string",
       "description": "Complete initial task for the teammate."
     },
+    "task_kind": {
+      "type": "string",
+      "description": "Delegated work category. Supply together with task_complexity. Code changes, core execution, and planning use the primary model; simple judgment, selection, and extraction can use the lightweight model.",
+      "enum": [
+        "implementation",
+        "execution",
+        "planning",
+        "judgment",
+        "selection",
+        "extraction"
+      ]
+    },
+    "task_complexity": {
+      "type": "string",
+      "description": "Task difficulty: simple, standard, or complex. Supply together with task_kind. Complex tasks use the primary model; difficulty also selects a supported reasoning effort.",
+      "enum": [
+        "simple",
+        "standard",
+        "complex"
+      ]
+    },
     "context": {
       "type": "string",
       "description": "fresh starts without Lead history; fork inherits completed Lead turns and cannot select another preset. Defaults to fresh.",
@@ -2888,7 +2909,7 @@ Explicit experimental composition only. Creates a new branch and checkout from a
 Run a JavaScript workflow script that orchestrates subagents at scale. Use this for work that fans out across many independent pieces — an audit over many files, a migration, multi-angle research, adversarial verification of findings — where you write the orchestration as a script instead of delegating turn by turn.
 
 Script-body hooks:
-- `agent(prompt, opts?): Promise<any>` — run one subagent to completion. Without `opts.schema` it resolves to the child's final text; with `opts.schema` (an object-rooted JSON Schema using ONLY type/properties/required/additionalProperties/items/enum/const/oneOf) it resolves to the validated object. Resolves `null` when the child fails (filter with `.filter(Boolean)`). Other opts: `label` (display), `phase` (progress group), and independent `provider`/`model` LLM target overrides.
+- `agent(prompt, opts?): Promise<any>` — run one subagent to completion. Without `opts.schema` it resolves to the child's final text; with `opts.schema` (an object-rooted JSON Schema using ONLY type/properties/required/additionalProperties/items/enum/const/oneOf) it resolves to the validated object. Resolves `null` when the child fails (filter with `.filter(Boolean)`). Other opts: `label` (display), `phase` (progress group), independent `provider`/`model` LLM target overrides, and paired `taskKind`/`taskComplexity` for smart model routing. Classify actual work using kind implementation/execution/planning/judgment/selection/extraction and complexity simple/standard/complex. When enabled, the host selects the authorized model and reasoning effort for fresh local children, overriding route options; forked and external children retain their configured model. Split mixed work into focused calls rather than starting another model solely to classify it.
 - `pipeline(items, ...stages): Promise<any[]>` — run each item through the stages independently with NO barrier between stages (prefer this for multi-stage work). Each stage receives `(prev, item, index)`. A stage throw drops that ITEM to `null` and skips its remaining stages.
 - `parallel(thunks): Promise<any[]>` — run zero-argument functions concurrently and await ALL of them (a barrier; use only when a stage genuinely needs every prior result together). A throwing thunk resolves to `null`.
 - `phase(title)` — start a progress phase; `log(message)` — narrate progress; `args` — the tool call's `args` input, verbatim.

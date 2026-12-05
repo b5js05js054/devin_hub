@@ -1,0 +1,10 @@
+version: 1
+scenario: subagent-smart-routing
+profile: headless
+composition: default
+recording: authored
+header:
+  class: subagent-smart-routing
+  pin: true
+  childSystemPrompts: [1, 2]
+  childToolSchemas: [1, 2]

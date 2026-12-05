@@ -1,0 +1,50 @@
+- id: llm-replay
+  config:
+    providers:
+      - id: deepseek-official
+        models: [{ id: deepseek-v4-pro }]
+      - id: smart-primary
+        models:
+          - id: deepseek-v4-pro
+            reasoningEfforts: [primary-min, primary-standard, primary-max]
+      - id: smart-light
+        models:
+          - id: deepseek-v4-flash
+            reasoningEfforts: [light-min, light-standard, light-max]
+        retryPolicy:
+          mode: normal
+          maxRetries: 0
+- id: tool-subagent
+  disabled: true
+- insert:
+    - id: subagent-model-selection-settings
+      name: '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
+      config:
+        enabled: true
+        allowedModels:
+          - { provider: smart-primary, model: deepseek-v4-pro }
+          - { provider: smart-light, model: deepseek-v4-flash }
+        smartRouting:
+          enabled: true
+          primaryModel: { provider: smart-primary, model: deepseek-v4-pro }
+          lightweightModel: { provider: smart-light, model: deepseek-v4-flash }
+    - id: agent-preset-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: parent
+    - id: smart-routing-parent
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: parent
+        name: Parent
+        plugins:
+          - name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: subagent
+              maxDepth: 1
+              modelSelectionSettings: true
+              agentOptions:
+                maxTokens: 128
+    - id: smart-routing-evidence
+      name: './fixture.mjs'

@@ -62,6 +62,19 @@ async function setup(execute?: (bindings: HostBindings, spec: PtcRunSpec) => Pro
 }
 
 describe('workflow host callback validation', () => {
+  it('passes classified child callback data to the activation request', async () => {
+    const { ctx, start } = await setup(async (bindings) => {
+      await bindings.startChild!({ prompt: 'extract', task: { kind: 'extraction', complexity: 'simple' } })
+      return completed
+    })
+    const startChild = vi.spyOn(ctx.subagents, 'startActivation')
+    const handle = start()
+    try {
+      expect((await handle.result).stopReason).toBe('completed')
+      expect(startChild.mock.calls[0]?.[0].request.task).toEqual({ kind: 'extraction', complexity: 'simple' })
+    } finally { await handle.dispose() }
+  })
+
   it('runs an unconfined provider under full access without forwarding a sandbox policy', async () => {
     const { runtime, parent, start } = await setup(async (_bindings, spec) => {
       expect(spec.sandboxPolicy).toBeUndefined()
@@ -131,6 +144,11 @@ describe('workflow host callback validation', () => {
     ['startChild', { prompt: 7 }, 'prompt must be a string'],
     ['startChild', { prompt: 'p', provider: 7 }, 'provider must be a string'],
     ['startChild', { prompt: 'p', model: false }, 'model must be a string'],
+    ['startChild', { prompt: 'p', task: null }, 'requires an object'],
+    ['startChild', { prompt: 'p', task: { kind: 'extraction' } }, 'task complexity must be a string'],
+    ['startChild', { prompt: 'p', task: { complexity: 'simple' } }, 'task kind must be a string'],
+    ['startChild', { prompt: 'p', task: { kind: 'unknown', complexity: 'simple' } }, 'unsupported subagent task'],
+    ['startChild', { prompt: 'p', task: { kind: 'extraction', complexity: 'unknown' } }, 'unsupported subagent task'],
     ['progress', {}, 'requires an array of events'],
     ['progress', [{ type: 'phase', title: null }], 'phase must be a string'],
     ['progress', [{ type: 'agent-start', info: { seq: 0 } }], 'sequence must be a positive integer'],

@@ -32,7 +32,11 @@ import { registerListSubagentModels } from './list-models.ts'
 import { SubagentPresetSelection, type PresetSelectionRequest } from './preset-selection.ts'
 import type { PresetSelectionConfig } from '@deepseek-ai/dsh-subagent/internal'
 import type {} from './model-selection-settings.ts'
-import { captureSubagentModelSelection, ChildAgentOptionsSchema, subagentModelSelectionProjectionDefinition } from '@deepseek-ai/dsh-subagent/internal'
+import {
+  captureSubagentModelSelection, ChildAgentOptionsSchema, subagentModelSelectionProjectionDefinition,
+  subagentSmartRoutingProjectionDefinition, subagentTaskFromRequest, SUBAGENT_TASK_PARAMETERS,
+  SMART_SUBAGENT_ROUTING_GUIDANCE,
+} from '@deepseek-ai/dsh-subagent/internal'
 
 export const name = 'tool-subagent'
 export const inject = ['tools', 'subagents', 'systemPrompt', 'sessionProjections', 'subagentModelDiscovery']
@@ -144,6 +148,7 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
 
   const modelSelectionCapable = config.modelSelectionSettings === true
   ctx.sessionProjections.register(subagentModelSelectionProjectionDefinition)
+  ctx.sessionProjections.register(subagentSmartRoutingProjectionDefinition)
 
   const assertSubagentProviderConfiguration = (subagentProvider: SubagentProvider): void => {
     presets.assertProvider(subagentProvider)
@@ -184,15 +189,18 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
       assertSubagentProviderConfiguration(subagentProvider)
       const wording = providerWording(subagentProvider.inheritsParentContext)
       const providerRouteDefaults = subagentProvider.agentRouteDefaults
+      const smartRoutingEnabled = modelSelectionPolicy?.smartRouting !== undefined
+        && !subagentProvider.inheritsParentContext && subagentProvider.prepareContinuable !== undefined
       const selectionDescription = providerRouteDefaults !== undefined
         ? ' Child LLM selection is optional. Omit `provider`, `model`, and `reasoning_effort` to use configured child defaults and this provider\'s route defaults. Supply `provider` and `model` together after using `list_subagent_models` to inspect advertised routes and efforts. Changing the effective route without naming an effort uses the selected model\'s default effort.'
         : ' Child LLM selection is optional. Omit `provider`, `model`, and `reasoning_effort` to use configured child defaults and inherit compatible missing values from the parent Agent. Supply `provider` and `model` together after using `list_subagent_models` to inspect advertised routes and efforts. Changing the effective route without naming an effort uses the selected model\'s default effort.'
-      const choiceDescription = !modelSelectionEnabled
-        ? ''
-        : selectionDescription
-          + (subagentProvider.inheritsParentContext
-            ? ' Changing the route can prevent provider-side reuse of the inherited conversation prefix.'
-            : '')
+      const choiceDescription = smartRoutingEnabled
+        ? ` ${SMART_SUBAGENT_ROUTING_GUIDANCE}`
+        : !modelSelectionEnabled ? ''
+          : selectionDescription
+            + (subagentProvider.inheritsParentContext
+              ? ' Changing the route can prevent provider-side reuse of the inherited conversation prefix.'
+              : '')
       const definition = defineTool({
         name: toolName,
         description: wording.description
@@ -223,7 +231,8 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
               description: presets.description,
             },
           },
-          ...modelSelectionEnabled ? {
+          ...smartRoutingEnabled ? SUBAGENT_TASK_PARAMETERS : {},
+          ...modelSelectionEnabled && !smartRoutingEnabled ? {
             provider: {
               type: 'string' as const,
               description: providerRouteDefaults !== undefined
@@ -266,19 +275,22 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
 
           const agentPreset = presets.resolve(args as PresetSelectionRequest)
           const modelRequest = args as DelegationModelRequest
+          const task = subagentTaskFromRequest(args as { task_kind?: string; task_complexity?: string })
           const parentOptions = parentAgentOptionsForDelegation(parent)
-          const requiresRoutePreflight = hasDelegationModelRequest(modelRequest)
-            || hasConfiguredLlmSelection(config.agentOptions)
+          const requiresRoutePreflight = !smartRoutingEnabled && (hasDelegationModelRequest(modelRequest)
+            || hasConfiguredLlmSelection(config.agentOptions))
           const configuredChildAgentOptions = requiresRoutePreflight && providerRouteDefaults !== undefined
             ? { ...providerRouteDefaults, ...config.agentOptions }
             : config.agentOptions
-          const requestedChildAgentOptions = requestedAgentOptions(
-            parentOptions,
-            configuredChildAgentOptions,
-            modelRequest,
-            modelSelectionEnabled,
-          )
-          assertAllowedModelSelection(
+          const requestedChildAgentOptions = smartRoutingEnabled
+            ? config.agentOptions?.maxTokens === undefined ? undefined : { maxTokens: config.agentOptions.maxTokens }
+            : requestedAgentOptions(
+              parentOptions,
+              configuredChildAgentOptions,
+              modelRequest,
+              modelSelectionEnabled,
+            )
+          if (!smartRoutingEnabled) assertAllowedModelSelection(
             modelSelectionPolicy,
             parentOptions,
             requestedChildAgentOptions,
@@ -306,6 +318,7 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
             ...args.cwd === undefined ? {} : { cwd: args.cwd },
             prompt: [{ type: 'text', text: args.prompt }] as ContentBlock[],
             parent,
+            ...task === undefined ? {} : { task },
             ...agentPreset === undefined ? {} : { agentPreset },
             ...requestedChildAgentOptions !== undefined ? { agentOptions: requestedChildAgentOptions } : {},
             ...maxDepth !== undefined ? { maxDepth } : {},

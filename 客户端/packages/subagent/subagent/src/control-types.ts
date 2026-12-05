@@ -1,6 +1,6 @@
 /**
- * Client-safe recursive catalog rows and browser continuation requests,
- * receipts, and failures.
+ * Client-safe delegation task metadata, recursive catalog rows, and browser
+ * continuation requests, receipts, and failures.
  *
  * @module @deepseek-ai/dsh-subagent/control-types
  */
@@ -11,6 +11,18 @@ import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 // Type-only: the Workspace registry's archive-admission family map this runtime merges `subagent` into.
 import type {} from '@deepseek-ai/dsh-workspace/types'
+
+/** Work category supplied by the delegating Agent after task decomposition. */
+export type SubagentTaskKind = 'implementation' | 'execution' | 'planning' | 'judgment' | 'selection' | 'extraction'
+
+/** Relative difficulty within the delegated task, independent of model effort ids. */
+export type SubagentTaskComplexity = 'simple' | 'standard' | 'complex'
+
+/** Classification of one independently executable delegated task. */
+export interface SubagentTask {
+  readonly kind: SubagentTaskKind
+  readonly complexity: SubagentTaskComplexity
+}
 
 /**
  * Client-minted identity of one browser prompt, persisted on the exact accepted

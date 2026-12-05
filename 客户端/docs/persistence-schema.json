@@ -16149,7 +16149,7 @@
       "kind": "event",
       "event": "subagent/model-selection-policy",
       "surface": false,
-      "digest": "a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc",
+      "digest": "3215a06d2dd6096f593b2a01f9ed1eeb304a17f6c55b05a081521555da87d18d",
       "schema": {
         "root": 0,
         "nodes": [
@@ -16163,22 +16163,22 @@
               },
               {
                 "name": "ignorable",
-                "type": 5,
+                "type": 6,
                 "optional": true
               },
               {
                 "name": "seq",
-                "type": 6,
+                "type": 7,
                 "optional": false
               },
               {
                 "name": "time",
-                "type": 6,
+                "type": 7,
                 "optional": false
               },
               {
                 "name": "type",
-                "type": 7,
+                "type": 8,
                 "optional": false
               }
             ],
@@ -16191,6 +16191,11 @@
                 "name": "allowedModels",
                 "type": 2,
                 "optional": false
+              },
+              {
+                "name": "smartRouting",
+                "type": 5,
+                "optional": true
               }
             ],
             "indices": []
@@ -16218,6 +16223,22 @@
           {
             "kind": "primitive",
             "type": "string"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "lightweightModel",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "primaryModel",
+                "type": 3,
+                "optional": false
+              }
+            ],
+            "indices": []
           },
           {
             "kind": "literal",
@@ -22843,7 +22864,7 @@
       ],
       "sources": [
         "packages/session/session-title/src/types.ts:20",
-        "packages/subagent/subagent/src/model-selection.ts:9"
+        "packages/subagent/subagent/src/model-selection.ts:10"
       ]
     },
     {
@@ -22919,7 +22940,7 @@
       "digest": "0bcfaf5566d271028429ac7b562cb59053c9d78b8ae14708c35fac835108d1b1",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:241"
+        "packages/experimental/agent-team/src/types.ts:244"
       ]
     },
     {
@@ -22945,13 +22966,6 @@
       "digest": "0c556c9b9f2a96238a6b9bbb99e748206cbff2ed6203041c9571f04ae5802f52",
       "names": [],
       "sources": []
-    },
-    {
-      "digest": "0d47a8f3d847243c4488e755ad4cab7a04ac5d4621b9c81865524cf3f4d8536f",
-      "names": [],
-      "sources": [
-        "packages/subagent/subagent/src/model-selection-state.ts:43"
-      ]
     },
     {
       "digest": "0e10d7c096b47e61defe372a5fc8bd37d835199410eac44367f95c45082498bd",
@@ -23327,7 +23341,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMessageSource"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:139"
+        "packages/experimental/agent-team/src/types.ts:140"
       ]
     },
     {
@@ -23493,7 +23507,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMessageSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:130"
+        "packages/experimental/agent-team/src/types.ts:131"
       ]
     },
     {
@@ -23541,6 +23555,11 @@
       "sources": [
         "packages/compaction/compaction/src/checkpoint.ts:22"
       ]
+    },
+    {
+      "digest": "3215a06d2dd6096f593b2a01f9ed1eeb304a17f6c55b05a081521555da87d18d",
+      "names": [],
+      "sources": []
     },
     {
       "digest": "326a9bfda27dda5882fb3cbe6e715df41dae2298fdae3d66437457268a665693",
@@ -23960,9 +23979,9 @@
         "packages/attachment/attachment/src/brand.ts:6",
         "packages/compaction/compaction/src/brand.ts:4",
         "packages/core/session/src/types.ts:21",
-        "packages/experimental/agent-team/src/types.ts:10",
-        "packages/experimental/agent-team/src/types.ts:22",
-        "packages/experimental/agent-team/src/types.ts:34",
+        "packages/experimental/agent-team/src/types.ts:11",
+        "packages/experimental/agent-team/src/types.ts:23",
+        "packages/experimental/agent-team/src/types.ts:35",
         "packages/experimental/paired-client/src/types.ts:6",
         "packages/experimental/webhook/src/brand.ts:12",
         "packages/experimental/webhook/src/brand.ts:6",
@@ -24060,7 +24079,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamTaskSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:76"
+        "packages/experimental/agent-team/src/types.ts:77"
       ]
     },
     {
@@ -24149,7 +24168,7 @@
       "digest": "57b03925bbeb21208605fae4d54d512c1481ec5ec1ef8c68de259fb5f5bb1c95",
       "names": [],
       "sources": [
-        "packages/client/ui-conversation/src/index.ts:20"
+        "packages/client/ui-conversation/src/index.ts:21"
       ]
     },
     {
@@ -24356,7 +24375,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMemberSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:49"
+        "packages/experimental/agent-team/src/types.ts:50"
       ]
     },
     {
@@ -24944,6 +24963,13 @@
       "sources": []
     },
     {
+      "digest": "8ba60eb59f7deefa8b51208e003b975f16fb7638cfb30440ea9aaee3effbcd9d",
+      "names": [],
+      "sources": [
+        "packages/subagent/subagent/src/model-selection-state.ts:46"
+      ]
+    },
+    {
       "digest": "8bb8c3751a6ce64b61aba1ec7ae798c00a5803c4d868a0430873216c6569ed52",
       "names": [],
       "sources": [
@@ -25296,13 +25322,8 @@
       "digest": "a40d12070f6f4a124f32fb3cc86e7857554702e32f0eda3080a25c4b9ac9b18c",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:237"
+        "packages/experimental/agent-team/src/types.ts:240"
       ]
-    },
-    {
-      "digest": "a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc",
-      "names": [],
-      "sources": []
     },
     {
       "digest": "a6b41f5bede8094d7bf635be5d69b1bd7a25e006ca9cf9415bceb9322f1a7feb",
@@ -25506,6 +25527,15 @@
       "sources": []
     },
     {
+      "digest": "afc33c5b7b05fe65fec5090d26877a4bc15060affce1d793dbe3354384b886b8",
+      "names": [
+        "packages/subagent/subagent/src/smart-routing.ts#SmartSubagentRoutingPolicy"
+      ],
+      "sources": [
+        "packages/subagent/subagent/src/smart-routing.ts:26"
+      ]
+    },
+    {
       "digest": "aff60ef947c18b012644852bdd0d5bfe72065e061dd563787c76c646b4a10f6b",
       "names": [],
       "sources": []
@@ -25547,7 +25577,7 @@
       "digest": "b1ebd5cda47d90d980bb05bffc3f970c51537b9aff15b3bc3d639811727741b1",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:235"
+        "packages/experimental/agent-team/src/types.ts:238"
       ]
     },
     {
@@ -25576,7 +25606,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamTaskStatus"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:73"
+        "packages/experimental/agent-team/src/types.ts:74"
       ]
     },
     {
@@ -26145,7 +26175,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMemberPhase"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:46"
+        "packages/experimental/agent-team/src/types.ts:47"
       ]
     },
     {
@@ -26293,7 +26323,7 @@
       "digest": "ea08ec1df0c33108fd03345b9af199cf04dea450aa045d3c683f216311403403",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:239"
+        "packages/experimental/agent-team/src/types.ts:242"
       ]
     },
     {

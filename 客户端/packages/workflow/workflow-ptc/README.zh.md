@@ -48,6 +48,8 @@ kind: "package-reference"
 
 Node PTC 提供方的 `maxPendingCalls` 也限制工作流并发：子 agent 启动、结果等待与资源释放会占用这些名额。进度批次至多再占用一个名额。设置 `maxConcurrentAgents` 时应预留余量。
 
+`agent(prompt, opts)` 接受成对可选的 `taskKind` 与 `taskComplexity`。类别为 `implementation`、`execution`、`planning`、`judgment`、`selection`、`extraction`，难度为 `simple`、`standard`、`complex`。引擎在脚本与 Host 回调处校验两个字段，再向子代理 runtime 传递 `task: { kind, complexity }`。宿主启用智能路由时，按独立任务的实际工作与难度分类，不额外调用模型。实现、核心执行、复杂规划及混合或不确定工作使用主力模型；简单判断、选择、提取可使用轻量模型。智能路由只为受支持的本地 fresh 提供方选择模型；fork 与外部提供方保留已配置的模型。
+
 ### 结果与失败
 
 脚本支持顶层 `await`；`meta` 和 `args` 作为 JSON 数据传入。每次 `agent()` 调用都会在本次运行的固定父 agent 下启动受管理的 subagent Activation，并等待其文本或结构化结果。工作流记录自己的成员并收集其结果，不向父级子代理目录添加条目，也不向父模型发送子 agent 结算通知。最终的无损 JSON 返回值成为运行结果；普通子 agent 失败使 `agent()` 以 `null` 兑现。

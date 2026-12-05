@@ -20,6 +20,9 @@ export type SubagentSettingsLocaleKey =
   | 'subagentModelSelectionPartial' | 'subagentModelSelectionUnavailable'
   | 'subagentModelSelectionUnavailableGroup' | 'subagentModelSelectionEmpty'
   | 'subagentModelSelectionRequired' | 'subagentModelSelectionConflict' | 'subagentModelSelectionOff'
+  | 'subagentSmartRoutingToggle' | 'subagentSmartRoutingHint' | 'subagentSmartRoutingInactive'
+  | 'subagentSmartRoutingPrimary' | 'subagentSmartRoutingLightweight'
+  | 'subagentSmartRoutingChoose' | 'subagentSmartRoutingRequired'
 
 /** English copy. */
 export const en: Record<SubagentSettingsLocaleKey, string> = {
@@ -58,6 +61,13 @@ export const en: Record<SubagentSettingsLocaleKey, string> = {
   subagentModelSelectionRequired: 'Select at least one model before saving.',
   subagentModelSelectionConflict: 'Settings changed elsewhere. Discard your draft and try again.',
   subagentModelSelectionOff: 'Subagents use configured defaults or inherit the parent agent\'s model. Saved model choices are retained.',
+  subagentSmartRoutingToggle: 'Choose Subagent models automatically',
+  subagentSmartRoutingHint: 'Use the primary model for code, execution, and planning, and the lightweight model for simple judgment, selection, and extraction. Applies to local fresh Subagents, fresh teammates, experts, and workflows in new sessions; forks and external backends keep their existing model behavior.',
+  subagentSmartRoutingInactive: 'Turn on model authorization above to apply this policy. Smart model choices are retained.',
+  subagentSmartRoutingPrimary: 'Primary model',
+  subagentSmartRoutingLightweight: 'Lightweight model',
+  subagentSmartRoutingChoose: 'Choose an authorized model',
+  subagentSmartRoutingRequired: 'Choose an available model from the authorized models above.',
 }
 
 /** Simplified Chinese copy. */
@@ -97,6 +107,13 @@ export const zh: Record<SubagentSettingsLocaleKey, string> = {
   subagentModelSelectionRequired: '保存前请至少选择一个模型。',
   subagentModelSelectionConflict: '设置已在其他位置更新。请放弃修改后重试。',
   subagentModelSelectionOff: '关闭后，子智能体使用配置的默认模型或继承父 Agent 的模型；已选模型会保留。',
+  subagentSmartRoutingToggle: '智能选择子智能体模型',
+  subagentSmartRoutingHint: '代码、执行和规划使用主力模型，简单判断、筛选和信息提取使用轻量模型。仅影响新会话中的本地独立子智能体、全新队友、专家和工作流；Fork 和外部后端保持原模型行为',
+  subagentSmartRoutingInactive: '开启上方的模型授权后，此策略才会生效；智能模型配置会保留',
+  subagentSmartRoutingPrimary: '主力模型',
+  subagentSmartRoutingLightweight: '轻量模型',
+  subagentSmartRoutingChoose: '选择已授权的模型',
+  subagentSmartRoutingRequired: '请从上方授权模型中选择当前可用的模型',
 }
 
 /**

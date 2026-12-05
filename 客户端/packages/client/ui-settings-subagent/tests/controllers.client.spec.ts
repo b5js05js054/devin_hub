@@ -72,6 +72,207 @@ function deferred<T>() {
 }
 
 describe('SubagentModelSelectionCardController', () => {
+  it('defaults historical settings to smart routing off and stages its switch independently', () => {
+    const host = stubConfigForm<SubagentModelSelectionSettings>()
+    host.publish({
+      status: 'ready', writable: true, revision: 3,
+      value: { enabled: false, allowedModels: [] }, user: {},
+    })
+    const controller = new SubagentModelSelectionCardController(host.scope, modelsApi().ctx)
+    const face = controller.inject()
+    const state = () => face.hooks.subagentModelSelectionCard.getSnapshot()
+
+    expect(state()).toMatchObject({ smartRouting: { enabled: false }, dirty: false })
+    face.toggleSmartRouting()
+    expect(state()).toMatchObject({ enabled: false, smartRouting: { enabled: true }, dirty: true })
+    expect(host.mutate).not.toHaveBeenCalled()
+    face.discard()
+    expect(state()).toMatchObject({ enabled: false, smartRouting: { enabled: false }, dirty: false })
+    controller.dispose()
+  })
+
+  it('requires two authorized smart roles and saves them atomically with authorization', async () => {
+    const host = stubConfigForm<SubagentModelSelectionSettings>()
+    acceptWrites(host)
+    host.publish({
+      status: 'ready', writable: true, revision: 7,
+      value: { enabled: true, allowedModels: [{ provider: 'alpha', model: 'deep' }] }, user: {},
+    })
+    const controller = new SubagentModelSelectionCardController(host.scope, modelsApi({
+      groups: [{ id: 'alpha', name: 'Alpha', models: [
+        { id: 'deep', name: 'Deep' }, { id: 'fast', name: 'Fast' }, { id: 'other', name: 'Other' },
+      ] }],
+    }).ctx)
+    const face = controller.inject()
+    const state = () => face.hooks.subagentModelSelectionCard.getSnapshot()
+    await vi.waitFor(() => { expect(state().catalogStatus).toBe('ready') })
+    face.toggleSmartRouting()
+    expect(state().invalid).toBe(true)
+    face.save()
+    expect(host.mutate).not.toHaveBeenCalled()
+    face.selectSmartModel('primaryModel', 'alpha\0other')
+    expect(state().smartRouting.primaryModel).toBeUndefined()
+    face.selectSmartModel('primaryModel', 'alpha\0deep')
+    face.save()
+    expect(host.mutate).not.toHaveBeenCalled()
+    face.toggleModel('alpha\0fast')
+    face.selectSmartModel('lightweightModel', 'alpha\0fast')
+    expect(state().invalid).toBe(false)
+    face.save()
+    await vi.waitFor(() => { expect(state().saving).toBe(false) })
+    expect(host.mutate).toHaveBeenCalledWith([
+      { op: 'set', path: ['enabled'], value: true },
+      { op: 'set', path: ['allowedModels'], value: [
+        { provider: 'alpha', model: 'deep' }, { provider: 'alpha', model: 'fast' },
+      ] },
+      { op: 'set', path: ['smartRouting'], value: {
+        enabled: true,
+        primaryModel: { provider: 'alpha', model: 'deep' },
+        lightweightModel: { provider: 'alpha', model: 'fast' },
+      } },
+    ], 7)
+    expect(state()).toMatchObject({ dirty: false, failed: false })
+    controller.dispose()
+  })
+
+  it('keeps smart-only role edits dirty until every field lands on the Host', async () => {
+    const host = stubConfigForm<SubagentModelSelectionSettings>()
+    host.publish({
+      status: 'ready', writable: true, revision: 7,
+      value: { enabled: true, allowedModels: [
+        { provider: 'alpha', model: 'deep' }, { provider: 'alpha', model: 'fast' },
+      ], smartRouting: { enabled: true,
+        primaryModel: { provider: 'alpha', model: 'deep' }, lightweightModel: { provider: 'alpha', model: 'fast' },
+      } }, user: {},
+    })
+    const controller = new SubagentModelSelectionCardController(host.scope, modelsApi({
+      groups: [{ id: 'alpha', name: 'Alpha', models: [{ id: 'deep', name: 'Deep' }, { id: 'fast', name: 'Fast' }] }],
+    }).ctx)
+    const face = controller.inject()
+    const state = () => face.hooks.subagentModelSelectionCard.getSnapshot()
+    await vi.waitFor(() => { expect(state().catalogStatus).toBe('ready') })
+    face.selectSmartModel('primaryModel', 'alpha\0fast')
+    expect(state().dirty).toBe(true)
+    host.mutate.mockResolvedValueOnce(true)
+    face.save()
+    await vi.waitFor(() => { expect(state().saving).toBe(false) })
+    expect(state()).toMatchObject({ dirty: true, failed: true, smartRouting: { primaryModel: { model: 'fast' } } })
+    acceptWrites(host)
+    face.save()
+    await vi.waitFor(() => { expect(state().saving).toBe(false) })
+    expect(host.scope.getSnapshot().value?.smartRouting?.primaryModel).toEqual({ provider: 'alpha', model: 'fast' })
+    expect(state()).toMatchObject({ dirty: false, failed: false })
+    controller.dispose()
+  })
+
+  it('preserves smart roles when authorization is disabled and invalidates a removed role', async () => {
+    const host = stubConfigForm<SubagentModelSelectionSettings>()
+    acceptWrites(host)
+    const smartRouting = { enabled: true, primaryModel: { provider: 'alpha', model: 'deep' },
+      lightweightModel: { provider: 'alpha', model: 'fast' } }
+    host.publish({
+      status: 'ready', writable: true, revision: 4,
+      value: { enabled: true, allowedModels: [smartRouting.primaryModel, smartRouting.lightweightModel], smartRouting }, user: {},
+    })
+    const controller = new SubagentModelSelectionCardController(host.scope, modelsApi({
+      groups: [{ id: 'alpha', name: 'Alpha', models: [{ id: 'deep', name: 'Deep' }, { id: 'fast', name: 'Fast' }] }],
+    }).ctx)
+    const face = controller.inject()
+    const state = () => face.hooks.subagentModelSelectionCard.getSnapshot()
+    await vi.waitFor(() => { expect(state().catalogStatus).toBe('ready') })
+    face.toggleModel('alpha\0fast')
+    expect(state()).toMatchObject({ invalid: true, smartRoutingInvalid: { lightweightModel: true } })
+    face.save()
+    expect(host.mutate).not.toHaveBeenCalled()
+    face.toggleEnabled()
+    expect(state()).toMatchObject({ invalid: false, enabled: false, smartRouting })
+    face.save()
+    await vi.waitFor(() => { expect(state().saving).toBe(false) })
+    expect(host.mutate).toHaveBeenCalledWith([
+      { op: 'set', path: ['enabled'], value: false },
+      { op: 'set', path: ['allowedModels'], value: [smartRouting.primaryModel] },
+      { op: 'set', path: ['smartRouting'], value: smartRouting },
+    ], 4)
+    face.toggleEnabled()
+    expect(state().invalid).toBe(true)
+    face.toggleSmartRouting()
+    expect(state()).toMatchObject({ invalid: false, smartRouting: { enabled: false } })
+    face.save()
+    await vi.waitFor(() => { expect(state().saving).toBe(false) })
+    expect(host.scope.getSnapshot().value?.smartRouting).toEqual({ ...smartRouting, enabled: false })
+    controller.dispose()
+  })
+
+  it('fences smart drafts on revision conflicts, settles matching updates and clears them on reconnect', async () => {
+    const host = stubConfigForm<SubagentModelSelectionSettings>()
+    const routes = [{ provider: 'alpha', model: 'deep' }, { provider: 'alpha', model: 'fast' }]
+    const smartRouting = { enabled: true, primaryModel: routes[0]!, lightweightModel: routes[1]! }
+    host.publish({
+      status: 'ready', writable: true, revision: 4,
+      value: { enabled: true, allowedModels: routes, smartRouting }, user: {},
+    })
+    const controller = new SubagentModelSelectionCardController(host.scope, modelsApi({
+      groups: [{ id: 'alpha', name: 'Alpha', models: [{ id: 'deep', name: 'Deep' }, { id: 'fast', name: 'Fast' }] }],
+    }).ctx)
+    const face = controller.inject()
+    const state = () => face.hooks.subagentModelSelectionCard.getSnapshot()
+    await vi.waitFor(() => { expect(state().catalogStatus).toBe('ready') })
+    face.selectSmartModel('primaryModel', 'alpha\0fast')
+    host.publish({ revision: 5, value: { enabled: true, allowedModels: routes, smartRouting } })
+    expect(state()).toMatchObject({ dirty: true, conflicted: true, smartRouting: { primaryModel: routes[1] } })
+    face.save()
+    expect(host.mutate).not.toHaveBeenCalled()
+    face.discard()
+    expect(state()).toMatchObject({ dirty: false, conflicted: false, smartRouting })
+    face.selectSmartModel('primaryModel', 'alpha\0fast')
+    host.publish({ revision: 6, value: { enabled: true, allowedModels: routes,
+      smartRouting: { ...smartRouting, primaryModel: routes[1]! } } })
+    expect(state()).toMatchObject({ dirty: false, conflicted: false })
+    face.selectSmartModel('primaryModel', 'alpha\0deep')
+    controller.resetConnection()
+    expect(state()).toMatchObject({ dirty: false, smartRouting: { primaryModel: routes[1] } })
+    controller.dispose()
+  })
+
+  it('blocks smart role edits while inactive, unavailable, loading, read-only, saving or disposed', async () => {
+    const host = stubConfigForm<SubagentModelSelectionSettings>()
+    host.publish({ status: 'ready', writable: true, revision: 3,
+      value: { enabled: false, allowedModels: [{ provider: 'alpha', model: 'deep' }], smartRouting: { enabled: true } }, user: {} })
+    const controller = new SubagentModelSelectionCardController(host.scope, modelsApi({
+      groups: [{ id: 'alpha', name: 'Alpha', models: [{ id: 'deep', name: 'Deep' }] }],
+    }).ctx)
+    const face = controller.inject()
+    const state = () => face.hooks.subagentModelSelectionCard.getSnapshot()
+    face.selectSmartModel('primaryModel', 'alpha\0deep')
+    expect(state().dirty).toBe(false)
+    face.toggleEnabled()
+    face.selectSmartModel('primaryModel', 'alpha\0deep')
+    expect(state().smartRouting.primaryModel).toBeUndefined()
+    await vi.waitFor(() => { expect(state().catalogStatus).toBe('ready') })
+    host.publish({ writable: false })
+    face.toggleSmartRouting()
+    face.selectSmartModel('primaryModel', 'alpha\0deep')
+    expect(state().smartRouting).toEqual({ enabled: true })
+    host.publish({ writable: true })
+    face.selectSmartModel('primaryModel', 'missing')
+    expect(state().smartRouting.primaryModel).toBeUndefined()
+    face.selectSmartModel('primaryModel', 'alpha\0deep')
+    face.selectSmartModel('lightweightModel', 'alpha\0deep')
+    const pending = deferred<boolean>()
+    host.mutate.mockImplementationOnce(() => pending.promise)
+    face.save()
+    const saved = state().smartRouting
+    face.toggleSmartRouting()
+    face.selectSmartModel('primaryModel', 'alpha\0deep')
+    expect(state().smartRouting).toEqual(saved)
+    pending.resolve(false)
+    await vi.waitFor(() => { expect(state().saving).toBe(false) })
+    controller.dispose()
+    face.toggleSmartRouting()
+    face.selectSmartModel('primaryModel', 'alpha\0deep')
+    expect(state().smartRouting).toEqual(saved)
+  })
+
   it('joins stored routes with the live catalog without dropping unavailable choices', () => {
     const candidates = subagentModelCandidates(
       [{ id: 'alpha', name: 'Alpha API', models: [{ id: 'fast', name: 'Fast' }] }],

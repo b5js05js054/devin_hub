@@ -20,6 +20,7 @@ import {
   subagentModelSelectionPolicy,
   subagentModelSelectionProjectionDefinition,
 } from '../src/model-selection-state.ts'
+import { subagentSmartRoutingPolicy } from '@deepseek-ai/dsh-subagent/internal'
 import { callSubagent, text } from './harness.ts'
 
 const ALLOWED_MODELS = [{ provider: 'alpha', model: 'fast-model' }]
@@ -322,6 +323,37 @@ describe('SubagentModelSelectionConfig', () => {
     await vi.waitFor(() => { expect(selectable(ctx, handle.agent)).toBe(true) })
 
     await handle.dispose()
+    await ctx.fiber.dispose()
+  })
+
+  it('restores captured smart roles without upgrading old policies or resampling live settings', async () => {
+    const ctx = await boot()
+    const primaryModel = ALLOWED_MODELS[0]!
+    const lightweightModel = { provider: 'alpha', model: 'light-model' }
+    const allowedModels = [primaryModel, lightweightModel]
+    const smartRouting = { primaryModel, lightweightModel }
+    await selectionConfigs.get(ctx)!.update({
+      enabled: true, allowedModels, smartRouting: { enabled: true, ...smartRouting },
+    })
+    const parent = await createAgent(ctx, 'smart-root')
+    expect(subagentSmartRoutingPolicy(ctx.sessionProjections, parent.session)).toEqual(smartRouting)
+    const recorded = parent.session.snapshotEvents()
+    expect(recorded.find(event => event.type === 'subagent/model-selection-policy')?.data).toEqual({ allowedModels, smartRouting })
+    await selectionConfigs.get(ctx)!.update({ enabled: false })
+    const child = await createAgent(ctx, 'smart-child', { meta: { parentSession: parent.id, origin: 'subagent' } })
+    expect(subagentSmartRoutingPolicy(ctx.sessionProjections, child.session)).toEqual(smartRouting)
+    const restored = await createAgent(ctx, 'smart-restored', { seed: recorded })
+    expect(subagentSmartRoutingPolicy(ctx.sessionProjections, restored.session)).toEqual(smartRouting)
+    expect(subagentModelSelectionPolicy(ctx.sessionProjections, restored.session)).toEqual(allowedModels)
+    await selectionConfigs.get(ctx)!.update({ enabled: true })
+    const legacy = Session.create(SessionId('legacy-model-policy'))
+    legacy.append('subagent/model-selection-policy', { allowedModels })
+    const oldPolicy = await createAgent(ctx, 'legacy-restored', { seed: legacy.snapshotEvents() })
+    expect(subagentModelSelectionPolicy(ctx.sessionProjections, oldPolicy.session)).toEqual(allowedModels)
+    expect(subagentSmartRoutingPolicy(ctx.sessionProjections, oldPolicy.session)).toBeUndefined()
+    const historical = await createAgent(ctx, 'historical-empty', { seed: [] })
+    expect(subagentModelSelectionPolicy(ctx.sessionProjections, historical.session)).toBeUndefined()
+    expect(subagentSmartRoutingPolicy(ctx.sessionProjections, historical.session)).toBeUndefined()
     await ctx.fiber.dispose()
   })
 

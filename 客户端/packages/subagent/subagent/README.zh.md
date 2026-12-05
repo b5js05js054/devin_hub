@@ -78,6 +78,12 @@ sharedBudget:
 
 宿主调用方可以在选择后端前读取 `ctx.subagents.getCapabilities(provider)`，并在启动子级时通过 `request.requiredCapabilities` 校验所选后端。参见[子代理能力声明](../../../docs/subsystems/subagent.zh.md)。
 
+### 子级选项策略
+
+宿主可以通过 parent 作用域的 `subagent/resolve-options` waterfall（瀑布式事件）解析子级选项，解析发生在子级准备或外部启动之前。本地派发先捕获继承选项和委派权限，并解析目录。listener 必须调用 `next()` 并返回有效选项；默认处理返回已捕获的本地选项，或调用方的外部选项。服务在派发前校验确切在线 parent，解析后再次检查 parent 身份、后端身份、取消状态和选项支持情况。失败会在创建子级前拒绝启动。
+
+普通委派、Team 成员、专家和工作流共用这一入口。可选 `request.task` 为宿主策略标注委派工作类型；[子系统参考](../../../docs/subsystems/subagent.zh.md#task-classification-and-model-policy)定义其取值。[智能路由设置](../tool-subagent/README.zh.md#smart-model-routing)为全新本地子级选择已授权模型；fork 与外部后端保留原有路由。
+
 ### 子级 preset
 
 进程内 spawn 接受独立的 `agentPreset`；fork 与外部后端拒绝此选项。省略选择时，本地子级加入父方当前的 preset 代际。显式 id 挂载当前可用代际，即使该 id 与父方相同。通过 [`dsh-tool-subagent`](../tool-subagent/README.zh.md#selecting-a-child-preset) 配置模型可选项，并在 [preset 组装](../../preset/agent-preset-registry/README.zh.md)中配置 persona 与工具。冷恢复保留历史子级 descriptor 记录的 persona 和工具限制。
@@ -126,7 +132,8 @@ agent 编写的后续消息携带 `agent-message` relay 来源，标明实际发
 | [`src/continuation-messages.ts`](src/continuation-messages.ts) | 相邻 Agent 消息、返回指引与结算通知 |
 | [`src/internal.ts`](src/internal.ts) | 内部宿主适配器、相邻 Agent 工具标记与共享委派选择导出 |
 | [`src/model-selection.ts`](src/model-selection.ts) | 精确路由白名单、选项合并与实时路由预检 |
-| [`src/model-selection-state.ts`](src/model-selection-state.ts) | 委派消费者共享的持久策略事件与 Host 专用 projection |
+| [`src/model-selection-state.ts`](src/model-selection-state.ts) | 委派消费者共享的持久路由授权与智能路由投影 |
+| [`src/smart-routing.ts`](src/smart-routing.ts) | 共享任务分类、角色设置与规划指引 |
 | [`src/preset-selection.ts`](src/preset-selection.ts) | 共享的 preset 配置引用与模型选择白名单执行 |
 | [`src/model-discovery.ts`](src/model-discovery.ts) | 按 ToolRuntime realm 与确切 scope 管理发现引用生命周期的 runtime owner |
 | [`src/list-models.ts`](src/list-models.ts) | 模型发现定义与按白名单过滤的目录输出 |

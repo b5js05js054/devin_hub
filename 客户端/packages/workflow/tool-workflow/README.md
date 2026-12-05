@@ -33,6 +33,10 @@ The model submits three parameters plus one flag: `meta` (required identity data
 
 A foreground success returns the envelope `{ kind: 'foreground', runId, agentsStarted, result }`, rendered to the model as `workflow "<name>" completed (<count> agent<optional-s>).` followed by `Return value:` and the pretty-printed JSON. A workflow that cannot start — a script parse or meta validation failure — returns an error the model can correct from. Cancellation and execution failures return `Error: workflow run was cancelled` or `Error: workflow run failed: <error>`; partial output is never reported as success.
 
+### Classifying delegated tasks
+
+Script calls to `agent(prompt, opts?)` accept paired `taskKind` and `taskComplexity` fields. Use kinds `implementation`, `execution`, `planning`, `judgment`, `selection`, or `extraction`, and complexities `simple`, `standard`, or `complex`. With [smart model routing](../../subagent/tool-subagent/README.md#smart-model-routing) enabled for the Session, the Host selects an authorized model and its supported reasoning effort for fresh local children, overriding route options. Fork and external children retain their configured routes. Split mixed work into focused calls; an omitted classification conservatively selects complex primary work.
+
 ### What to expect during a run
 
 While the script runs, the parent turn waits: the tool starts the run, awaits its result, and always disposes it, so the script and its children reach quiescence on every path — including cancellation, which is bridged from the parent step's abort signal. The model sees one final outcome, never intermediate child messages; the children's own work stays out of the parent conversation.

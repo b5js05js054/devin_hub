@@ -319,6 +319,7 @@ export class TeamRoster {
         request: {
           prompt: request.prompt,
           parent: root,
+          ...request.task === undefined ? {} : { task: request.task },
           ...request.agentOptions === undefined ? {} : { agentOptions: request.agentOptions },
           ...request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset },
         },

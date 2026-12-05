@@ -2573,6 +2573,27 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
       "type": "string",
       "description": "Complete initial task for the teammate."
     },
+    "task_kind": {
+      "type": "string",
+      "description": "Delegated work category. Supply together with task_complexity. Code changes, core execution, and planning use the primary model; simple judgment, selection, and extraction can use the lightweight model.",
+      "enum": [
+        "implementation",
+        "execution",
+        "planning",
+        "judgment",
+        "selection",
+        "extraction"
+      ]
+    },
+    "task_complexity": {
+      "type": "string",
+      "description": "Task difficulty: simple, standard, or complex. Supply together with task_kind. Complex tasks use the primary model; difficulty also selects a supported reasoning effort.",
+      "enum": [
+        "simple",
+        "standard",
+        "complex"
+      ]
+    },
     "context": {
       "type": "string",
       "description": "fresh starts without Lead history; fork inherits completed Lead turns and cannot select another preset. Defaults to fresh.",
@@ -2896,7 +2917,7 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 
 脚本函数体提供以下钩子：
 
-- `agent(prompt, opts?): Promise<any>`：运行一个 subagent 直至完成。不提供 `opts.schema` 时，解析为子级最终文本；提供 `opts.schema` 时，它必须是以对象为根、且**只能**使用 type/properties/required/additionalProperties/items/enum/const/oneOf 的 JSON Schema，此时解析为通过校验的对象。子级失败时解析为 `null`，可使用 `.filter(Boolean)` 过滤。其他选项包括 `label`（显示名称）、`phase`（进度组），以及相互独立的 `provider`／`model` LLM（大语言模型）目标覆盖项。
+- `agent(prompt, opts?): Promise<any>`：运行一个 subagent 直至完成。不提供 `opts.schema` 时，解析为子级最终文本；提供 `opts.schema` 时，它必须是以对象为根、且**只能**使用 type/properties/required/additionalProperties/items/enum/const/oneOf 的 JSON Schema，此时解析为通过校验的对象。子级失败时解析为 `null`，可使用 `.filter(Boolean)` 过滤。其他选项包括 `label`（显示名称）、`phase`（进度组）、相互独立的 `provider`／`model` LLM（大语言模型）目标覆盖项，以及用于智能模型路由的成对 `taskKind`／`taskComplexity`。按实际工作分类：类型为 implementation/execution/planning/judgment/selection/extraction，复杂度为 simple/standard/complex。启用时，宿主为全新本地子级选择已授权的模型和推理强度，覆盖路由选项；fork 和外部子级保留配置的模型。将混合工作拆为聚焦的调用，不要仅为分类另启一个模型。
 - `pipeline(items, ...stages): Promise<any[]>`：让每个条目分别经过各阶段，阶段之间**没有**屏障；多阶段工作优先使用它。每个阶段接收 `(prev, item, index)`。阶段异常会将该**条目**变为 `null`，并跳过它的剩余阶段。
 - `parallel(thunks): Promise<any[]>`：并发运行零参数函数并等待**全部**完成。它会形成屏障，仅当某个阶段确实需要汇总全部先前结果时使用。抛出异常的 thunk 解析为 `null`。
 - `phase(title)`：开始一个进度阶段；`log(message)`：说明进度；`args`：工具调用的 `args` 输入，原样提供。

@@ -23,6 +23,11 @@ export {
   requestedAgentOptions,
 } from './model-selection.ts'
 export type { AllowedModelRoute, DelegationModelRequest, ModelSelectionPolicy } from './model-selection.ts'
+export {
+  assertSmartSubagentRouting, SMART_SUBAGENT_ROUTING_GUIDANCE,
+  SmartSubagentRoutingSettingsSchema, SUBAGENT_TASK_PARAMETERS, subagentTaskFromRequest,
+} from './smart-routing.ts'
+export type { SmartSubagentRoutingPolicy, SmartSubagentRoutingSettings } from './smart-routing.ts'
 export { SubagentPresetSelection } from './preset-selection.ts'
 export type { PresetSelectionConfig, PresetSelectionRequest } from './preset-selection.ts'
 export {
@@ -30,6 +35,8 @@ export {
   recordSubagentModelSelection,
   subagentModelSelectionPolicy,
   subagentModelSelectionProjectionDefinition,
+  subagentSmartRoutingPolicy,
+  subagentSmartRoutingProjectionDefinition,
 } from './model-selection-state.ts'
 export type { SubagentModelSelectionPreference, SubagentModelSelectionSettings } from './model-selection-state.ts'
 export { registerListSubagentModels, SubagentModelDiscovery } from './model-discovery.ts'

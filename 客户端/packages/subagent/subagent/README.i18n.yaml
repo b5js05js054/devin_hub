@@ -32,6 +32,9 @@
 /deepseek-ai-dsh-subagent/use-this-package/local-and-external-children:
   en: 3fb9afc60129abd1
   zh: 44854804fd575207
+/deepseek-ai-dsh-subagent/use-this-package/child-option-policies:
+  en: f2adadeac22dcfb5
+  zh: a96eebe81accd0d2
 /deepseek-ai-dsh-subagent/use-this-package/child-presets:
   en: a740e5e9bdd661d9
   zh: 712a5458fc8b3615
@@ -51,8 +54,8 @@
   en: ed526b6f34a3d6bf
   zh: 47a90717b89d4c79
 /deepseek-ai-dsh-subagent/understand-the-implementation/source-map:
-  en: 4587b626ae4e4a83
-  zh: 430c8ba8416e77f5
+  en: e97167b714fbd406
+  zh: f8fbfa36efe26b5d
 /deepseek-ai-dsh-subagent/understand-the-implementation/provider-preparation-and-structured-output:
   en: f78c5e931f3a3676
   zh: 3c63f637dbaa8101
