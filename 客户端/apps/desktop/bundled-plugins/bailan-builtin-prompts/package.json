@@ -1,0 +1,53 @@
+{
+  "name": "bailan-builtin-prompts",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Model-specific Desktop presets with Infinite Gen 2 profile lookup and composer status.",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "locales",
+    "cordis.patch.yml",
+    "dsh.plugin.json",
+    "prompts/infinite-gen-2/LICENSE",
+    "prompts/gpt-instruct/LICENSE",
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "README.zh.md"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/schemastery": "*"
+  },
+  "dsh": {
+    "workflowPresets": {
+      "infinite-gen-2/infinite-gen-2.md": "../../resources/prompt-presets/deepseek.md",
+      "gpt-5.6-sol-v45/gpt-5.6-sol-unrestricted-v45.md": "../../resources/prompt-presets/gpt-5.6-sol.md",
+      "gpt-6-astra-v2-rc1/gpt-6-astra-v2-rc1.md": "../../resources/prompt-presets/gpt-6-astra.md",
+      "gpt-6.1-sol-v1-rc2/gpt-6.1-sol-v1-rc2.md": "../../resources/prompt-presets/gpt-6.1-sol.md"
+    },
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-ui-model-selection",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

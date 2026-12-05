@@ -581,9 +581,7 @@ async function throwGuardedCreateFailure(
  * inert as a mode on Windows but identifies replacement security semantics.
  * @param signal - cancellation checked before final publication.
  * @param internals - Test hook for pinning temp names and observing the staged file.
- * @param createIfAbsent - when provided, publish with a hard-link no-replace
- * primitive; a concurrent creator's file is preserved and this write is
- * rejected with `FS_NOT_OBSERVED` using the supplied display path.
+ * @param guard - with a version, recheck the destination after staging and before replacement. With only a display path, publish through a no-replace hard link.
  */
 export async function writeFileAtomic(
   absolutePath: string,
@@ -591,7 +589,7 @@ export async function writeFileAtomic(
   mode: number | undefined,
   signal: AbortSignal | undefined,
   internals: FsIoInternals = {},
-  createIfAbsent?: { displayPath: string },
+  guard?: { displayPath: string; version?: FsVersion },
 ): Promise<void> {
   throwIfAborted(signal, 'write')
   const directory = dirname(absolutePath)
@@ -629,20 +627,26 @@ export async function writeFileAtomic(
     await handle.close()
     handle = undefined
 
+    if (guard?.version !== undefined) {
+      const current = await probeNoFollow(absolutePath)
+      if (current?.type !== 'file' || current.version !== guard.version) {
+        throw new FsError(`cannot write "${guard.displayPath}": file changed since it was read`, 'FS_STALE_VERSION')
+      }
+    }
     throwIfAborted(signal, 'write')
-    if (createIfAbsent !== undefined) {
+    if (guard !== undefined && guard.version === undefined) {
       try {
         await linkFile(tempPath, absolutePath)
       } catch (error: unknown) {
-        await throwGuardedCreateFailure(error, absolutePath, createIfAbsent.displayPath, inspectPublicationTarget)
+        await throwGuardedCreateFailure(error, absolutePath, guard.displayPath, inspectPublicationTarget)
       }
     } else if (platform === 'win32' && mode !== undefined) {
       try {
         await replaceFile(absolutePath, tempPath)
       } catch (error: unknown) {
-        // If the observed target disappears during staging, the protected DACL
-        // already copied to the temp remains authoritative for recreation.
         if (!isENOENT(error)) throw error
+        if (guard?.version !== undefined) throw new FsError(`cannot write "${guard.displayPath}": file no longer exists`, 'FS_STALE_VERSION', { cause: error })
+        // An unconditional write may recreate the target with the DACL copied during staging.
         await rename(tempPath, absolutePath)
       }
     } else {

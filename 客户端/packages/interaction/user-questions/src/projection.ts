@@ -1,5 +1,6 @@
 /** Fold of `ask_user_question` tool events into the answerable question set, and its Session projection. */
 import { z } from 'zod'
+import { recordedQuestionBatch } from './question-input.ts'
 import { SessionLogOffset, TOOL_OUTCOME_UNKNOWN } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionLogOffset as SessionLogOffsetType } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
@@ -48,9 +49,7 @@ const toolQuestionSchema = z.object({
   multi_select: z.boolean().optional(),
 }).loose()
 
-const toolArgumentsSchema = z.object({
-  questions: z.array(toolQuestionSchema).min(1),
-}).loose()
+const toolQuestionsSchema = z.array(toolQuestionSchema)
 
 const optionSchema = z.object({
   label: z.string(),
@@ -143,10 +142,10 @@ export function questionsOf(argumentsText: string): readonly AskUserQuestionItem
     void error
     return null
   }
-  const result = toolArgumentsSchema.safeParse(parsed)
+  const result = toolQuestionsSchema.safeParse(recordedQuestionBatch(parsed))
   if (!result.success) return null
   const questions: AskUserQuestionItem[] = []
-  for (const question of result.data.questions) {
+  for (const question of result.data) {
     const multiSelect = question.multi_select ?? question.multiSelect
     if (multiSelect !== undefined && typeof multiSelect !== 'boolean') return null
     questions.push({
@@ -333,7 +332,7 @@ export const userQuestionProjectionDefinition = {
     return fold === state ? state : { ...state, ...fold }
   },
   wire: { viewSchema: projectionViewSchema, view: state => state.questions },
-  stateVersion: 3,
+  stateVersion: 4,
 } satisfies ProjectionDefinition<'userQuestions', UserQuestionProjectionState>
 
 declare module '@deepseek-ai/dsh-session-projection/types' {

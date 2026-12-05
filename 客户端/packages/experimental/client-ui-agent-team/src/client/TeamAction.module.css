@@ -238,8 +238,18 @@
   gap: 7px;
 }
 
-/* Empty task board: a plain description in place of the section heading,
-   flush with the body's bottom padding. */
+.jobList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.jobList .taskState {
+  flex-shrink: 0;
+}
+
+/* Supporting copy shares the section heading's leading inset. */
 .emptyNotice {
   margin: 16px 0 0 4px;
   color: var(--dsw-alias-label-tertiary);

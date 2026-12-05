@@ -1,0 +1,12 @@
+.panel { display: grid; gap: .8rem; min-width: 0; justify-items: start; color: var(--dsw-alias-label-primary); }
+.panel p, .panel h3 { margin: 0; }
+.panel h3 { font-size: 1rem; }
+.panel label, .panel section { display: grid; gap: .4rem; width: 100%; }
+.panel input[readonly] { box-sizing: border-box; width: 100%; padding: .5rem; font: inherit; color: inherit; background: var(--dsw-alias-bg-layer-1); border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-sm); }
+.panel fieldset { box-sizing: border-box; border: 0; margin: 0; padding: 0; width: 100%; }
+.panel small { color: var(--dsw-alias-label-secondary); }
+.panel .toggle { display: flex; align-items: center; min-height: 44px; gap: .7rem; cursor: pointer; border-block-start: 1px solid var(--dsw-alias-border-l3); }
+.panel :focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
+.code { letter-spacing: .1em; font-variant-numeric: tabular-nums; }
+.submission { max-height: 9rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: .4rem; }

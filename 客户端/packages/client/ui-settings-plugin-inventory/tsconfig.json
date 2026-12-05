@@ -8,6 +8,8 @@
     "src"
   ],
   "references": [
+    { "path": "../../host/plugin-inventory" },
+    { "path": "../ui-session" },
     {
       "path": "../../util/package-manifest"
     },

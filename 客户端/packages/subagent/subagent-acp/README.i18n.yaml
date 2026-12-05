@@ -9,8 +9,8 @@
   en: 552b89c7ea49f58f
   zh: 30ae54c119cb58b9
 /deepseek-ai-dsh-subagent-acp/summary:
-  en: 39559d1c5892fed9
-  zh: efd0fc17460a0b14
+  en: 07a2bf97bc77bdc6
+  zh: bbdd793d8a213e72
 /deepseek-ai-dsh-subagent-acp/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -21,8 +21,11 @@
   en: d18adbe82d4a362d
   zh: 3b9c0cca1f67a587
 /deepseek-ai-dsh-subagent-acp/use-this-package/configuration:
-  en: 8d725f040ad14301
-  zh: 379664b42a38b3e5
+  en: 49c119d15e6a0d28
+  zh: 6a7864b35a1efaa9
+/deepseek-ai-dsh-subagent-acp/use-this-package/human-sessions-and-migration:
+  en: bb2d1d79c96fefcc
+  zh: 0de70f5b9f5d5871
 /deepseek-ai-dsh-subagent-acp/use-this-package/what-you-get:
   en: 0a809bd7b8cebddc
   zh: e2c1edf8f485e8f8
@@ -78,8 +81,8 @@
   en: f5d5f97a153f7c70
   zh: 3d6bc05b9eadfbc2
 /deepseek-ai-dsh-subagent-acp/known-limitations-and-deferred-work:
-  en: eb44a9bebc00b3f7
-  zh: 6e65866e85086207
+  en: 8b8539900b75fb63
+  zh: 31d6f207d928abee
 /deepseek-ai-dsh-subagent-acp/known-limitations-and-deferred-work/dev-note:
-  en: d8323b3200db6ac9
-  zh: f8a5273b887b9552
+  en: c855b7d46da2b00d
+  zh: e10a820f099bd737

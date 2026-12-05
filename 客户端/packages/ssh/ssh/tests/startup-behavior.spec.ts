@@ -131,6 +131,21 @@ function setup(options: {
     helloEntered: helloEntered.promise, releaseHello: () => { releaseHello.resolve(undefined) }, release: () => { released.resolve(null) } }
 }
 
+it('revokes a published workspace lifetime on transport loss before any subsequent RPC', async () => {
+  // This child and every filesystem/network operation in setup() are in-memory doubles.
+  const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+  try {
+    const { child, service } = setup()
+    await service.ready
+    const signal = service.disconnected
+    expect(signal).toBeInstanceOf(AbortSignal)
+    expect(signal.aborted).toBe(false)
+    child.emit('close', 1, null)
+    expect(signal.aborted).toBe(true)
+    await expect(service.request('echo', {}, z.unknown())).rejects.toThrow()
+  } finally { platform.mockRestore() }
+})
+
 describe.skipIf(process.platform === 'win32')('SSH connection startup', () => {
   it.each([
     { host: '-option' }, { host: 'alias; command' }, { launch: { kind: 'node-script', node: 'relative' } }, { helperHash: 'bad' },

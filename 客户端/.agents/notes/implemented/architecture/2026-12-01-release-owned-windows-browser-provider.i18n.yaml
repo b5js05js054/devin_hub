@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-01-release-owned-windows-browser-provider.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-01-release-owned-windows-browser-provider.md
+/agent-note-release-owned-windows-browser-provider:
+  en: 68ce50ede38fb85f
+  zh: 6d9973c1b51fdfb2
+/agent-note-release-owned-windows-browser-provider/problem:
+  en: 70eee83dc09b0d14
+  zh: 9319b115b883dd48
+/agent-note-release-owned-windows-browser-provider/decision:
+  en: 2a8228a8665039e5
+  zh: 6c57321ff0571fbd
+/agent-note-release-owned-windows-browser-provider/alternatives-considered:
+  en: 5bc6e8b7bc403d92
+  zh: 739bfca6f2daef4c
+/agent-note-release-owned-windows-browser-provider/consequences:
+  en: 715635dada5e0fcd
+  zh: e425c50417a7f36d

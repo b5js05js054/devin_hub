@@ -45,6 +45,8 @@ export type SessionListPhase = 'pending' | 'ready'
 export interface SessionSearchResultItem {
   sessionId: SessionId
   snippet: string
+  seq?: SessionSeq
+  role?: 'user' | 'assistant'
 }
 
 /** Immutable session-list snapshot for useSessionList. */
@@ -486,14 +488,15 @@ export class SessionManager {
   async search(
     query: string,
     signal: AbortSignal,
-  ): Promise<RemoteResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>> {
-    const result = await this.remote.session.search({ query }, signal)
+    filters?: Omit<import('../../types.ts').SessionSearchRequest, 'query'>,
+  ): Promise<RemoteResult<{ items: SessionSearchResultItem[]; hasMore: boolean; disabled?: boolean }>> {
+    const result = await this.remote.session.search({ query, ...filters }, signal)
     if (!result.ok) return result
     return {
       ok: true,
       value: {
+        ...result.value,
         items: [...result.value.items],
-        hasMore: result.value.hasMore,
       },
     }
   }

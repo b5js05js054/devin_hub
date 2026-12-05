@@ -121,7 +121,9 @@ function cwdSpellings(ctx: NormalizeContext): string[] {
   const macAliases = spellings
     .filter(spelling => spelling.startsWith('/') && !spelling.startsWith('/private/'))
     .map(spelling => `/private${spelling}`)
-  return [...new Set([...spellings, ...macAliases])]
+  // Runtime-context messages include the JSON-quoted workspace path inside their text.
+  const quoted = spellings.filter(path => path.includes('\\')).map(path => JSON.stringify(path).slice(1, -1))
+  return [...new Set([...spellings, ...macAliases, ...quoted])]
     .sort((left, right) => right.length - left.length)
 }
 
@@ -412,7 +414,7 @@ export function normalizeSessionLog(
       const data = record.data as Record<string, unknown>
       if ('durationMs' in data) data.durationMs = 0
     }
-    normalizeFeedbackClocks(record)
+    normalizeEventClocks(record)
     if ((record.type === 'job/registered' || record.type === 'job/settled')
       && record.data !== null && typeof record.data === 'object') {
       const data = record.data as Record<string, unknown>
@@ -604,14 +606,20 @@ export function scrubSessionSnapshot(rawLog: string): string {
     if (Object.hasOwn(record, 'sourceEventSeqs')) {
       record.sourceEventSeqs = decodeSeqRanges(record.sourceEventSeqs)
     }
-    normalizeFeedbackClocks(record)
+    normalizeEventClocks(record)
     return JSON.stringify(record)
   }).join('\n')
 }
 
-/** Normalize service-owned feedback clocks without touching user-authored payloads. */
-function normalizeFeedbackClocks(record: Record<string, unknown>): void {
-  if (record.type !== 'feedback/message-put' || record.data === null || typeof record.data !== 'object') return
+/** Stabilize clocks in service-owned event fields. */
+function normalizeEventClocks(record: Record<string, unknown>): void {
+  if (record.data === null || typeof record.data !== 'object') return
+  if (record.type === 'subagent/budget') {
+    const account = (record.data as { account?: unknown }).account
+    if (account !== null && typeof account === 'object' && 'startedAt' in account) account.startedAt = 0
+    return
+  }
+  if (record.type !== 'feedback/message-put') return
   const item = (record.data as { item?: unknown }).item
   if (item === null || typeof item !== 'object') return
   const clocks = item as Record<string, unknown>

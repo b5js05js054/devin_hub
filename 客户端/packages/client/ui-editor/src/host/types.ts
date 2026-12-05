@@ -1,5 +1,6 @@
 /** Browser-safe wire declarations for the independent read-only IDE Host services. */
 import type {} from '@deepseek-ai/dsh-typert-protocol'
+export type * from './language-edit/types.ts'
 
 /** One changed workspace path; status characters follow Git porcelain v1. */
 export interface IdeGitEntry {
@@ -29,6 +30,40 @@ export interface IdeGitDiff {
   /** Binary differences carry an empty patch; untracked files have an empty text patch. */
   readonly kind: 'text' | 'binary'
   readonly patch: string
+}
+
+/** Owner-selected input for a single Git review. Paths are literal and workspace-relative. */
+export type GitReviewRequest =
+  | { readonly kind: 'stage'; readonly paths: readonly string[] }
+  | { readonly kind: 'commit'; readonly paths: readonly string[]; readonly message: string }
+  | { readonly kind: 'create-branch'; readonly branch: string }
+  | { readonly kind: 'switch-branch'; readonly branch: string }
+
+/** Complete review of saved Git state. The Host retains the input behind a one-use id. */
+export interface GitReviewPreview {
+  readonly id: string
+  readonly operation: GitReviewRequest
+  readonly workspace: string
+  readonly branch: string
+  readonly head: string | null
+  readonly targetHead: string | null
+  readonly author: string | null
+  readonly paths: readonly string[]
+  readonly patch: string
+}
+
+/** Confirmed operation. A commit result includes the OID actually published. */
+export interface GitReviewReceipt {
+  readonly kind: GitReviewRequest['kind']
+  readonly commit: string | null
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    'ide-git/review-expired': {}
+    'ide-git/review-stale': {}
+    'ide-git/review-blocked': { readonly reason: string }
+  }
 }
 
 /** Saved-document cursor in zero-based UTF-16 coordinates, as in LSP. */

@@ -32,6 +32,8 @@ description: "在本地或 Windows／macOS Actions 中生成 Desktop 安装包�
 
 安装锁定依赖后，从仓库根目录运行本地命令。本地构建使用平台命令，已注册的自托管 runner 使用对应平台的 Actions。test/production 部署与 signed/unsigned 模式分别选择。任何 Windows 签名构建或共享 runner 使用前，先阅读 [Windows 签名与 runner 运维](../windows-signing/README.zh.md#trust-and-isolation)。安装与打包分开进行；[发布](../publishing/README.zh.md)还需要单独的显式操作。
 
+独立打包时，将 `DSH_DESKTOP_BUILD_ROOT` 设为绝对目录，并在运行成品冒烟测试时保留这个值。每个目标的运行时、安装器输入和成品都写在该目录下。下载文件使用共享的只读输入缓存。
+
 <a id="release-versions"></a>
 
 ## 发布版本

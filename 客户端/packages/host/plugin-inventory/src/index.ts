@@ -1,6 +1,8 @@
 /** Read-only projection of the current Cordis Loader plugin entries. */
 
 import type { Context, FiberState } from '@deepseek-ai/cordis'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { configurationStatus } from './configuration-status.ts'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 // Type-only: the optional agent-preset roster resolved through `ctx.get`.
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -10,6 +12,7 @@ import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from 'zod'
 import type {
   AgentPresetPluginGroup,
+  EffectiveConfigurationStatus,
   PluginEntryId,
   PluginFiberPhase,
   PluginInventoryEntry,
@@ -71,17 +74,29 @@ export class PluginInventoryGateway extends TypertRemoteService {
   async list(): Promise<PluginInventorySnapshot> {
     return readPluginInventory(this.ctx)
   }
+
+  /**
+   * Read selected model, tool registry and Loader state without activating a Session.
+   * @param sessionId - selected Session, or null for deployment defaults and global tools.
+   * @param signal - cancellation for the cold-safe Session projection read.
+   * @returns displayable facts and isolated unavailable sections.
+   */
+  @Remote({ name: 'status', resources: { session: (sessionId: SessionId | null) => sessionId ?? undefined } })
+  status(sessionId: SessionId | null, signal: AbortSignal): Promise<EffectiveConfigurationStatus> {
+    return configurationStatus(this.ctx, sessionId, signal, () => readPluginInventory(this.ctx, false))
+  }
 }
 
 export default PluginInventoryGateway
 
 /** Read current Loader entries and optional preset compositions.
  * @param ctx Context with the Loader service.
+ * @param describe Whether this read needs package display metadata.
  * @returns Current inventory with optional display metadata and no separate runtime cache.
  */
-export async function readPluginInventory(ctx: Context): Promise<PluginInventorySnapshot> {
+export async function readPluginInventory(ctx: Context, describe = true): Promise<PluginInventorySnapshot> {
   const entries: PluginInventoryEntry[] = []
-  const packages = ctx.get('pluginPackages')
+  const packages = describe ? ctx.get('pluginPackages') : undefined
   for (const entry of ctx.loader.entries()) {
     if (entry.options.group) continue
     const base = entry.parent.tree.ctx.baseUrl

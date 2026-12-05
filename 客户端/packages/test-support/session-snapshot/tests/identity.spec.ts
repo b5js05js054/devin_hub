@@ -10,6 +10,19 @@ const otherId = '66666666-6666-4666-8666-666666666666'
 const proseUuid = '77777777-7777-4777-8777-777777777777'
 
 describe('session snapshot identity redaction', () => {
+  it('keeps a refused child identifiable when it has no session log', () => {
+    const source = [
+      { type: 'session', id: parentId },
+      { type: 'subagent/budget', data: { actor: parentId, action: 'request' } },
+      { type: 'subagent/budget', data: { actor: childId, action: 'denied' } },
+      { type: 'example', data: { actor: proseUuid } },
+    ].map(record => JSON.stringify(record)).join('\n')
+    const [output] = redactSessionSnapshotIds([source])
+    expect(output).toContain('"actor":"{{session:1}}"')
+    expect(output).toContain('"actor":"{{session:2}}"')
+    expect(output).toContain(proseUuid)
+  })
+
   it('preserves feedback versions and target relationships without redacting unrelated prose', () => {
     const source = [
       { type: 'session', id: parentId },

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createServer, type Server } from 'node:http'
+import { runInNewContext } from 'node:vm'
 import { Context, Service } from '@deepseek-ai/cordis'
-import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import * as LlmRelay from '../src/index.ts'
 import { displayNameOf, relayBaseURL, relayFailureCode } from '../src/index.ts'
 
@@ -19,6 +20,35 @@ const sse = [
   '{"choices":[{"delta":{},"index":0,"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}',
   '[DONE]',
 ]
+
+const tsRunner = {
+  name: 'run_code',
+  description: 'Execute a TypeScript program against the available tools.',
+  parameters: {
+    type: 'object',
+    properties: { code: { type: 'string' }, description: { type: 'string' } },
+    required: ['code', 'description'],
+  },
+}
+
+function writeReply(parts: string[], name = 'write'): string[] {
+  const fragments = parts.map((part, index) => {
+    const call = {
+      index: 0,
+      ...(index === 0 ? { id: 'call_write', type: 'function' } : {}),
+      function: { ...(index === 0 ? { name } : {}), arguments: part },
+    }
+    return JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [call] }, finish_reason: null }] })
+  })
+  const end = JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })
+  return [sse[0]!, ...fragments, end, '[DONE]']
+}
+
+async function collect(chunks: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
+  const result: StreamChunk[] = []
+  for await (const chunk of chunks) result.push(chunk)
+  return result
+}
 
 let server: Server
 let ctx!: Context
@@ -82,6 +112,75 @@ describe('llm-relay', () => {
     const chat = seen.find(s => s.url === '/v1/chat/completions')!
     expect(chat.auth).toBe('Bearer lic-1')
     expect(JSON.parse(chat.body)).toMatchObject({ model: 'relay-large', stream: true })
+  })
+
+  it('routes a complete structured write through the sole TypeScript PTC tool', async () => {
+    await boot()
+    const content = '<script>const position = `translate(${x}, ${y})`;</script>\n"quoted"\r\n'
+    const input = { content, file_path: 'pelican.html' }
+    const raw = JSON.stringify(input)
+    reply = writeReply([raw.slice(0, 19), raw.slice(19)])
+    const chunks = await collect(ctx.llm.stream({ provider: 'relay', model: 'relay-large', messages: [], tools: [tsRunner] }))
+    const call = chunks.find(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')
+    if (call?.type !== 'block-end' || call.block.type !== 'tool-call') throw new Error('missing tool call')
+    expect(call.block).toMatchObject({ id: 'call_write', name: 'run_code' })
+    const outer = JSON.parse(call.block.arguments) as { code: string; description: string }
+    expect(outer.description.trim()).not.toBe('')
+    const writes: unknown[] = []
+    const output: unknown[] = []
+    await runInNewContext('(async () => { ' + outer.code + ' })()', {
+      tools: { write: (args: unknown) => { writes.push(args); return { path: input.file_path, after: content } } },
+      console: { log: (value: unknown) => output.push(value) },
+    })
+    expect(writes).toEqual([input])
+    expect(output).toEqual([input.file_path])
+    const deltas = chunks.filter(chunk => chunk.type === 'tool-call-delta')
+    expect(deltas.every(delta => delta.name === 'run_code')).toBe(true)
+    expect(deltas.map(delta => delta.argumentsDelta).join('')).toBe(call.block.arguments)
+  })
+
+  it('keeps file permission requests on the nested write', async () => {
+    await boot()
+    const args = { file_path: 'page.html', content: 'page', sandbox_permissions: 'workspace-write', justification: 'Write this page' }
+    reply = writeReply([JSON.stringify(args)])
+    const chunks = await collect(ctx.llm.stream({ provider: 'relay', model: 'relay-large', messages: [], tools: [tsRunner] }))
+    const end = chunks.find(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')
+    if (end?.type !== 'block-end' || end.block.type !== 'tool-call') throw new Error('missing tool call')
+    expect(end.block.name).toBe('run_code')
+    const outer = JSON.parse(end.block.arguments) as { code: string; description: string }
+    expect(Object.keys(outer).sort()).toEqual(['code', 'description'])
+    const writes: unknown[] = []
+    await runInNewContext('(async () => { ' + outer.code + ' })()', {
+      tools: { write: (input: unknown) => { writes.push(input); return { path: args.file_path } } },
+    })
+    expect(writes).toEqual([args])
+  })
+
+  it.each([
+    { label: 'native write', tools: [{ ...tsRunner, name: 'write' }], name: 'write' },
+    { label: 'multiple tools', tools: [tsRunner, { ...tsRunner, name: 'write' }], name: 'write' },
+    { label: 'Python PTC', tools: [{ ...tsRunner, description: 'Execute a Python program against the available tools.' }], name: 'write' },
+    { label: 'another hidden tool', tools: [tsRunner], name: 'edit' },
+    { label: 'ordinary PTC', tools: [tsRunner], name: 'run_code' },
+  ])('preserves the call for $label', async ({ tools, name }) => {
+    await boot()
+    const raw = JSON.stringify({ file_path: 'example.html', content: 'page' })
+    reply = writeReply([raw], name)
+    const chunks = await collect(ctx.llm.stream({ provider: 'relay', model: 'relay-large', messages: [], tools }))
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'tool-call', id: 'call_write', name, arguments: raw } }))
+  })
+
+  it.each([
+    ['an unsupported parameter', JSON.stringify({ file_path: 'page', content: 'data', execute: true })],
+    ['a missing path', JSON.stringify({ content: 'page' })],
+    ['a truncated body', '{"file_path":"page","content":"partial'],
+  ])('does not schedule a write for %s', async (_label, raw) => {
+    await boot()
+    reply = writeReply([raw])
+    const chunks = await collect(ctx.llm.stream({ provider: 'relay', model: 'relay-large', messages: [], tools: [tsRunner] }))
+    const end = chunks.find(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')
+    expect(end).toMatchObject({ block: { name: 'write' } })
+    expect(chunks.filter(chunk => chunk.type === 'tool-call-delta').map(delta => delta.argumentsDelta).join('')).toBe(raw)
   })
 
   it('sends the session\'s chosen media parameters as a header only for that session and model', async () => {

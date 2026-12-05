@@ -8,6 +8,7 @@
  */
 
 import type { LspProviderId } from './brand.ts'
+import type { LspEditRequest, LspEditResult } from './editor.ts'
 
 /**
  * Read-only queries routed by source file extension. Document outlines, diagnostics and workspace
@@ -145,6 +146,8 @@ export interface LspProvider {
    * @returns the normalized, closed-union result.
    */
   query(request: LspProviderQuery, signal?: AbortSignal): Promise<LspQueryResult>
+  /** Build candidates from current editor buffers when the provider supports editing. */
+  edit?(request: LspEditRequest, signal?: AbortSignal): Promise<LspEditResult>
 }
 
 /**
@@ -168,4 +171,10 @@ export interface LspService {
    * @returns the normalized, closed-union result.
    */
   query(request: LspQueryRequest, signal?: AbortSignal): Promise<LspQueryResult>
+  /** Route an IDE gesture and synchronize buffers owned by its provider.
+   * @param request - active path, working text and requested gesture.
+   * @param signal - optional cancellation.
+   * @returns complete, unapplied choices.
+   */
+  edit(request: LspEditRequest, signal?: AbortSignal): Promise<LspEditResult>
 }

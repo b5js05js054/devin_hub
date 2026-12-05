@@ -519,6 +519,13 @@ function walkSchemaExpr(
 ): { keys: string[]; composes: string[] } {
   const keys: string[] = []
   const composes: string[] = []
+  const fieldName = (name: ts.PropertyName): string => {
+    if (!ts.isComputedPropertyName(name)) return ts.isStringLiteral(name) ? name.text : name.getText(ctx.sf)
+    const expression = unwrapExpr(name.expression)
+    const value = ts.isIdentifier(expression) ? unwrapExpr(schemaAlias(world, ctx, expression.text).expr) : expression
+    if (ts.isStringLiteralLike(value)) return value.text
+    throw new Error(`${where}: computed schema field ${name.getText(ctx.sf)} requires a string literal or string constant.`)
+  }
   // Nested paths under one object property's VALUE expression: recurse through
   // chained refinements toward the base call, descending into object/array.
   const collectValuePaths = (value: ts.Expression, base: string): void => {
@@ -528,7 +535,7 @@ function walkSchemaExpr(
     if (method === 'object' && call.arguments[0] && ts.isObjectLiteralExpression(call.arguments[0])) {
       for (const prop of call.arguments[0].properties) {
         if (!ts.isPropertyAssignment(prop)) continue
-        const key = ts.isStringLiteral(prop.name) ? prop.name.text : prop.name.getText(ctx.sf)
+        const key = fieldName(prop.name)
         keys.push(`${base}.${key}`)
         collectValuePaths(prop.initializer, `${base}.${key}`)
       }
@@ -567,7 +574,7 @@ function walkSchemaExpr(
     if (method === 'object' && call.arguments[0] && ts.isObjectLiteralExpression(call.arguments[0])) {
       for (const prop of call.arguments[0].properties) {
         if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
-          const key = ts.isStringLiteral(prop.name) ? prop.name.text : prop.name.getText(ctx.sf)
+          const key = fieldName(prop.name)
           keys.push(key)
           if (ts.isPropertyAssignment(prop)) collectValuePaths(prop.initializer, key)
         } else {

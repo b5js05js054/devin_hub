@@ -1,0 +1,10 @@
+version: 1
+scenario: subagent-shared-budget
+profile: sdk
+composition: sdk-default
+recording: authored
+header:
+  class: sdk-shared-budget
+  pin: true
+replay:
+  override: true

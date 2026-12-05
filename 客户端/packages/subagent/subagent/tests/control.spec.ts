@@ -280,6 +280,11 @@ describe('subagent prompt Remote', () => {
         .rejects.toMatchObject({ code })
     }
 
+    delivery.mockRejectedValue(new SubagentError('The shared wall-time budget expired.', 'SHARED_BUDGET_TIME'))
+    await expect(subagents.prompt(promptRequest(), signal)).rejects.toMatchObject({
+      code: 'subagent/delivery-unavailable', message: 'SHARED_BUDGET_TIME: The shared wall-time budget expired.',
+    })
+
     delivery.mockRejectedValue(new Error('inbox exploded'))
     await expect(subagents.prompt(promptRequest(), signal))
       .rejects.toMatchObject({ code: 'gateway/internal', message: 'subagent prompt failed' })

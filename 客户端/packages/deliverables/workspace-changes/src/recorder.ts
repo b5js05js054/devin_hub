@@ -1,15 +1,17 @@
 /** Per-Session turn recorder: snapshots, captures around file-tool edits, the turn-end diff, and the records kept until disposal. */
+import { isUtf8 } from 'node:buffer'
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
-import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import type { FsInfo } from '@deepseek-ai/dsh-fs'
 import { captureFile, sameCapture, type Capture } from './capture.ts'
 import { compareText } from './compare.ts'
 import {
   blobText, diffTrees, gitlinkPaths, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob, type GitRunner, type GitWorkspace,
 } from './git.ts'
 import { canonicalPath, compareDisplay, displayPathOf, durablePathOf, isInside, isTemporaryPath, temporaryRoots, toPosix } from './paths.ts'
-import type { WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff } from './types.ts'
+import type { CheckpointFile, TurnCheckpoint, WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff } from './types.ts'
 
 /** Facts shared by every recorder of one plugin instance. */
 export interface RecorderEnvironment {
@@ -64,6 +66,8 @@ type FileSources =
 interface TurnRecord {
   summary: WorkspaceChangesSummary
   sources: FileSources[]
+  checkpoint: TurnCheckpoint
+  copies: ({ before: string; after: string } | undefined)[]
 }
 
 /** Everything one turn accumulates; a new turn gets a new object so queued work for an older turn keeps its own. */
@@ -73,6 +77,8 @@ interface TurnState {
   baseline: Baseline | null
   /** Content of each file-tool-mutated path before the turn's first mutation of it, by canonical absolute path. */
   readonly captures: Map<string, Capture>
+  /** Versions surrounding instrumented writes. A gap permanently disqualifies this before-image. */
+  readonly writes: Map<string, { first: string | undefined; last?: string; writer?: SessionId; gap: boolean; pending: boolean; stat: () => Promise<FsInfo | undefined> }>
   /** Increments on a file mutation intent or a settled tool result in the top-level turn. */
   revision: number
   /** Revision observed by the latest attempt, so turn end can pick up later edits. */
@@ -82,7 +88,7 @@ interface TurnState {
 }
 
 function freshState(turn: number): TurnState {
-  return { turn, baseline: null, captures: new Map(), revision: 0, attemptedRevision: 0, recordedAfterSeq: -1 }
+  return { turn, baseline: null, captures: new Map(), writes: new Map(), revision: 0, attemptedRevision: 0, recordedAfterSeq: -1 }
 }
 
 /** A listed file with the sources of its two sides. */
@@ -142,18 +148,31 @@ export class TurnRecorder {
    * tool runs; only the turn's first mutation of a path captures it. Await
    * {@link settled} afterwards so the tool cannot overtake the capture.
    * @param path - absolute process path of the filesystem provider's resolved mutation target.
+   * @param stat - read live provider identity and freshness for this target.
+   * @param writer - Session responsible for this mutation.
+   * @returns callback for the matching successful mutation observation.
    */
-  capture(path: string): void {
+  async capture(path: string, stat: () => Promise<FsInfo | undefined>, writer: SessionId): Promise<(version: string) => void> {
     const state = this.state
     state.revision++
-    void this.enqueue(async () => {
-      const paths = this.paths
-      if (paths === undefined) return
+    let observe = (_version: string): void => {}
+    await this.enqueue(async () => {
+      if (this.paths === undefined) return
       const absolute = await canonicalPath(path)
-      if (state.captures.has(absolute)) return
-      const capture = await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
-      if (capture !== undefined) state.captures.set(absolute, capture)
+      const current = await stat()
+      const previous = state.writes.get(absolute)
+      const write = previous ?? { first: current?.version, gap: false, pending: false, stat }
+      state.writes.set(absolute, write)
+      if (previous !== undefined && (previous.pending || previous.last !== current?.version)) write.gap = true
+      write.pending = true
+      if (!state.captures.has(absolute)) {
+        const capture = await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
+        if (capture !== undefined) state.captures.set(absolute, capture)
+        if ((await stat())?.version !== write.first) write.gap = true
+      }
+      observe = (version) => { write.pending = false; write.last = version; write.writer = writer }
     })
+    return observe
   }
 
   /**
@@ -198,6 +217,28 @@ export class TurnRecorder {
    */
   summary(seq: number): WorkspaceChangesSummary | undefined {
     return this.records.get(seq)?.summary
+  }
+
+  /** @returns the latest announced checkpoint of each retained turn. */
+  checkpoints(): readonly TurnCheckpoint[] {
+    const latest = new Map<number, TurnCheckpoint>()
+    for (const { checkpoint } of this.records.values()) latest.set(checkpoint.turn, checkpoint)
+    return [...latest.values()]
+  }
+
+  /** Read the original or final content retained for an observed file-tool mutation.
+   * @param seq - announcing event sequence.
+   * @param index - listed file index.
+   * @param signal - caller cancellation.
+   * @param side - original or final observed contents.
+   * @returns exact UTF-8 text, or undefined for unsupported entries.
+   */
+  async checkpointText(seq: number, index: number, signal: AbortSignal, side: 'before' | 'after' = 'before'): Promise<string | undefined> {
+    const copy = this.records.get(seq)?.copies[index]?.[side]
+    if (copy === undefined) return undefined
+    const bytes = await readFile(copy, { signal: AbortSignal.any([signal, this.lifetime.signal]) })
+    if (bytes.includes(0) || !isUtf8(bytes)) return undefined
+    return bytes.toString('utf8')
   }
 
   /**
@@ -336,7 +377,7 @@ export class TurnRecorder {
     for (const [absolute, before] of state.captures) {
       if (listed.has(absolute)) continue
       if (isInside(root, absolute)) {
-        if (comparison !== undefined && !comparison.uncovered.has(toPosix(relative(root, absolute)))) continue
+        if (comparison !== undefined && !comparison.uncovered.has(toPosix(relative(root, absolute))) && state.writes.get(absolute)?.last === undefined) continue
       } else if (isTemporaryPath(absolute, paths.temporaryRoots)) continue
       const after = await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
       if (after === undefined || sameCapture(before, after)) continue
@@ -345,9 +386,35 @@ export class TurnRecorder {
     const sorted = [...listed.values()].sort((a, b) => compareDisplay(a.file, b.file))
     // An empty list after an earlier in-turn record supersedes that record.
     if (sorted.length === 0 && state.recordedAfterSeq < 0) return
-    const event = this.session.append('workspace/changes', { turn: state.turn })
     const kept = sorted.slice(0, this.env.maxFiles)
+    const copies: TurnRecord['copies'] = []
+    const files: CheckpointFile[] = []
+    for (const { file } of kept) {
+      const absolute = resolve(paths.cwd, file.path)
+      const write = state.writes.get(absolute)
+      const before = state.captures.get(absolute)
+      const entry = { path: file.path }
+      if (!write || write.gap || write.pending || write.first === undefined || write.last === undefined
+          || write.writer === undefined || before?.kind !== 'file' || before.binary || file.binary || file.oversized) {
+        copies.push(undefined)
+        files.push(entry)
+        continue
+      }
+      const expected = write.last
+      const after = (await write.stat())?.version === expected
+        ? await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes) : undefined
+      if (after?.kind !== 'file' || after.binary || (await write.stat())?.version !== expected) {
+        copies.push(undefined)
+        files.push(entry)
+        continue
+      }
+      copies.push({ before: before.file, after: after.file })
+      files.push({ ...entry, beforeVersion: write.first, afterVersion: expected, writer: write.writer })
+    }
+    signal.throwIfAborted()
+    const event = this.session.append('workspace/changes', { turn: state.turn })
     this.records.set(event.seq, {
+      copies, checkpoint: { seq: event.seq, time: event.time, turn: state.turn, total: sorted.length, files },
       summary: {
         turn: state.turn,
         cwd: this.cwd,

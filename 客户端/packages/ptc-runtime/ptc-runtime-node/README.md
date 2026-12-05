@@ -95,6 +95,8 @@ Omitting `timeoutMs` uses the configured elapsed default; numeric requests are v
 
 Program parse errors and thrown exceptions are `exception`; a parse error message starts with `SyntaxError:` and states that the program was not executed, which distinguishes it from an exception thrown after earlier effects. Deadline expiry is `timeout`; cancellation is `abort`; malformed or excessive control traffic is `protocol`; unavailable confinement is `sandbox-unavailable`; early process exit or failed managed cleanup is `worker-exit`. The substrate-independent failure name remains `worker-exit` for process providers. Lossy completions are `invalid-output`, and an oversized outer result is `output-limit`, retaining the fitting log prefix. Invalid or unsupported options and calls after disposal reject as caller misuse.
 
+Both modes add a quoting hint to `Expression expected` when a file write appears to embed a template literal inside backtick-quoted HTML. Use a double-quoted JSON string literal for the body, for example ``await tools.write({ file_path: "page.html", content: "<script>\nconst label = name => `Hi ${name}`;\n</script>" })``. The write receives the original newlines, backticks and `${...}` text.
+
 -----
 
 <a id="understand-the-implementation"></a>

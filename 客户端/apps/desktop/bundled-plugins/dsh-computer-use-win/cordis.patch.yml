@@ -1,0 +1,18 @@
+# dsh-computer-use-win — DSH bundle patch layer
+#
+# Mounts the Windows computer-use MCP server through the in-box
+# @deepseek-ai/dsh-mcp-client bridge. After DSH starts, the model sees tools
+# named mcp__wincu__<tool> (health, snapshot, click, type_text, ocr, ...).
+#
+# DSH resolves the relative adapter beside this release-owned bundle.
+# The management entry lets the model discover and enable tools for its task.
+# Operators can select other tool presets in settings. The adapter resolves
+# server.mjs relative to itself and delegates to the official bridge with the
+# child-only ELECTRON_RUN_AS_NODE flag. No hard-coded profile paths or compilation.
+
+- insert:
+    - id: mcp-dsh-computer-use-win
+      name: './mcp/dsh-plugin.mjs'
+      config:
+        mode: lazy
+        browserExtension: false

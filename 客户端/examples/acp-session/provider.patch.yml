@@ -1,0 +1,11 @@
+- insert:
+    - id: local-text-reviewer
+      name: '@deepseek-ai/dsh-subagent-acp'
+      config:
+        providerName: local-text-reviewer
+        sessionCommand: review
+        command: !!js process.execPath
+        args:
+          - !!js process.env.ACP_TEXT_FIXTURE
+          - !!js dshHomePath('acp-review-fixture')
+        permission: reject

@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/client-ui-agent-team/README.md
 /:
-  en: 6deb254c416ff51b
-  zh: e0913c7be837da78
+  en: 7f97b70555fe8a74
+  zh: 7ac19b1f1e111ab6
 /deepseek-ai-dsh-experimental-client-ui-agent-team:
   en: 447e3c2bbf1ea3c6
   zh: 25bba08497976d12
 /deepseek-ai-dsh-experimental-client-ui-agent-team/summary:
-  en: 87d09c4ec2446d76
-  zh: 83b4c84043a30f7a
+  en: 973aae59e1b5b9f5
+  zh: 6c6f288399285551
 /deepseek-ai-dsh-experimental-client-ui-agent-team/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -18,17 +18,20 @@
   en: ba021754d3ae6d9e
   zh: 18017b40f13e6ffd
 /deepseek-ai-dsh-experimental-client-ui-agent-team/use-this-package/inspect-and-navigate-the-roster:
-  en: 40a39de90ead0904
-  zh: 490761129c140724
+  en: 8c5b444005a8bc97
+  zh: 9ecaf684d4de42d7
 /deepseek-ai-dsh-experimental-client-ui-agent-team/use-this-package/inspect-the-lead-s-other-subagents:
   en: 8f9057296684d428
   zh: 49636a85e3f62e20
 /deepseek-ai-dsh-experimental-client-ui-agent-team/use-this-package/inspect-the-task-board:
-  en: 7b05f09111c53e70
-  zh: 3de5c5c8f57e1008
+  en: eb9a2c933b2c21e7
+  zh: 31258e6e2e514806
+/deepseek-ai-dsh-experimental-client-ui-agent-team/use-this-package/inspect-background-jobs:
+  en: cd104e97efed670e
+  zh: e83d0e850e29cb75
 /deepseek-ai-dsh-experimental-client-ui-agent-team/understand-the-implementation:
-  en: da49e43bf189761e
-  zh: 200adbb5fd9c718e
+  en: ac7631f1214a91ec
+  zh: 08c48c328b39f9c0
 /deepseek-ai-dsh-experimental-client-ui-agent-team/further-exploration:
   en: 71ac041029c64d5a
   zh: fef2e4c5dccb8d1b
@@ -39,8 +42,8 @@
   en: b51b320f5e4dacfc
   zh: 6695947c3f9fed28
 /deepseek-ai-dsh-experimental-client-ui-agent-team/known-limitations-and-deferred-work:
-  en: 2ead89e94c035070
-  zh: 50e00ebc6d3e65d9
+  en: 2f922a3970ee4e0b
+  zh: 798ad7cdd27d4840
 /deepseek-ai-dsh-experimental-client-ui-agent-team/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

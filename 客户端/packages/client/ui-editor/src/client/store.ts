@@ -8,6 +8,7 @@ import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-sto
 import type { RemoteFailure } from '@deepseek-ai/dsh-api-remotes/client'
 import type { WorkspaceDirectoryEntry } from '@deepseek-ai/dsh-api-workspace-files/types'
 import { rebaseOwnEdit } from './hunks.ts'
+import { applyLanguageDrafts, type LanguageDraftTransaction } from './auxiliary/LanguageTools/drafts.ts'
 import type { IdeLocation, IdeView } from './ide-types.ts'
 
 /** One directory's listing state. */
@@ -18,6 +19,8 @@ export type LevelState =
 
 /** One opened file. */
 export interface OpenFile {
+  /** Document generation checked before applying a reviewed language edit. */
+  readonly editRevision?: number
   readonly path: string
   readonly name: string
   readonly status: 'loading' | 'ready' | 'failed'
@@ -61,6 +64,8 @@ interface WorkspaceTabs {
 
 /** Whole IDE state of one Session. */
 export interface IdeState {
+  /** Monotonic across document reopen and workspace switches in this IDE. */
+  languageRevision?: number
   root: string | undefined
   scope: string | undefined
   parked: Record<string, WorkspaceTabs>
@@ -114,6 +119,7 @@ type IdeActions = {
   saved: (d: Draft, path: string, text: string, version: string, replaces: string | undefined) => void
   draftReset: (d: Draft, path: string) => void
   edited: (d: Draft, path: string, draft: string) => void
+  languageEdited: (d: Draft, transaction: LanguageDraftTransaction) => void
   baselineSet: (d: Draft, path: string, baseline: string) => void
   baselineFromDisk: (d: Draft, path: string) => void
   saving: (d: Draft, path: string, saving: OpenFile['saving'], error?: 'save' | 'stale') => void
@@ -331,7 +337,11 @@ export function createIdeStore(): EngineStoreHandle<IdeState, IdeActions> {
         if (d.active === path) d.active = d.tabs[Math.min(index, d.tabs.length - 1)]
         writeTabs(d)
       },
-      fileRead: (d, file: OpenFile) => { if (d.tabs.includes(file.path)) d.files[file.path] = file },
+      fileRead: (d, file: OpenFile) => {
+        if (!d.tabs.includes(file.path)) return
+        d.languageRevision = (d.languageRevision ?? 0) + 1
+        d.files[file.path] = { ...file, editRevision: d.languageRevision }
+      },
       fileFailed: (d, path: string, failure?: OpenFile['readFailure']) => {
         const file = fileOf(d, path)
         if (file === undefined) return
@@ -382,12 +392,20 @@ export function createIdeStore(): EngineStoreHandle<IdeState, IdeActions> {
       edited: (d, path: string, draft: string) => {
         const file = fileOf(d, path)
         if (file === undefined) return
+        if (draft !== file.draft) {
+          d.languageRevision = (d.languageRevision ?? 0) + 1
+          file.editRevision = d.languageRevision
+        }
         file.draft = draft
         // Typing the draft back to the disk text settles a conflict: nothing is left to overwrite.
         if (file.error === 'stale' && draft === file.disk) {
           file.version = file.diskVersion
           file.error = undefined
         }
+      },
+      languageEdited: (d, transaction) => {
+        applyLanguageDrafts(d, transaction)
+        writeTabs(d)
       },
       baselineFromDisk: (d, path: string) => {
         const file = fileOf(d, path)

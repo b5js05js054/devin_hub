@@ -39,6 +39,7 @@ async function bench(): Promise<{ ctx: Context; fiber: ReturnType<Context['plugi
   ctx.slots.register({
     name: 'root',
     children: {
+      'activity.recovery.section': { kind: 'keyed', scope: 'session' },
       'conversation.session.header.actions': { kind: 'list', scope: 'session' },
     },
   } as never, () => null)
@@ -73,6 +74,14 @@ async function bench(): Promise<{ ctx: Context; fiber: ReturnType<Context['plugi
 }
 
 describe('ui-jobs browser half', () => {
+  it('makes the job roster available while the recovery page is installed', async () => {
+    const { ctx, fiber } = await bench()
+    expect(ctx.slots.entries('activity.recovery.section').map(row => row.options.key)).toEqual(['jobs'])
+    await fiber.dispose()
+    expect(ctx.slots.entries('activity.recovery.section')).toHaveLength(0)
+    await ctx.fiber.dispose()
+  })
+
   it('declares the services it binds', () => {
     expect(inject).toEqual(['jobs', 'slots', 'locale'])
   })

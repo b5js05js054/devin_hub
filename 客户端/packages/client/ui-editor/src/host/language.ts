@@ -1,14 +1,17 @@
-/** Saved-file IDE language Remote, routed through the existing optional LSP registry. */
+/** IDE navigation queries and versioned buffer edits through the configured LSP registry. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type { LspQueryResult } from '@deepseek-ai/dsh-lsp'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { HostConfig } from './config.ts'
+import { queryIdeEdit } from './language-edit/query.ts'
+import { workspaceUriPath } from './language-edit/uri.ts'
+import type { IdeEditRequest, IdeEditResult } from './language-edit/types.ts'
 import type { IdeLanguageDiagnostics, IdeLanguageLocations, IdeLanguagePosition } from './types.ts'
 import { HostOperations, resultFits, sourceCode, workspaceFile, workspaceRoot } from './access.ts'
 import type { WorkspaceRoot } from './access.ts'
 
-/** Read-only definition, reference and diagnostic queries against saved workspace files. */
+/** Session-scoped language queries and edit previews. */
 export class IdeLanguage extends TypertRemoteService {
   static inject = ['fs']
   private readonly operations: HostOperations
@@ -16,6 +19,17 @@ export class IdeLanguage extends TypertRemoteService {
   constructor(ctx: Context, private readonly config: HostConfig) {
     super(ctx, 'ideLanguage')
     this.operations = new HostOperations(ctx)
+  }
+
+  /** Request edit candidates against working buffers in this Session workspace.
+   * @param workspaceFileScope - header-resolved Session workspace.
+   * @param request - explicit gesture and versioned editor snapshots.
+   * @param signal - caller cancellation.
+   * @returns complete candidates with preview preimages.
+   */
+  @Remote
+  edit(workspaceFileScope: WorkspaceFileScope, request: IdeEditRequest, signal: AbortSignal): Promise<IdeEditResult> {
+    return this.operations.run(signal, this.config.languageTimeoutMs, active => queryIdeEdit(this.ctx, this.config, workspaceFileScope, request, active))
   }
 
   /** Find definitions using the provider's zero-based UTF-16 coordinates.
@@ -126,19 +140,4 @@ export class IdeLanguage extends TypertRemoteService {
 
 function invalidResult(): RemoteError<'ide-language/failed'> {
   return new RemoteError('ide-language/failed', 'The language provider returned an unexpected result kind.', { sourceCode: 'LSP_INVALID_RESULT' })
-}
-
-/** Decode only descendants of the provider's workspace URI, without host-platform URI assumptions. */
-function workspaceUriPath(ctx: Context, root: WorkspaceRoot, uri: string): string | undefined {
-  let candidate: URL
-  try { candidate = new URL(uri) } catch { return undefined }
-  const base = new URL(ctx.fs.fileUrl(root.target))
-  if (candidate.protocol !== 'file:' || candidate.hostname !== base.hostname || candidate.search !== '' || candidate.hash !== '') return undefined
-  const prefix = base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`
-  if (!candidate.pathname.startsWith(prefix)) return undefined
-  try {
-    const path = candidate.pathname.slice(prefix.length).split('/').map(decodeURIComponent)
-    if (path.length === 0 || path.some(part => part === '' || part === '..' || part === '.' || /[/\\\0]/.test(part))) return undefined
-    return path.join('/')
-  } catch { return undefined }
 }

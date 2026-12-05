@@ -23,6 +23,7 @@ import type { DesktopPaths } from './paths.ts'
 import type { DesktopRelease } from './release.ts'
 import { readDesktopRuntime, type DesktopRuntimeDescriptor } from './runtime-tree.ts'
 import { DESKTOP_EXPERT_BUNDLE } from './expert-bundle.ts'
+import { DESKTOP_PROMPT_BUNDLE } from './prompt-bundle.ts'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
 import {
@@ -174,17 +175,35 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
 }
 
 /**
- * Initialize the external profile and select the expert bundle when carried by this release.
+ * Initialize Desktop's supplied bundles and make optional prompt settings available once.
  * @param projectDir Profile whose caller holds the write lock or owns the temporary directory.
  * @param descriptor Runtime inventory read by Electron or already verified during packaging.
  * @returns Completion of profile initialization and any one-time bundle migration.
  */
 export async function initializeDesktopPlugins(projectDir: string, descriptor: DesktopRuntimeDescriptor): Promise<void> {
-  createPluginProfile(projectDir)
+  const browserBundle = descriptor.platform === 'win32' && descriptor.sharedPackages.find(entry => entry.name === 'dsh-computer-use-win')
+  initProfile(projectDir, browserBundle ? [...WEB_PROFILE.bundles, browserBundle.name] : WEB_PROFILE.bundles)
   if (descriptor.sharedPackages.some(entry => entry.name === DESKTOP_EXPERT_BUNDLE)) {
     await retirePreviousMarketOverrides(projectDir)
   await activateDesktopExpertBundle(projectDir)
   }
+  if (descriptor.sharedPackages.some(entry => entry.name === DESKTOP_PROMPT_BUNDLE)) {
+    await activateDesktopPromptBundle(projectDir)
+  }
+}
+
+/** Add the prompt settings once; later bundle removal and recovery stay authoritative. */
+async function activateDesktopPromptBundle(projectDir: string): Promise<void> {
+  const manifest = readProfileManifest('dsh', projectDir)
+  if ('desktopPromptsInitialized' in manifest && manifest.desktopPromptsInitialized === true) return
+  const selected = manifest.dsh?.profile?.bundles ?? []
+  const bundles = selected.includes(DESKTOP_PROMPT_BUNDLE) ? selected : [...selected, DESKTOP_PROMPT_BUNDLE]
+  const updated = {
+    ...manifest,
+    desktopPromptsInitialized: true,
+    dsh: { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles } },
+  }
+  await writeFileAtomic(join(projectDir, 'package.json'), JSON.stringify(updated, undefined, 2) + '\n', { mode: 0o600 })
 }
 
 /** Select the bundled expert preset once without rewriting the user's patch or dependencies. */

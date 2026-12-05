@@ -1,0 +1,21 @@
+- id: system-prompt
+  name: cordis:system-prompt
+  config:
+    personaPrefix: Harness instructions for {{model}}.
+    personaSuffix: Harness closing instructions.
+- id: llm
+  name: cordis:llm
+- id: sessions
+  name: cordis:sessions
+- id: session-projections
+  name: cordis:session-projections
+- id: tools
+  name: cordis:tools
+- id: agents
+  name: cordis:agents
+- id: agent-loop
+  name: cordis:agent-loop
+  config:
+    agents: []
+- id: loader-observer
+  name: cordis:loader-observer

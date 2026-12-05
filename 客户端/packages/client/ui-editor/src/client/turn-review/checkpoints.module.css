@@ -1,0 +1,15 @@
+.root {
+  min-width: 0;
+  flex: none;
+  font: var(--dsw-font-xs-13);
+  color: var(--dsw-alias-label-primary);
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+.root > summary { padding: 4px 8px; cursor: pointer; color: var(--dsw-alias-label-secondary); }
+.content { max-height: min(340px, 40vh); overflow: auto; padding: 4px 8px 8px; }
+.content p, .content h4 { margin: 5px 0; }
+.list { list-style: none; padding: 0; margin: 4px 0; }
+.row, .file { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
+.file { padding: 4px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+.file code { overflow-wrap: anywhere; font-family: var(--ds-font-family-code); }
+.content small { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }

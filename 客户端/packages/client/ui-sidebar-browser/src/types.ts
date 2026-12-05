@@ -1,4 +1,5 @@
 /** Type-only Electron bridge declarations shared by the desktop shell and browser provider. */
+import type { LocalDebugReply, LocalDebugRequest } from '@deepseek-ai/dsh-browser-use'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 
 /** Main-issued identity of one guest reservation. */
@@ -22,6 +23,8 @@ export interface DesktopBrowserBridge {
   acquire(workspace: string): Promise<DesktopBrowserReservation>
   /** @param lease - the caller's reservation. @returns after its guest has been destroyed. */
   release(lease: DesktopBrowserLeaseId): Promise<void>
+  /** @param lease - window-owned guest. @param request - explicit local development gesture. @returns scoped evidence or refusal. */
+  debug?(lease: DesktopBrowserLeaseId, request: LocalDebugRequest): Promise<LocalDebugReply>
   /** @param lease - originating guest. @param listener - approved URL consumer. @returns unsubscribe callback. */
   onOpenRequested(lease: DesktopBrowserLeaseId, listener: (url: string) => void): () => void
 }

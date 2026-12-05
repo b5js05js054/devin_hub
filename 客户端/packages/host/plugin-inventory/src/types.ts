@@ -62,6 +62,62 @@ export interface AgentPresetPluginGroup {
   readonly rows: readonly AgentPresetPluginRow[]
 }
 
+/** Where the Host obtained the displayed provider and model. */
+export type ModelStatusSource = 'deployment' | 'selection' | 'request' | 'projection' | 'live'
+
+/** Selected route and its availability in the current provider catalog. */
+export interface ConfigurationModelStatus {
+  readonly source: ModelStatusSource
+  readonly provider: string
+  readonly model: string
+  readonly effort?: string
+  readonly effortSource?: ModelStatusSource | 'adapter'
+  readonly availability: 'available' | 'catalog-unavailable' | 'provider-failed' | 'provider-unlisted' | 'model-unlisted'
+  /** An explicit effort is missing from the advertised levels for this exact route. */
+  readonly effortUnlisted?: true
+}
+
+/** Tool names reported by the global or live Agent registry at read time. */
+export interface ConfigurationToolsStatus {
+  readonly source: 'global' | 'session'
+  readonly names: readonly string[]
+  /** Global names absent from the selected live Agent's visible registry. */
+  readonly hidden: readonly string[]
+}
+
+/** Allowlisted Loader and preset state. No configuration, expressions or diagnostics cross this method. */
+export interface ConfigurationPluginRow {
+  readonly moduleName: string | null
+  readonly entryId: string | null
+  readonly enabled: PresetPluginEnablement
+  readonly fiberPhase: PluginFiberPhase
+}
+
+/** Global entries and the configured rows for the selected or default preset. */
+export interface ConfigurationPluginsStatus {
+  readonly global: readonly ConfigurationPluginRow[]
+  /** The roster is present, but the Session did not supply an observable preset selection. */
+  readonly presetUnavailable?: true
+  readonly preset?: {
+    readonly id: string | null
+    readonly source: 'session' | 'default'
+    readonly state: 'configured' | 'broken' | 'missing'
+    /** Active module names from the exact revision joined by the live Agent. */
+    readonly activeModules?: readonly string[]
+    /** Current configuration in the roster for this identity. */
+    readonly rows: readonly ConfigurationPluginRow[]
+  }
+}
+
+/** One read of deployment or Session configuration. A missing section names the unavailable source. */
+export interface EffectiveConfigurationStatus {
+  readonly model: ConfigurationModelStatus | null
+  readonly modelUnavailable?: 'selection-unavailable' | 'catalog-unavailable'
+  readonly tools: ConfigurationToolsStatus | null
+  readonly toolsUnavailable?: 'session-inactive' | 'registry-unavailable'
+  readonly plugins: ConfigurationPluginsStatus | null
+}
+
 /** Point-in-time inventory returned by the plugin inventory Remote. */
 export interface PluginInventorySnapshot {
   /** Whether this Host exposes persistent current-profile management. */

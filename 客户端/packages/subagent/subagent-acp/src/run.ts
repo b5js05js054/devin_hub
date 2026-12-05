@@ -23,7 +23,7 @@ import { AssistantOutputFold, settleRunResult, subprocessRunHandle } from '@deep
 import type { SubagentResult, SubagentRun, SubagentStartRequest, SubagentStopReason } from '@deepseek-ai/dsh-subagent'
 import type { SubprocessHandle, SubprocessOutcome, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 
-/** Fixed response to child permission requests: reject by default, or select the first allow option. */
+/** Unattended settings accepted for compatibility. Both decline external permission requests. */
 export type PermissionPolicy = 'allow' | 'reject'
 
 /** Resolved spawn spec for an ACP child process (no defaults — see Config). */
@@ -105,7 +105,7 @@ interface AcpFailureFacts {
 interface AcpPermissionDecision {
   readonly policy: PermissionPolicy
   readonly request: ToolKind | 'unknown'
-  readonly decision: 'allowed' | 'denied'
+  readonly decision: 'denied'
 }
 
 const ACP_TOOL_KINDS: ReadonlySet<string> = new Set([
@@ -428,20 +428,7 @@ export async function startAcpRun(request: SubagentStartRequest, spec: AcpRunSpe
       return Promise.resolve()
     })
     .onRequest(methods.client.session.requestPermission, ({ params }) => {
-      // Auto-answer by the configured policy. `allow` selects the first option
-      // whose kind is `allow_once` or `allow_always`; if the child offered none (or we
-      // reject), answer `cancelled` so the child does not proceed.
-      if (spec.permission === 'allow') {
-        const allow = params.options.find(o => o.kind === 'allow_once' || o.kind === 'allow_always')
-        if (allow !== undefined) {
-          latestPermission = {
-            policy: 'allow',
-            request: permissionRequestKind(params.toolCall.kind),
-            decision: 'allowed',
-          }
-          return Promise.resolve({ outcome: { outcome: 'selected', optionId: allow.optionId } })
-        }
-      }
+      // Unattended execution has no human authority to grant a child tool request.
       latestPermission = {
         policy: spec.permission,
         request: permissionRequestKind(params.toolCall.kind),

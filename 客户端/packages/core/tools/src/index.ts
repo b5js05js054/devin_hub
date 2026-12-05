@@ -23,6 +23,7 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import type { ToolCallView, ToolResultView } from './presentation.ts'
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from './json-schema.ts'
 import type { JsonSchemaNode } from './json-schema.ts'
+import { ToolDiscovery, DISCOVERY_NAME, type ToolRegistration } from './discovery.ts'
 import { createRunCodeTool, RUN_CODE_NAME } from './ptc.ts'
 import type { PtcSdkLanguage } from './ptc.ts'
 import { renderToolsSdk } from './ts-types.ts'
@@ -686,6 +687,8 @@ export interface Config {
    * in `toolOrder` are invalid.
    */
   mode?: ToolPresentationMode
+  /** Offer deferred registrations on demand to each Agent (default false). */
+  discovery?: boolean
   /**
    * Concurrency cap for a `run_code` program's overlapping sub-calls
    * (default 10, the loop scheduler's own default). Sub-calls follow the
@@ -713,10 +716,18 @@ interface CompiledToolRestriction {
   readonly deny?: ReadonlySet<string>
 }
 
+interface ToolPresentation {
+  readonly mode: ToolPresentationMode
+  readonly discovery?: ToolDiscovery
+}
+
 /** One scope's complete registry view, derived in a single layer traversal. */
 interface ToolView {
+  readonly presentation: ToolPresentation
   /** Visible definitions after restrictions, scoped shadowing, and transport insertion. */
   readonly visible: ReadonlyMap<string, ToolDefinition>
+  /** Scope-admitted registrations that this presentation offers on demand. */
+  readonly candidates: ReadonlyMap<string, ToolRegistration>
   /** Pre-restriction capability names used by prompt-order validation. */
   readonly knownNames: ReadonlySet<string>
   /** Current global names that a scoped restriction may name. */
@@ -735,7 +746,7 @@ export type ToolGuard = (execution: Readonly<ToolExecution>) => string | undefin
 
 /** One scope's complete tool-registry contribution. */
 class ToolLayer implements ScopeLayer {
-  readonly tools: NamedEntries<ToolDefinition>
+  readonly tools: NamedEntries<ToolRegistration>
   readonly restrictions = new AnonymousEntries<CompiledToolRestriction>()
   readonly guards = new AnonymousEntries<ToolGuard>()
   /**
@@ -743,7 +754,7 @@ class ToolLayer implements ScopeLayer {
    * deployment default. One cell rather than an entry table: two answers to
    * "which form does the model see" is a contradiction, not a merge.
    */
-  mode: ToolPresentationMode | undefined
+  presentation: ToolPresentation | undefined
 
   constructor(scope: ScopeKey | undefined) {
     this.tools = new NamedEntries(name => new Error(scope === undefined
@@ -754,7 +765,7 @@ class ToolLayer implements ScopeLayer {
   /** Whether every contribution table in this aggregate layer is empty. */
   isEmpty(): boolean {
     return this.tools.isEmpty() && this.restrictions.isEmpty() && this.guards.isEmpty()
-      && this.mode === undefined
+      && this.presentation === undefined
   }
 
   /** Whether every compiled restriction in this layer admits the inherited tool. */
@@ -812,6 +823,7 @@ export class ToolRuntime extends Service {
 
   static Config: z<Config> = z.object({
     mode: z.union(['native', 'ptc'] as const).default('native'),
+    discovery: z.boolean().default(false),
     maxParallelSubCalls: z.natural().min(1).default(10),
   })
 
@@ -838,7 +850,9 @@ export class ToolRuntime extends Service {
     () => { this.ctx.emit('tools/change') },
   )
   /** Presentation for scopes that declare none; {@link presentAs} shadows it per scope. */
-  private readonly defaultMode: ToolPresentationMode
+  private readonly defaultPresentation: ToolPresentation
+  /** A selection takes effect only after policy and result materialization succeed. */
+  private readonly discoveryChanges = new WeakMap<Readonly<ToolExecution>, () => void>()
   private readonly maxParallelSubCalls: number
   /**
    * Reserved presentation transport, kept outside the filterable registration
@@ -854,10 +868,10 @@ export class ToolRuntime extends Service {
     this.ptcContext = ctx
     // The schema already defaulted an omitted mode; the ?? narrows the
     // optional-input type for direct (non-Loader) construction in tests.
-    this.defaultMode = config.mode ?? 'native'
+    this.defaultPresentation = { mode: config.mode ?? 'native', ...config.discovery ? { discovery: this.createDiscovery() } : {} }
     this.maxParallelSubCalls = resolveMaxParallelSubCalls(config.maxParallelSubCalls)
     ctx.systemPrompt.tools(context => this.wireSchemas(context.scope))
-    if (this.defaultMode !== 'native') {
+    if (this.defaultPresentation.mode !== 'native') {
       ctx.systemPrompt.section(this.collapseSection())
       ctx.systemPrompt.section(this.sdkSection())
     }
@@ -884,7 +898,7 @@ export class ToolRuntime extends Service {
       order: this.ctx.systemPrompt.getSectionOrder('PTC_ONLY'),
       // The SAME predicate the executor denies by, so the prompt cannot state
       // a rule the registry does not enforce (see `collapses`).
-      text: context => this.modeFor(context.scope) === 'ptc' ? PTC_ONLY_INSTRUCTION : '',
+      text: context => this.presentationFor(context.scope).mode === 'ptc' ? PTC_ONLY_INSTRUCTION : '',
     }
   }
 
@@ -905,7 +919,7 @@ export class ToolRuntime extends Service {
       interpolate: false,
       // Regenerate from the calling scope's visible tools in stable order.
       text: (context) => {
-        const mode = this.modeFor(context.scope)
+        const mode = this.presentationFor(context.scope).mode
         if (mode === 'native') return ''
         const runtime = this.requirePtcRuntime(mode)
         // Own-property read: a language like `toString`/`constructor` would
@@ -922,19 +936,20 @@ export class ToolRuntime extends Service {
    * The presentation one scope's agent sees: its own declaration, else the
    * deployment default.
    * @param scope - the calling agent, or undefined for the global view.
-   * @returns the resolved presentation mode.
+   * @param layers - precomputed scope chain when deriving the complete registry view.
+   * @returns the closest declared presentation, or the deployment default.
    */
-  private modeFor(scope?: ScopeKey): ToolPresentationMode {
-    // Nearest scope wins along the chain: a preset's standing declaration
-    // covers every agent parented under it, and an agent's own (were one ever
-    // declared) would override its preset's. The mode decides what the model
-    // SEES, which is exactly the class of fact the chain inherits.
-    const layers = this.layers.chainLayers(scope)
-    for (let index = layers.length - 1; index >= 0; index -= 1) {
-      const mode = layers[index]?.mode
-      if (mode !== undefined) return mode
-    }
-    return this.defaultMode
+  private presentationFor(scope?: ScopeKey, layers = this.layers.chainLayers(scope)): ToolPresentation {
+    return layers.findLast(layer => layer.presentation !== undefined)?.presentation ?? this.defaultPresentation
+  }
+
+  private createDiscovery(): ToolDiscovery {
+    const discovery: ToolDiscovery = new ToolDiscovery((scope) => {
+      const view = this.view(scope)
+      if (view.visible.get(DISCOVERY_NAME) !== discovery.definition) throw new Error('Tool discovery is unavailable for this Agent.')
+      return view.candidates
+    }, (exec, change) => this.discoveryChanges.set(exec, change))
+    return discovery
   }
 
   /**
@@ -948,6 +963,7 @@ export class ToolRuntime extends Service {
    */
   private requirePtcTransport(): ToolDefinition {
     this.ptcTransport ??= createRunCodeTool(this, {
+      bindingSchemas: agent => this.projectSchemas(agent, false),
       resolveWorkingDirectory: async (exec) => {
         // Only Agent-owned PTC requires directory state; native registries
         // and unowned programs can run without this service.
@@ -956,7 +972,7 @@ export class ToolRuntime extends Service {
         if (directories === undefined) throw new Error('dsh-tools: run_code with an Agent requires workingDirectory')
         return directories.ensure(exec.agent, exec.signal)
       },
-      requireRuntime: () => this.requirePtcRuntime(this.defaultMode),
+      requireRuntime: () => this.requirePtcRuntime(this.defaultPresentation.mode),
       peekApprover: () => this.ctx.get('approval'),
       resolveSandboxPolicy: (exec) => {
         const policy = this.ctx.get('sandboxPolicy')
@@ -982,9 +998,10 @@ export class ToolRuntime extends Service {
    * composes PTC mode agents beside native ones in the same process, and a
    * process-global override would be the `mode` config field instead.
    * @param mode - the presentation the covered agents' models see.
+   * @param discovery - whether each Agent discovers deferred registrations on demand, defaulting to the host setting.
    * @returns the exact disposer that restores the deployment default.
    */
-  presentAs(mode: ToolPresentationMode): () => void {
+  presentAs(mode: ToolPresentationMode, discovery: boolean = this.defaultPresentation.discovery !== undefined): () => void {
     const ctx = this.ctx
     if (scopeOf(ctx) === undefined) {
       throw new Error('tools.presentAs() requires a scoped context (agent.ctx): a context-global presentation is the `mode` config field on the tools row')
@@ -993,11 +1010,11 @@ export class ToolRuntime extends Service {
       yield this.layers.effect(
         ctx,
         (layer) => {
-          if (layer.mode !== undefined) {
-            throw new Error(`tools.presentAs("${mode}") conflicts with "${layer.mode}" already declared for this scope; one composition selects one presentation`)
+          if (layer.presentation !== undefined) {
+            throw new Error(`tools.presentAs("${mode}") conflicts with "${layer.presentation.mode}" already declared for this scope; one composition selects one presentation`)
           }
-          layer.mode = mode
-          return () => { layer.mode = undefined }
+          layer.presentation = { mode, ...discovery ? { discovery: this.createDiscovery() } : {} }
+          return () => { layer.presentation = undefined }
         },
         { label: 'tools.presentAs()' },
       )
@@ -1020,9 +1037,10 @@ export class ToolRuntime extends Service {
    */
   private wireSchemas(scope?: ScopeKey): ToolProviderResult {
     const view = this.view(scope)
-    const mode = this.modeFor(scope)
+    const { mode, discovery } = view.presentation
     if (mode === 'native') {
-      const schemas = [...view.visible.values()].map(definition => this.schemaOf(definition, false))
+      const keepMarker = discovery === undefined
+      const schemas = [...view.visible.values()].map(definition => this.schemaOf(definition, false, keepMarker))
       return { schemas, knownNames: [...view.knownNames] }
     }
     // Validate the runtime language BEFORE projecting schemas: schemaOf reads
@@ -1031,9 +1049,8 @@ export class ToolRuntime extends Service {
     // renderer-table rejection the canonical assembly-time error for a
     // language with no SDK renderer.
     this.requirePtcRuntime(mode)
-    const schemas = [...view.visible.values()].map(definition => this.schemaOf(definition, false))
     return {
-      schemas: schemas.filter(schema => schema.name === RUN_CODE_NAME),
+      schemas: [this.schemaOf(this.requirePtcTransport(), false, true)],
       knownNames: [RUN_CODE_NAME],
     }
   }
@@ -1068,9 +1085,10 @@ export class ToolRuntime extends Service {
    * Register globally or in the calling agent scope. Scoped tools shadow
    * globals; duplicates within one layer and the reserved `run_code` name fail.
    * @param definition - tool schema, execution, and optional finalization/presentation callbacks.
+   * @param loading - defer this registration only in on-demand presentations.
    * @returns the exact disposer that unregisters the tool.
    */
-  register(definition: ToolDefinition): () => void {
+  register(definition: ToolDefinition, loading?: Pick<ToolSchema, 'deferLoading'>): () => void {
     const name = definition.name
     const output = (definition as Partial<ToolDefinition>).output
     if (output === undefined || typeof output !== 'object'
@@ -1092,7 +1110,7 @@ export class ToolRuntime extends Service {
     }
     return this.layers.effect(
       this.ctx,
-      layer => layer.tools.insert(name, definition),
+      layer => layer.tools.insert(name, { definition, deferred: definition.deferLoading === true || loading?.deferLoading === true }),
       { label: 'tools.register()' },
     )
   }
@@ -1183,9 +1201,10 @@ export class ToolRuntime extends Service {
    * contribution, so a child's filter silently stopped constraining anything
    * it was given.
    * @param scope - the viewing scope (the agent), or undefined for the global view.
+   * @param includeDormant - include inactive registrations for host policy and presentation lookup.
    * @returns the complete derived view for that scope.
    */
-  private view(scope?: ScopeKey): ToolView {
+  private view(scope?: ScopeKey, includeDormant = false): ToolView {
     // Scope-chain layers, farthest ancestor first, the exact scope last.
     const layers = this.layers.chainLayers(scope)
     // Chain-blind on purpose: this is the ONE layer whose registrations the
@@ -1194,27 +1213,37 @@ export class ToolRuntime extends Service {
     const own = this.layers.peek(scope)
     // Inherited surface, nearest ancestor last: a nearer scope's same-name
     // entry shadows a farther one, and the global layer is the farthest.
-    const inherited = new Map<string, ToolDefinition>(this.layers.global.tools.entries())
+    const inherited = new Map(this.layers.global.tools.entries())
     for (const layer of layers) {
       if (layer === own) continue
       for (const [name, definition] of layer.tools.entries()) inherited.set(name, definition)
     }
     const visible = new Map<string, ToolDefinition>()
+    const candidates = new Map<string, ToolRegistration>()
+    const presentation = this.presentationFor(scope, layers)
+    const { discovery } = presentation
+    const offer = (name: string, entry: ToolRegistration): void => {
+      if (discovery && entry.deferred) {
+        candidates.set(name, entry)
+        if (!includeDormant && !discovery.active(entry, scope)) return
+      }
+      visible.set(name, entry.definition)
+    }
     const knownNames = new Set<string>()
     const restrictableNames = new Set<string>()
-    for (const [name, definition] of inherited) {
+    for (const [name, entry] of inherited) {
       knownNames.add(name)
       restrictableNames.add(name)
       // Restrictions intersect across the whole chain: any scope on it may
       // mask an inherited name for everything nested inside it.
-      if (layers.every(layer => layer.admits(definition))) visible.set(name, definition)
+      if (layers.every(layer => layer.admits(entry.definition))) offer(name, own?.tools.get(name) ?? entry)
     }
     // The scope's own registrations last, shadowing an inherited name and
     // outside the filter above.
     if (own !== undefined) {
-      for (const [name, definition] of own.tools.entries()) {
+      for (const [name, entry] of own.tools.entries()) {
         knownNames.add(name)
-        visible.set(name, definition)
+        offer(name, entry)
       }
     }
     // Presentation infrastructure is resolved last and outside capability
@@ -1222,10 +1251,20 @@ export class ToolRuntime extends Service {
     // an invariant assertion as well as protection against future layer
     // changes. Per scope: a native agent must not find `run_code` in its
     // dispatch table because some other agent in the process presents it.
-    if (this.modeFor(scope) !== 'native') {
+    if (presentation.mode !== 'native') {
       visible.set(RUN_CODE_NAME, this.requirePtcTransport())
     }
-    return { visible, knownNames, restrictableNames }
+    if (discovery !== undefined) {
+      if (visible.has(DISCOVERY_NAME) || candidates.has(DISCOVERY_NAME)) {
+        throw new Error(`tool "${DISCOVERY_NAME}" is already registered in this scope. Disable discovery or rename that tool.`)
+      }
+      knownNames.add(DISCOVERY_NAME)
+      restrictableNames.add(DISCOVERY_NAME)
+      if (scope !== undefined && candidates.size > 0 && layers.every(layer => layer.admits(discovery.definition))) {
+        visible.set(DISCOVERY_NAME, discovery.definition)
+      }
+    }
+    return { visible, candidates, knownNames, restrictableNames, presentation }
   }
 
   /**
@@ -1235,10 +1274,10 @@ export class ToolRuntime extends Service {
    * actually executed.
    * @param name - the tool name as registered.
    * @param scope - the viewing scope (the agent); omitted = the global view.
-   * @returns the definition the scope resolves, or undefined when none is visible.
+   * @returns the scope-admitted definition, including a dormant registration, or undefined when absent.
    */
   get(name: string, scope?: ScopeKey): ToolDefinition | undefined {
-    return this.view(scope).visible.get(name)
+    return this.view(scope, true).visible.get(name)
   }
 
   /**
@@ -1255,25 +1294,32 @@ export class ToolRuntime extends Service {
    * @returns the definition that may run, or undefined when the call must be rejected.
    */
   private resolveExecution(name: string, scope: ScopeKey | undefined, nested: boolean): ToolDefinition | undefined {
-    const tool = this.get(name, scope)
-    if (tool === undefined) return undefined
-    if (this.collapses(name, scope, nested)) return undefined
-    return tool
+    const view = this.view(scope)
+    if (this.collapses(name, view.presentation.mode, nested)) return undefined
+    return view.visible.get(name)
   }
 
   /**
    * Project visible definitions onto the allowlisted model-facing schema fields,
    * excluding execution and presentation callbacks.
    * @param scope - the viewing scope (the agent); omitted = the global view.
-   * @returns one deep-cloned schema per visible tool.
+   * @returns one deep-cloned schema per scope-admitted tool, including dormant registrations for host policy.
    */
   schemas(scope?: ScopeKey): ToolSchema[] {
-    return [...this.view(scope).visible.values()].map(definition => this.schemaOf(definition, true))
+    return this.projectSchemas(scope, true)
+  }
+
+  private projectSchemas(scope: ScopeKey | undefined, includeDormant: boolean): ToolSchema[] {
+    const view = this.view(scope, includeDormant)
+    const keepMarker = includeDormant || view.presentation.discovery === undefined
+    return [...view.visible.values()].map(definition => this.schemaOf(definition, true, keepMarker))
   }
 
   /** Project visible callable tools onto the generated PTC mode SDK contract. */
   private sdkSchemas(scope?: ScopeKey): ToolSdkSchema[] {
-    return [...this.view(scope).visible.values()]
+    const view = this.view(scope)
+    const keepMarker = view.presentation.discovery === undefined
+    return [...view.visible.values()]
       .filter(definition => definition.name !== RUN_CODE_NAME)
       .map((definition): ToolSdkSchema => {
         const output = snapshotJsonValue(definition.output.schema)
@@ -1282,14 +1328,14 @@ export class ToolRuntime extends Service {
           throw new Error(`tool "${definition.name}" output schema must be lossless JSON before SDK projection`)
         }
         return {
-          ...this.schemaOf(definition, true),
+          ...this.schemaOf(definition, true, keepMarker),
           output,
         }
       })
   }
 
   /** Project one definition onto the model-facing schema fields. */
-  private schemaOf(definition: ToolDefinition, detachParameters: boolean): ToolSchema {
+  private schemaOf(definition: ToolDefinition, detachParameters: boolean, keepMarker: boolean): ToolSchema {
     const { name, description, parameters, deferLoading } = definition
     const detached = detachParameters ? snapshotJsonValue(parameters) : parameters
     if (detached === undefined) {
@@ -1299,7 +1345,7 @@ export class ToolRuntime extends Service {
       name,
       description,
       parameters: detached,
-      ...deferLoading === true ? { deferLoading } : {},
+      ...deferLoading === true && keepMarker ? { deferLoading } : {},
     }
   }
 
@@ -1349,17 +1395,17 @@ export class ToolRuntime extends Service {
    * security-relevant predicate, shared by {@link resolveExecution} and
    * {@link createExecution} so the two can never drift apart.
    *
-   * Resolved through {@link modeFor}, NOT `defaultMode`: an agent given `ptc`
+   * Resolved through {@link presentationFor} for the calling scope: an agent given `ptc`
    * by an agent preset under a native deployment is the composition
    * `dsh-agent-tool-presentation` exists for, and reading the deployment default would
    * leave exactly that agent uncollapsed — announcing one surface while
    * executing another, which is the bypass this collapse closes.
    * @param name - the tool name as registered.
-   * @param scope - the viewing scope whose effective presentation mode applies.
+   * @param mode - the effective presentation of the calling scope.
    * @param nested - whether the call is a transport sub-dispatch, not a model-direct call.
    */
-  private collapses(name: string, scope: ScopeKey | undefined, nested: boolean): boolean {
-    return !nested && this.modeFor(scope) === 'ptc' && name !== RUN_CODE_NAME
+  private collapses(name: string, mode: ToolPresentationMode, nested: boolean): boolean {
+    return !nested && mode === 'ptc' && name !== RUN_CODE_NAME
   }
 
   /**
@@ -1414,8 +1460,9 @@ export class ToolRuntime extends Service {
     // observe — or worse, approve — a call that can only fail. An unknown tool
     // keeps the historical dispatch-stage `UNKNOWN_TOOL` path so policy
     // listeners still see every name that reaches the registry.
-    const visible = this.get(name, agent)
-    const collapsed = visible !== undefined && this.collapses(name, agent, parent !== undefined)
+    const view = this.view(agent)
+    const visible = view.visible.get(name)
+    const collapsed = visible !== undefined && this.collapses(name, view.presentation.mode, parent !== undefined)
     const concludingExecutions = this.concludingExecutions
     const base = {
       token,
@@ -1686,6 +1733,9 @@ export class ToolRuntime extends Service {
     let finalResult: ToolExecutionResult
     try {
       finalResult = this.materializeFinalResult(this.applyFinalContent(exec, materializedResult))
+      const change = this.discoveryChanges.get(exec)
+      this.discoveryChanges.delete(exec)
+      if (!finalResult.isError) change?.()
     } catch (error: unknown) {
       finalResult = this.materializeFinalResult(toolErrorResult(error))
     }

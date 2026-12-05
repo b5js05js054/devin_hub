@@ -8,7 +8,7 @@
 - 设置页:账号密码表单 → 浏览器登录按钮
 - 桌面欢迎页:登录(浏览器)→ 卡密激活页;删 API Key/稍后配置/官方 OAuth
 - 启动判定 `needsWelcome({relayReady})`:中继已登录且卡密有效才跳过欢迎页
-- `cordis.patch.yml`:relay-account 配 `apiOrigin: http://devin.ainu.eu.cc` + `allowHttp: true`
+- `cordis.patch.yml`:relay-account 配 `apiOrigin: http://devin.tkaw.cloud` + `allowHttp: true`
 
 ## 待办
 - 用户自己部署:重启 8002、重新构建网站前端 dist

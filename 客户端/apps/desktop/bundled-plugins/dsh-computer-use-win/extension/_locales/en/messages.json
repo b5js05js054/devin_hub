@@ -1,0 +1,71 @@
+{
+  "name": {
+    "message": "dsh-computer-use-win Browser Connector"
+  },
+  "description": {
+    "message": "dsh-computer-use-win Browser Connector for DSH Desktop on Windows. Requires plugin 0.6.6 or later (Edge Add-ons: 0.6.7 or later)."
+  },
+  "state_off": {
+    "message": "Not connected to DSH"
+  },
+  "state_waiting": {
+    "message": "Waiting for DSH"
+  },
+  "state_connected": {
+    "message": "Connected to DSH"
+  },
+  "state_working": {
+    "message": "DSH is working"
+  },
+  "state_paused": {
+    "message": "Paused"
+  },
+  "popup_working": {
+    "message": "Tabs in use by DSH: $COUNT$",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "popup_stop": {
+    "message": "Stop"
+  },
+  "popup_allow": {
+    "message": "Let DSH control this browser"
+  },
+  "popup_waiting_hint": {
+    "message": "Open DSH Desktop and check that “Browser extension” is on in the Computer Use settings."
+  },
+  "popup_off_missing": {
+    "message": "Open the Computer Use settings and turn on “Browser extension”."
+  },
+  "popup_off_hint": {
+    "message": "Open DSH Desktop and turn on “Browser extension” in the Computer Use settings."
+  },
+  "popup_paused_hint": {
+    "message": "Turn on the switch below to let DSH use this browser."
+  },
+  "library_open": { "message": "Find pages and downloads" },
+  "library_pending": { "message": "Review DSH’s search request" },
+  "library_options": { "message": "Browser shortcuts" },
+  "library_panel": { "message": "Open search in the side panel" },
+  "library_menu": { "message": "Show search in the right-click menu" },
+  "library_context": { "message": "Find pages and downloads in DSH" },
+  "library_unavailable": { "message": "Open this menu in a regular browser window." },
+  "popup_companion": {
+    "message": "Requires Computer Use for DSH Desktop on Windows"
+  },
+  "popup_companion_link": {
+    "message": "dsh-computer-use-win 0.6.6 or later"
+  },
+  "popup_companion_link_edge_store": {
+    "message": "dsh-computer-use-win 0.6.7 or later"
+  },
+  "popup_allow_tab": {
+    "message": "Allow this tab"
+  },
+  "tab_approval_hint": {
+    "message": "Open $NAME$ in this tab and choose “$ACTION$”.",
+    "placeholders": { "name": { "content": "$1" }, "action": { "content": "$2" } }
+  },
+  "popup_tab_error": {
+    "message": "Open the extension menu again on the tab you want to allow."
+  }
+}

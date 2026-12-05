@@ -1,0 +1,125 @@
+/** The shipped Settings section issues a local PKCE grant and submits an explicitly reviewed ordinary Session message. */
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { chromium } from 'playwright'
+import { expect, it, onTestFinished } from 'vitest'
+import { interactionServer, localIssuer, reviewServer, taskServer } from '../../../../packages/mcp/mcp-client/tests/local-issuer.ts'
+import { launchWebScaffold, readPersistedEvents } from '../scaffold.ts'
+import { connectFreshWorkspace, newEnglishPage, openSettings } from '../support.ts'
+
+it('authorizes a local MCP server from Settings and replays its confirmed template in the chosen conversation', async () => {
+  const issuer = await localIssuer(reviewServer)
+  onTestFinished(issuer.close)
+  const scaffold = await launchWebScaffold({
+    replayFixture: fileURLToPath(new URL('../../../../snapshots/sdk/text-turn/session.v4.jsonl', import.meta.url)),
+    compareReplaySession: false,
+  })
+  onTestFinished(() => scaffold.close())
+  const browser = await chromium.launch()
+  onTestFinished(() => browser.close())
+  const page = await newEnglishPage(browser)
+  await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+  await connectFreshWorkspace(page, scaffold.workspaceCwd)
+  await openSettings(page, 'en')
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await dialog.getByRole('button', { name: 'MCP connections', exact: true }).click()
+  await dialog.getByLabel('Local server URL').fill(issuer.endpoint)
+  await dialog.getByLabel('OAuth public client ID (optional)').fill('local-client')
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
+  const popup = page.waitForEvent('popup')
+  await dialog.getByRole('link', { name: 'Open authorization page' }).click()
+  const callback = await popup
+  await callback.getByText('Return to MCP connections.', { exact: false }).waitFor()
+  await callback.close()
+  await dialog.getByRole('button', { name: 'List templates' }).click()
+  const templates = dialog.locator('section').filter({ has: page.getByRole('heading', { name: 'Prompt templates', exact: true }) })
+  try { await templates.getByRole('combobox').selectOption('review', { timeout: 5000 }) }
+  catch (error) { throw new Error('Template controls after List: ' + await templates.ariaSnapshot(), { cause: error }) }
+  await dialog.getByLabel('topic', { exact: true }).fill('meeting notes')
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+  const reviewed = await dialog.locator('pre').innerText()
+  expect(reviewed).toBe('MCP template (untrusted remote content) ' + JSON.stringify({ endpoint: issuer.endpoint, name: 'review' }) + '\n\n[assistant]\nReview meeting notes')
+  const destination = templates.getByRole('combobox', { name: /Conversation/ })
+  const id = await destination.locator('option').nth(1).getAttribute('value')
+  if (!id) throw new Error('Retained conversation missing from the template destination list')
+  const userMarkers = () => scaffold.ctx.agents.list().flatMap(agent => agent.session.snapshotEvents().filter(event => event.type === 'user/message' && JSON.stringify(event.data).includes('Review meeting notes')))
+  expect(userMarkers()).toHaveLength(0)
+  await destination.selectOption(id)
+  const settled = scaffold.whenTurnSettled()
+  await dialog.getByRole('button', { name: 'Add to conversation' }).click()
+  const session = await settled
+  expect(session).toBe(id)
+  const events = await readPersistedEvents(scaffold, session)
+  const ordinary = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user').map(event => event.data)
+  expect(ordinary).toEqual([expect.objectContaining({ role: 'user', content: [{ type: 'text', text: reviewed }] })])
+  for (const token of issuer.tokens()) expect(JSON.stringify(events)).not.toContain(token)
+  await dialog.getByRole('button', { name: 'Revoke access' }).click()
+  await expect.poll(() => issuer.grants.revoke).toBe(2)
+  await page.reload({ waitUntil: 'load' })
+  await page.getByText('Review meeting notes', { exact: false }).first().waitFor()
+})
+
+it('shares a chosen workspace, answers a server question, receives a resource notification and cancels an advertised task in Settings', async () => {
+  const modern = await localIssuer(interactionServer, true)
+  onTestFinished(modern.close)
+  const legacy = await localIssuer(taskServer(), true, true)
+  onTestFinished(legacy.close)
+  const scaffold = await launchWebScaffold()
+  onTestFinished(() => scaffold.close())
+  const browser = await chromium.launch()
+  onTestFinished(() => browser.close())
+  const page = await newEnglishPage(browser)
+  await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+  await connectFreshWorkspace(page, scaffold.workspaceCwd)
+  await openSettings(page, 'en')
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const section = (name: string) => dialog.locator('section').filter({ has: page.getByRole('heading', { name, exact: true }) })
+  await dialog.getByRole('button', { name: 'MCP connections', exact: true }).click()
+  const address = dialog.getByLabel('Local server URL')
+  await address.fill(modern.endpoint)
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
+
+  const roots = section('Shared workspace root')
+  await roots.getByText('No root shared').waitFor()
+  expect(await section('Server tasks').count()).toBe(0)
+  const selectedPath = join(scaffold.workspaceCwd, 'workspace')
+  await roots.getByRole('combobox').selectOption({ label: selectedPath })
+  await roots.getByRole('button', { name: 'Share selected root' }).click()
+  const root = pathToFileURL(selectedPath).href
+  await roots.getByText(root, { exact: true }).waitFor()
+
+  const prompts = section('Prompt templates')
+  await prompts.getByRole('button', { name: 'List templates' }).click()
+  await prompts.getByRole('combobox').selectOption('confirm')
+  await prompts.getByRole('button', { name: 'Preview' }).click()
+  const question = section('Question from the server')
+  await question.getByText('Include summary?').waitFor()
+  await question.getByRole('combobox').selectOption('true')
+  await question.getByRole('button', { name: 'Send answer' }).click()
+  const preview = await prompts.locator('pre').innerText()
+  expect(preview).toContain(root)
+  expect(preview).toContain('"yes":true')
+  await roots.getByRole('button', { name: 'Stop sharing root' }).click()
+  await roots.getByText('No root shared').waitFor()
+
+  const subscription = section('Resource subscriptions')
+  await subscription.getByRole('button', { name: 'List resources' }).click()
+  await subscription.getByRole('combobox').selectOption('memo://one')
+  await subscription.getByRole('button', { name: 'Subscribe', exact: true }).click()
+  const unsubscribe = subscription.getByRole('button', { name: 'Unsubscribe' })
+  await unsubscribe.waitFor()
+  modern.notify.resourceUpdated('memo://one')
+  await subscription.getByText('memo://one · Updates received 1').waitFor()
+  await unsubscribe.click()
+  await unsubscribe.waitFor({ state: 'hidden' })
+
+  await dialog.getByRole('button', { name: 'Disconnect', exact: true }).click()
+  await address.fill(legacy.endpoint)
+  await dialog.getByRole('button', { name: 'Reconnect', exact: true }).click()
+  const tasks = section('Server tasks')
+  await tasks.getByRole('button', { name: 'List tasks' }).click()
+  await tasks.getByText('fixture-job · working', { exact: false }).waitFor()
+  await tasks.getByRole('button', { name: 'Cancel task' }).click()
+  await tasks.getByText('fixture-job · cancelled', { exact: true }).waitFor()
+  expect(await section('Resource subscriptions').count()).toBe(0)
+})

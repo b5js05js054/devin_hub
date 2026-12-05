@@ -27,6 +27,7 @@ import { DesktopProjectManager } from './project-manager.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
 import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-view.ts'
 import { installDesktopDirectoryPicker } from './directory-picker.ts'
+import { installDesktopPromptFilePicker } from './prompt-file-preview.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
 import { DesktopBackendController } from './backend-controller.ts'
 import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
@@ -38,6 +39,7 @@ import { DesktopUpdateCoordinator } from './update-coordinator.ts'
 import { DesktopCommandManager } from './command-management.ts'
 import { serveWebDocument, authenticateWebHost, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
+import { DesktopDiagnosticExport } from './diagnostic-export.ts'
 import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
 import { openWelcomeWindow } from './welcome-window.ts'
 import { WELCOME_IPC, needsWelcome } from './welcome-api.ts'
@@ -404,12 +406,13 @@ async function main(): Promise<void> {
   let stopAccount: (() => void) | undefined
   let openedAuthorizeUrl: string | undefined
   let previousRelayReady: boolean | undefined
-  const assertProductSender = (event: IpcMainInvokeEvent): void => {
+  const assertProductSender = (event: IpcMainInvokeEvent): BrowserWindow => {
     assertDesktopSender(event, ['app'])
     if (mainWindow === undefined || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
       || event.senderFrame === null || event.senderFrame !== mainWindow.webContents.mainFrame) {
       throw new Error('dsh desktop: rejected IPC from an unowned renderer')
     }
+    return mainWindow
   }
   let navigation: { window: BrowserWindow; url: string; promise: Promise<void> } | undefined
   const navigateMain = (url: string): Promise<void> => {
@@ -489,6 +492,25 @@ async function main(): Promise<void> {
   }, (state) => {
     if (state.phase === 'error') reportFatal(state.failure, 'host')
     else if (!shuttingDown) backendReady = state.phase === 'ready'
+  })
+
+  const diagnosticExport = new DesktopDiagnosticExport({
+    available: () => !shuttingDown && !isMandatory() && currentDialogWindow()?.isDestroyed() === false,
+    messages: () => currentDesktopLocale().messages,
+    show: ordinaryMessageBox,
+    chooseFile: async (title) => {
+      const parent = currentDialogWindow()
+      if (parent === undefined || parent.isDestroyed()) return undefined
+      const { canceled, filePath } = await dialog.showSaveDialog(parent, {
+        title, defaultPath: 'bailan-diagnostics.json', filters: [{ name: 'JSON', extensions: ['json'] }],
+        properties: ['showOverwriteConfirmation', 'dontAddToRecent'],
+      })
+      return canceled || parent.isDestroyed() ? undefined : filePath
+    },
+    facts: () => ({
+      appVersion: app.getVersion(), locale: currentDesktopLocale().id, backendPhase: backend.state.phase,
+      updatePhase: updateState.phase, logsDirectory: app.getPath('logs'),
+    }),
   })
 
   const updateErrors = new WeakMap<DesktopUpdateState, Promise<void>>()
@@ -690,6 +712,7 @@ async function main(): Promise<void> {
   })
 
   installDesktopDirectoryPicker(() => mainWindow)
+  installDesktopPromptFilePicker(assertProductSender, primaryRuntime)
   installMicrophonePermissions(session.defaultSession, () => mainWindow?.webContents)
   const shortcuts = installDesktopShortcuts(() => mainWindow, app.getPath('userData'),
     process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux', () => { refreshApplicationMenu() }, window => updateOverlays.input(window))
@@ -711,6 +734,7 @@ async function main(): Promise<void> {
     reportFatal(new Error(message), 'web-boot')
   })
 
+  browserGuests.bindDebugIpc(assertProductSender)
   ipcMain.handle(DESKTOP_IPC.browserAcquire, (event, workspace: unknown) => {
     assertProductSender(event)
     return browserGuests.acquire(event.sender, workspace)
@@ -979,6 +1003,12 @@ async function main(): Promise<void> {
       : { label: currentDesktopLocale().messages.aboutMenu, role: 'about' },
     { type: 'separator' },
     { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
+    { label: currentDesktopLocale().messages.diagnosticExportMenu, click: () => {
+      void diagnosticExport.show().catch(() => {
+        const messages = currentDesktopLocale().messages
+        dialog.showErrorBox(messages.diagnosticExportMenu, messages.diagnosticExportStatusUnavailable)
+      })
+    } },
     ...process.platform === 'darwin' || process.platform === 'win32'
       ? [{ label: currentDesktopLocale().messages.cliCommandMenu, click: () => { void commandManager.show() } }] : [],
     ...development ? [

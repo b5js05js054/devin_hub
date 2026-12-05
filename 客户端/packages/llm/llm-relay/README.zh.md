@@ -42,6 +42,8 @@ kind: "package-reference"
 
 路由封装了 `PiAiAdapter`。授权令牌作为每次请求的密钥提供，模型列表缓存在内存中。
 
+当 TypeScript `run_code` 是唯一声明的工具时，中继返回的完整 `write` 调用若含 `file_path`、`content` 和可选的文件审批字段，客户端会保留调用 ID，将其记录并执行为一次 `run_code`。程序将原参数传给 `tools.write`，成功后输出文件路径。嵌套写入遵循会话的文件权限和覆盖检查。参数不完整时保留原调用。
+
 中继在流内返回的错误到达适配器时只剩消息文本。`relayFailureCode` 把中继自身生成的无输出看门狗文本映射为 `TIMEOUT`，把上游连接失败映射为 `TRANSPORT`，因此路由的重试策略会重发这些请求。共享分类器已识别的失败（包括中继转述的上游拒绝）保留原有代码。
 
 <a id="model-experience"></a>

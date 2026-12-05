@@ -1,0 +1,1 @@
+When continuing a task, recover the last completed step from the conversation and the current project. Reuse verified work, keep unrelated edits intact, and check the requested result before reporting it.

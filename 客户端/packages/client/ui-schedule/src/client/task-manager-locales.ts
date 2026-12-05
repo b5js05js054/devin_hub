@@ -3,6 +3,18 @@ import { frequencyEn, frequencyZh } from './frequency-locales.ts'
 
 /** English task-manager dictionary and key domain. */
 export const en = {
+  'recovery.title': 'Activity and recovery',
+  'recovery.host': 'While the host is shut down, goal rounds, reminder delivery and background jobs stop. Opening this page only checks their status.',
+  'recovery.goal': 'Goal',
+  'recovery.reminders': 'Reminders',
+  'recovery.jobs': 'Background jobs',
+  'recovery.unavailable': 'This feature is unavailable in this session.',
+  'recovery.denied': 'You do not have access to reminder details.',
+  'recovery.noReminders': 'This session has no retained reminders.',
+  'recovery.inactive': 'Reminder inactive',
+  'recovery.noDelivery': 'No saved inbox delivery.',
+  'recovery.delivered': 'Last delivered to the inbox at {time}.',
+  'recovery.deliveryHint': 'After the host restarts, due reminders may be delivered. Each receipt confirms arrival in the inbox. Check the conversation for the outcome.',
   'panel': 'Automation tasks',
   'title': 'Automation tasks',
   'new.action': 'New',
@@ -147,6 +159,18 @@ export type TaskManagerKey = keyof typeof en
 
 /** Simplified Chinese dictionary with the same keys as English. */
 export const zh: Record<TaskManagerKey, string> = {
+  'recovery.title': '活动与恢复',
+  'recovery.host': '宿主关闭期间，目标续跑、提醒投递和后台作业均会停止。打开此页只查看状态。',
+  'recovery.goal': '目标',
+  'recovery.reminders': '提醒',
+  'recovery.jobs': '后台作业',
+  'recovery.unavailable': '当前会话无法使用此功能。',
+  'recovery.denied': '你没有查看提醒详情的权限。',
+  'recovery.noReminders': '此会话没有保留的提醒。',
+  'recovery.inactive': '提醒已停用',
+  'recovery.noDelivery': '暂无已保存的收件箱投递记录。',
+  'recovery.delivered': '最近于 {time} 投递至收件箱。',
+  'recovery.deliveryHint': '宿主重新启动后可能投递到期提醒。投递记录仅确认消息已进入收件箱，执行结果请在会话中查看。',
   'panel': '自动化任务',
   'title': '自动化任务',
   'new.action': '新建',

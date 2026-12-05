@@ -11,7 +11,7 @@ import {
   IconUserOutlineRegular, IconUsersOutlineRegular, StateDot, Tag, Tooltip,
   useAnchoredPosition, useDismissOnOutsidePointer, type StateDotState,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { NS, type TeamKey } from './locales.ts'
@@ -43,7 +43,8 @@ const NO_SUBAGENTS: readonly SubagentEntry[] = []
 
 /** Full props of the Team conversation-header action. */
 export type TeamActionProps =
-  PropsRuntime<'conversation.session.header.actions'> & TeamActionInjected & PropsLocale<typeof NS>
+  PropsRuntime<'conversation.session.header.actions'> & PropsRenderSlots<'conversation.agent-team.jobs' | 'conversation.agent-team.project-boards'>
+  & TeamActionInjected & PropsLocale<typeof NS>
 
 function statusKey(status: TeamTask['status']): TeamKey {
   switch (status) {
@@ -271,9 +272,9 @@ function TaskCard({ task, t }: { task: TeamTask; t: TranslateNS<typeof NS> }) {
   )
 }
 
-/** Render the Team roster, the Lead's other subagents, and the read-only task board. */
+/** Render the Lead's roster, subagents and task board alongside the current conversation's jobs. */
 export function TeamAction({
-  sessionId, useSession, useSessions, useSessionStatus, openTeammate, openSubagent, t,
+  sessionId, useSession, useSessions, useSessionStatus, openTeammate, openSubagent, renderSlot, t,
 }: TeamActionProps) {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -288,7 +289,8 @@ export function TeamAction({
   const parentId = useSession(snapshot => snapshot.subagent?.address.parentSessionId)
   const leadSessionId = useSessions(state => teamRoot(state, parentId ?? sessionId))
   const team = useSessions(state => leadSessionId === undefined ? undefined : state.projectionsBySession[leadSessionId]?.values.agentTeam)
-  const catalog = useSessions(state => leadSessionId === undefined ? undefined : state.projectionsBySession[leadSessionId]?.values.subagentCatalog)
+  const catalog = useSessions(state => leadSessionId === undefined
+    ? undefined : state.projectionsBySession[leadSessionId]?.values.subagentCatalog)
   // A teammate is a catalog child as well; only children outside the roster
   // are listed separately, so no Session appears twice.
   const subagents = useMemo(() => {
@@ -421,6 +423,7 @@ export function TeamAction({
                 {team.failure !== undefined && (
                   <div className={css.error} role="alert"><StateDot state="error" />{t('failure', { message: team.failure })}</div>
                 )}
+                {leadSessionId !== sessionId && <p className={css.emptyNotice}>{t('teamScope')}</p>}
                 <section>
                   <h3>
                     {t('roster')}
@@ -478,6 +481,8 @@ export function TeamAction({
                 </section>
               </>
             )}
+            {renderSlot('conversation.agent-team.jobs', {})}
+            {renderSlot('conversation.agent-team.project-boards', {})}
           </div>
         </div>,
         document.body,

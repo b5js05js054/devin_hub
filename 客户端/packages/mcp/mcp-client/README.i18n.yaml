@@ -9,17 +9,20 @@
   en: c3e635d210dd707e
   zh: bd749579307d6a2d
 /deepseek-ai-dsh-mcp-client/summary:
-  en: 428cc4078a9d5b53
-  zh: 49b867131f518c0f
+  en: 0bfde13d9cd146af
+  zh: df243b2957497f6c
 /deepseek-ai-dsh-mcp-client/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-mcp-client/use-this-package:
-  en: e77871d58566601a
-  zh: c5ef229d22eb3ebf
+  en: 221c2eed29eac6bc
+  zh: 4c21d81aaafe7105
+/deepseek-ai-dsh-mcp-client/use-this-package/operator-connections:
+  en: 03b530ad84a6e95d
+  zh: 50ac3ef28ea1bd99
 /deepseek-ai-dsh-mcp-client/use-this-package/minimal-configuration:
-  en: 4d8b58f6a5e0c3f1
-  zh: 28e1c06aeef33131
+  en: a5ff4ce6aad212cf
+  zh: 1d368b6c1210dbf1
 /deepseek-ai-dsh-mcp-client/use-this-package/tool-naming-and-coexistence:
   en: 75ae9745d5b04796
   zh: 8ae5b8ca6e73296e
@@ -27,8 +30,8 @@
   en: cad16c6102b0e316
   zh: 03841eea6ead54cd
 /deepseek-ai-dsh-mcp-client/use-this-package/startup-updates-and-reconnection:
-  en: d7b393106cf6b8fc
-  zh: a95bdc34e914b0da
+  en: 7302c6248fab3e34
+  zh: 85510971499d48df
 /deepseek-ai-dsh-mcp-client/understand-the-implementation:
   en: d33ddd080880b3f5
   zh: 64328f5239c26752
@@ -90,8 +93,8 @@
   en: 189198f7ace2a991
   zh: 00948145a803d614
 /deepseek-ai-dsh-mcp-client/known-limitations-and-deferred-work:
-  en: 56be94497d0658a1
-  zh: df9bfeee7300a101
+  en: 7d667772d11a207b
+  zh: d9a4d528d99eceb1
 /deepseek-ai-dsh-mcp-client/known-limitations-and-deferred-work/dev-note:
-  en: 0ef388d17ea82af1
-  zh: e7104aeb4b23c660
+  en: dd82b150fe15a257
+  zh: bc5213b1b0e81e7d

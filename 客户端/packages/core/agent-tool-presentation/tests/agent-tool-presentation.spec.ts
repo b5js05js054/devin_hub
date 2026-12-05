@@ -118,6 +118,26 @@ describe('the tool-presentation row', () => {
     expect(assembly.tools.map(tool => tool.name)).toEqual([RUN_CODE_NAME])
   })
 
+  it('selects discovery for one preset and restores eager declarations on unload', async () => {
+    const ctx = await host()
+    try {
+      ctx.tools.register(defineTool({
+        name: 'public_label', description: 'Read a public specimen label.', parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        execute: async () => 'violet',
+      }), { deferLoading: true })
+      const lazy = await mount(ctx, { mode: 'native', discovery: true }, 'lazy')
+      const eager = await mount(ctx, { mode: 'native' }, 'eager')
+      const names = async (scope: Agent) => (await ctx.systemPrompt.assemble({ scope })).tools.map(tool => tool.name)
+      expect(await names(lazy.agent)).toEqual(['echo', 'tool_discovery'])
+      expect(await names(eager.agent)).toEqual(['echo', 'public_label'])
+      await lazy.row.dispose()
+      expect(await names(lazy.agent)).toEqual(['echo', 'public_label'])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('requires a mode rather than defaulting one', () => {
     // An omitted value would mean the row was composed for nothing: a preset
     // without this row already gets the deployment default.

@@ -8,7 +8,7 @@
  * (and the reverse), the one-shared-state contract of the dual entry.
  * Scope disposal drops the directory (HMR safety).
  */
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { createScope } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -104,8 +104,9 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
       return Promise.resolve({ ok: true as const, value: { selected } })
     },
   }
-  const remote = Object.assign(new TestRemote(ctx), { session: sessionRemote })
-  ctx.reflect.provide('remote.session', sessionRemote)
+  // Resolve namespaces through the caller's Cordis injections, as the Gateway does.
+  const remote = Object.assign(new TestRemote(ctx), { [Service.tracker]: { associate: 'remote' } })
+  await ctx.plugin((provider: Context) => { provider.provide('remote.session', sessionRemote) }).await()
   const blocks = new Map<SessionId, { reason: string } | undefined>()
   ctx.provide('conversation', {
     blocks: {
@@ -327,6 +328,26 @@ describe('ui-model-selection dual entry', () => {
       const after = await b.popup().options(projection('s1'), new AbortController().signal)
       expect(after.some(option => option.group?.label === 'BaiLan Account')).toBe(false)
       expect(after.length).toBeGreaterThan(0)
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
+  it('lets another plugin open a fresh directory with only the resolver injected', async () => {
+    const b = await bench()
+    try {
+      const id = sid('consumer')
+      b.mint(id)
+      const consumer = b.ctx.plugin({ inject: ['modelDirectories'], apply() {} })
+      await consumer.await()
+      expect(() => consumer.ctx.remote.session).toThrow('without inject')
+      const directory = consumer.ctx.modelDirectories.directoryFor(id)
+      expect(directory.store).toBe(b.seat().inject!(id).directory)
+      await expect(directory.load()).resolves.toMatchObject({ groups: GROUPS })
+      const selected = { provider: 'external', model: 'deepseek-v4-flash' }
+      await expect(directory.select(selected)).resolves.toEqual({ ok: true, value: undefined })
+      expect(b.hostCurrent()).toEqual(selected)
+      expect(b.calls).toEqual({ models: 1, select: 1 })
     } finally {
       await b.ctx.fiber.dispose()
     }

@@ -329,6 +329,11 @@ export function renderToolsSdk(schemas: ToolSdkSchema[], programFormat: 'functio
   ].join('\n\n')
   const jsonValue = 'type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }'
   const instructions = renderSdkInstructions(programFormat)
+  const write = sorted.find(schema => schema.name === 'write')
+  const fields = (write?.parameters as JsonSchemaNode | undefined)?.properties
+  const fileHint = fields?.file_path?.type === 'string' && fields.content?.type === 'string'
+    ? '\n\nPass file contents to `await tools.write({ file_path, content })` as a JSON-quoted string. This keeps backticks and `${...}` in HTML and scripts literal.'
+    : ''
   const programInstructions = renderSdkProgramInstructions(programFormat)
-  return `${instructions}${renderBashExample(sorted, programFormat)}\n\n${programInstructions}\n\n\`\`\`ts\n${jsonValue}\n\n${declaration}\n\`\`\``
+  return `${instructions}${renderBashExample(sorted, programFormat)}${fileHint}\n\n${programInstructions}\n\n\`\`\`ts\n${jsonValue}\n\n${declaration}\n\`\`\``
 }

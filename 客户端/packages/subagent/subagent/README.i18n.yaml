@@ -26,9 +26,12 @@
 /deepseek-ai-dsh-subagent/use-this-package/activation-capacity:
   en: 7c9548b9d02efe1f
   zh: e23bd30b4c9cdabd
+/deepseek-ai-dsh-subagent/use-this-package/shared-model-budget:
+  en: f8fec7de52074d65
+  zh: 12003b4f5df17178
 /deepseek-ai-dsh-subagent/use-this-package/local-and-external-children:
-  en: 013644290e74493e
-  zh: 05014c3c3773edeb
+  en: 3fb9afc60129abd1
+  zh: 44854804fd575207
 /deepseek-ai-dsh-subagent/use-this-package/child-presets:
   en: a740e5e9bdd661d9
   zh: 712a5458fc8b3615
@@ -36,8 +39,8 @@
   en: c7da2db38d343b7c
   zh: 53fdbb385e4a0088
 /deepseek-ai-dsh-subagent/use-this-package/host-result-finalization:
-  en: cf9c2b69af184706
-  zh: 22b2418b617eaf03
+  en: aba4b692ff43e051
+  zh: 95552624917ab2fd
 /deepseek-ai-dsh-subagent/use-this-package/failure-and-recovery:
   en: 245fb0d5c3df5ccf
   zh: e69eed9e5070ce25
@@ -48,8 +51,8 @@
   en: ed526b6f34a3d6bf
   zh: 47a90717b89d4c79
 /deepseek-ai-dsh-subagent/understand-the-implementation/source-map:
-  en: b23d4c085db1fdf2
-  zh: a698519d4dbf60a5
+  en: 4587b626ae4e4a83
+  zh: 430c8ba8416e77f5
 /deepseek-ai-dsh-subagent/understand-the-implementation/provider-preparation-and-structured-output:
   en: f78c5e931f3a3676
   zh: 3c63f637dbaa8101

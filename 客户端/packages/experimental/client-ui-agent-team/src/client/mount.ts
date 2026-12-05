@@ -8,12 +8,20 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { TeamAction, type TeamActionInjected, type TeamSubagentMode } from './TeamAction.tsx'
+import { TeamJobs, type TeamJobsInjected } from './TeamJobs.tsx'
 import { en, NS, zh, type TeamKey } from './locales.ts'
 import { teamRoot } from './team-root.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface SlotMap {
+    /** Background jobs visible to the conversation displaying the open Team panel. */
+    'conversation.agent-team.jobs': { kind: 'single'; scope: 'session' }
+    /** Optional project board viewer in the displayed conversation’s workspace. */
+    'conversation.agent-team.project-boards': { kind: 'single'; scope: 'session' }
+  }
+
   interface LocaleNamespaceMap {
-    /** Agent Teams roster and task-board copy. */
+    /** Agent Teams panel copy. */
     'agent-team': TeamKey
   }
 }
@@ -22,10 +30,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 export const inject = ['sessions', 'uiWorkspace', 'slots', 'locale']
 
 /**
- * Register the Team locale dictionaries and the conversation-header action.
- * The panel reads the Lead Session's `agentTeam` and `subagentCatalog`
- * projections from the shared Session store; this registration performs no
- * Team RPC.
+ * Register the Team action and its dictionaries. The jobs contribution follows
+ * the client jobs service lifetime independently of the Team projections.
  * @param ctx - Client Context carrying the injected navigation, locale, slot, and Session services.
  */
 export function registerAgentTeamUi(ctx: ClientContext): void {
@@ -70,9 +76,21 @@ export function registerAgentTeamUi(ctx: ClientContext): void {
     () => ctx.slots.register({
       name: 'conversation.session.header.actions',
       id: 'agent-team',
+      children: {
+        'conversation.agent-team.jobs': { kind: 'single', scope: 'session' },
+        'conversation.agent-team.project-boards': { kind: 'single', scope: 'session' },
+      },
       order: -20,
       locale: NS,
       inject: () => actions,
     }, TeamAction),
   )
+  ctx.inject(['jobs'], (scope) => {
+    const jobs = scope.jobs
+    scope.slots.inject('conversation.agent-team.jobs', () => scope.slots.register({
+      name: 'conversation.agent-team.jobs',
+      locale: NS,
+      inject: (): TeamJobsInjected => ({ hooks: { jobs: jobs.state }, watchRows: id => jobs.watchRows(id) }),
+    }, TeamJobs))
+  })
 }

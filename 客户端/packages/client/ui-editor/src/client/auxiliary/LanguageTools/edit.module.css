@@ -1,0 +1,11 @@
+.editor { min-width: 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+.rename, .choices { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.label, .line { color: var(--dsw-alias-label-secondary); }
+.input { max-width: 100%; min-width: 6em; padding: 3px 6px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 4px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; }
+.input:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color); outline-offset: 1px; }
+.diff { margin: 6px 0; }
+.change { display: grid; grid-template-columns: minmax(4em,auto) minmax(0,1fr); gap: 2px 8px; font-family: var(--ds-font-family-code); }
+.line { grid-row: span 2; font-variant-numeric: tabular-nums; }
+.change del, .change ins { white-space: pre-wrap; overflow-wrap: anywhere; }
+.change del { color: var(--dsw-alias-state-error-primary); }
+.change ins { color: var(--dsw-alias-state-success-primary); }

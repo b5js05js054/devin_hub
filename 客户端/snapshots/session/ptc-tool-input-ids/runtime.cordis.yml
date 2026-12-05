@@ -1,0 +1,10 @@
+- id: tool-skill
+  disabled: true
+
+- insert:
+    - id: tool-ask-user
+      name: '@deepseek-ai/dsh-tool-ask-user'
+      config:
+        mode: !!js "process.env.DSH_SNAPSHOT_QUESTION_MODE ?? 'legacy'"
+    - id: argument-recovery-fixture
+      name: '../ptc-argument-recovery/answerer.mjs'

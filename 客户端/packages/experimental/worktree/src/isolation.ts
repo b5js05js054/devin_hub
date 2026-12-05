@@ -6,10 +6,12 @@ import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
+import { deadline } from '@deepseek-ai/dsh-timeout'
 import { isolationProjection } from './isolation-state.ts'
 import type { IsolationRecord } from './isolation-state.ts'
 import { filterOverrides, runCommand } from './process.ts'
 import type { ProcessConfig } from './process.ts'
+import { collectChanges, saveReview, type ReviewChanges } from './review.ts'
 import type { CreatedWorktree } from './types.ts'
 
 interface IsolationConfig extends ProcessConfig {
@@ -20,6 +22,20 @@ interface IsolationConfig extends ProcessConfig {
 interface Finalization {
   record: IsolationRecord
   durable: boolean
+  changes: ReviewChanges
+}
+
+/** Keep the review locator intact under SubagentResult.diagnostic's UTF-8 limit. */
+function reviewDiagnostic(account: string, review: string, prior?: string): string {
+  const limit = 4_096
+  const original = [prior, account, review].filter(Boolean).join('\n')
+  if (Buffer.byteLength(original) <= limit) return original
+  const suffix = '\n[diagnostic truncated]'
+  const reference = Buffer.byteLength(review + suffix) < limit ? review : 'Worktree review unavailable: locator exceeds diagnostic limit.'
+  const detail = Buffer.from([account, prior].filter(Boolean).join('\n'))
+  const budget = limit - Buffer.byteLength(reference + '\n' + suffix)
+  const prefix = new TextDecoder().decode(detail.subarray(0, budget), { stream: true })
+  return reference + '\n' + prefix + suffix
 }
 
 /** The continuation manager preserves actionable admission errors for the caller. */
@@ -49,13 +65,19 @@ export class WorktreeIsolation {
     // Root-owned: the child's scope has already unwound when results finalize.
     ctx.on('subagent/result', async (info, next) => {
       const result = await next()
-      const finalization = info.session === undefined ? undefined : this.finalizations.get(info.session)
-      const record = finalization?.record ?? (info.session === undefined ? null : this.state(info.session).record)
-      if (record === null || record === undefined) return result
+      if (info.session === undefined) return result
+      const state = this.state(info.session)
+      const finalization = this.finalizations.get(info.session)
+      const record = finalization?.record ?? state.record
+      if (record === null) return result
       const account = finalization?.durable === false
         ? `Subagent worktree ${record.status}: ${record.path}; branch ${record.branch}. Lifecycle durability failed, so cold resume is not confirmed. ${record.reason}. No automatic merge was performed.`
         : `Subagent worktree ${record.status}: ${record.path}; branch ${record.branch}. ${record.reason}. No automatic merge was performed.`
-      return { ...result, diagnostic: result.diagnostic === undefined ? account : `${result.diagnostic}\n${account}` }
+      const evidence = state.evidence
+      const review = await saveReview(ctx.get('spillStore'), record, result.stopReason,
+        finalization?.changes ?? { status: 'unavailable', files: [], unpreviewedUntracked: 0 },
+        evidence.tests, evidence.omittedTests, this.config.maxOutputBytes)
+      return { ...result, diagnostic: reviewDiagnostic(account, review, result.diagnostic) }
     })
   }
 
@@ -101,7 +123,8 @@ export class WorktreeIsolation {
     return true
   }
 
-  private async git(path: string, args: string[], policy: SandboxExecutionPolicy, signal = this.signal, env: NodeJS.ProcessEnv = {}, allowedExitCodes: readonly number[] = [0]) {
+  private async git(path: string, args: string[], policy: SandboxExecutionPolicy, signal = this.signal,
+    env: NodeJS.ProcessEnv = {}, allowedExitCodes: readonly number[] = [0]) {
     return runCommand(this.ctx, this.config, policy, path,
       [this.config.gitCommand, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], signal, allowedExitCodes, env)
   }
@@ -124,6 +147,7 @@ export class WorktreeIsolation {
 
   private async finish(session: Session, initial: IsolationRecord): Promise<void> {
     let record: IsolationRecord = { ...initial, status: 'retained', reason: 'cleanup could not establish a safe deletion' }
+    let changes: ReviewChanges = { status: 'unavailable', files: [], unpreviewedUntracked: 0 }
     try {
       const policy = this.ctx.sandboxPolicy.resolve({ session })
       await this.verify(initial, policy, this.signal)
@@ -137,6 +161,7 @@ export class WorktreeIsolation {
         // No force: Git must also reject a concurrent edit or a locked checkout.
         await this.git(initial.repositoryRoot, ['worktree', 'remove', '--', initial.path], policy, this.signal, overrides)
         record = { ...initial, status: 'removed', reason: 'empty' }
+        changes = { status: 'complete', files: [], unpreviewedUntracked: 0 }
         try {
           // Compare-and-delete only our unchanged branch, never a repointed ref.
           await this.git(initial.repositoryRoot, ['update-ref', '-d', `refs/heads/${initial.branch}`, initial.baseCommit], policy)
@@ -144,10 +169,22 @@ export class WorktreeIsolation {
           record = { ...record, reason: `empty checkout removed; branch deletion refused: ${error instanceof Error ? error.message : String(error)}` }
         }
       }
+      if (record.status === 'retained' && this.ctx.get('spillStore') !== undefined) {
+        using timeout = deadline(this.signal, this.config.timeoutMs, 'WORKTREE_REVIEW_TIMEOUT')
+        const git = async (args: string[], codes?: number[]) =>
+          (await this.git(initial.path, args, policy, timeout.signal, overrides, codes)).stdout
+        try {
+          changes = await collectChanges(this.ctx, record, this.state(session).evidence.writes,
+            git, this.config.maxOutputBytes, timeout.signal)
+        } catch (error) {
+          // A refused or oversized listing leaves the retained checkout available for manual inspection.
+          void error
+        }
+      }
     } catch (error) {
       record = { ...record, reason: `cleanup refused: ${error instanceof Error ? error.message : String(error)}` }
     }
-    const finalization: Finalization = { record, durable: false }
+    const finalization: Finalization = { record, durable: false, changes }
     this.finalizations.set(session, finalization)
     try {
       finalization.durable = await this.record(session, record)

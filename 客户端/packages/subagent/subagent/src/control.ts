@@ -86,6 +86,15 @@ export function rejectControl(
           { childSessionId },
           { cause: error },
         )
+      case 'SHARED_BUDGET_TIME':
+      case 'SHARED_BUDGET_REQUESTS':
+      case 'SHARED_BUDGET_CONCURRENCY':
+      case 'SHARED_BUDGET_TOKENS':
+      case 'SHARED_BUDGET_UNKNOWN_USAGE':
+      case 'SHARED_BUDGET_UNBOUNDED':
+      case 'SHARED_BUDGET_ROOT':
+      case 'SHARED_BUDGET_UNAVAILABLE':
+        throw new RemoteError('subagent/delivery-unavailable', `${error.code}: ${error.message}`, { childSessionId }, { cause: error })
       case 'DRAINING':
       case 'ACTIVATION_CLOSING':
       case 'ACTIVATION_LIMIT_REACHED':

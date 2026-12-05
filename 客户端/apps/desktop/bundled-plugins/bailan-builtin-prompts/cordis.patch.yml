@@ -1,0 +1,6 @@
+- insert:
+    - id: builtin-prompts
+      name: bailan-builtin-prompts
+      config:
+        infiniteGen2Enabled: false
+        gptInstructEnabled: false

@@ -5,6 +5,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { TIMED_WAIT_PARAMETER } from '@deepseek-ai/dsh-user-questions'
+import { resolveQuestionBatch } from '@deepseek-ai/dsh-user-questions/question-input'
 import type {
   AskUserQuestionAnswer, AskUserQuestionRequestEvent,
 } from '@deepseek-ai/dsh-user-questions/types'
@@ -16,17 +17,48 @@ function validateTimeout(timeout: number): number {
   return timeout
 }
 
-function validateQuestionIds(questions: readonly { readonly id: string }[]): void {
-  const ids = new Set<string>()
-  for (const question of questions) {
-    if (ids.has(question.id)) throw new Error(`question id ${JSON.stringify(question.id)} must be unique within this call`)
-    ids.add(question.id)
-  }
-}
+const questionFields = {
+  id: { type: 'string', description: 'Optional ID echoed in the answer. Omit it to use an available qN ID.' },
+  question: { type: 'string', description: 'The specific question to ask the user.' },
+  header: {
+    type: 'string',
+    description: 'Optional short heading for the question, such as "Confirm" or "Choose Mode".',
+  },
+  options: {
+    type: 'array',
+    description: 'Optional choices to show the user. If you recommend one, put it first and append "(Recommended)" to that label.',
+    items: {
+      type: 'object',
+      additionalProperties: true,
+      properties: {
+        label: { type: 'string', required: true, description: 'Short user-facing option label.' },
+        description: { type: 'string', description: 'One sentence explaining the tradeoff or impact.' },
+      },
+    },
+  },
+  multi_select: {
+    type: 'boolean',
+    description: 'Whether the user may select more than one option. Defaults to false.',
+  },
+} as const
+
+/** Parameters shared by the blocking and timed tools. Supply a batch or one top-level question. */
+export const questionParameters = {
+  questions: {
+    type: 'array',
+    description: 'Questions to ask the user before continuing. For a single question you can instead use the top-level question and its fields.',
+    items: {
+      type: 'object',
+      additionalProperties: true,
+      properties: { ...questionFields, question: { ...questionFields.question, required: true } },
+    },
+  },
+  ...questionFields,
+} as const
 
 const description = 'Ask brief, direct, self-contained questions about missing information, preferences, or decisions. '
   + 'Use user-facing terms; assume no knowledge of background work or internal names. '
-  + 'Use distinct stable question IDs. A submitted skipped question is an answer item with empty selected and no custom; '
+  + 'A submitted skipped question is an answer item with empty selected and no custom; '
   + 'pending instead means no answer batch arrived before the timeout and the user can still answer.'
 
 /**
@@ -42,7 +74,7 @@ const pendingNotice = 'No answer batch arrived before the timeout. This is pendi
   + 'Do not treat this as permission.'
 
 interface ToolQuestion {
-  readonly id: string
+  readonly id?: string
   readonly question: string
   readonly header?: string
   readonly options?: { readonly label: string; readonly description?: string }[]
@@ -60,17 +92,20 @@ interface ToolAnswerResult {
 
 /**
  * Translate the model schema into the service request without changing ownership.
- * @param questions - Model-supplied questions in tool-schema form.
+ * @param args - A question list or the fields of a single question.
  * @param exec - Execution context that owns the agent and cancellation signal.
  * @returns The corresponding user-question service request.
- * @throws {ToolArgsError} If a question supplies a non-boolean alias without a canonical flag.
+ * @throws {ToolArgsError} If neither or both input forms are present, IDs repeat, or the selection flag is invalid.
  */
 export function questionRequest(
-  questions: readonly ToolQuestion[],
+  args: Partial<ToolQuestion> & { readonly questions?: readonly ToolQuestion[] },
   exec: Pick<ToolExecution, 'agent' | 'signal'>,
 ): AskUserQuestionRequestEvent {
+  const batch = resolveQuestionBatch<ToolQuestion>(args.questions,
+    args.question === undefined ? undefined : { ...args, question: args.question })
+  if ('error' in batch) throw new ToolArgsError([batch.error])
   return {
-    questions: questions.map((question, index) => {
+    questions: batch.questions.map((question, index) => {
       const multiSelect = question.multi_select ?? question.multiSelect
       if (multiSelect !== undefined && typeof multiSelect !== 'boolean') {
         throw new ToolArgsError([`questions[${String(index)}].multiSelect must be a boolean. Use multi_select: true or false.`])
@@ -110,44 +145,11 @@ function answerResult(result: AskUserQuestionAnswer): ToolAnswerResult {
  */
 export function registerTimedAskUser(ctx: Context, timeout = 120): void {
   const defaultTimeout = validateTimeout(timeout)
-  /* jscpd:ignore-start -- The timed schema intentionally shares question fields with the legacy tool. */
   ctx.tools.register(defineTool({
     name: 'ask_user_question',
     description,
     parameters: {
-      questions: {
-        type: 'array',
-        required: true,
-        description: 'Questions to ask the user.',
-        items: {
-          type: 'object',
-          additionalProperties: true,
-          properties: {
-            id: { type: 'string', required: true, description: 'Stable id for this question; echoed in the answer.' },
-            question: { type: 'string', required: true, description: 'The specific question to ask the user.' },
-            header: {
-              type: 'string',
-              description: 'Optional short heading for the question, such as "Confirm" or "Choose Mode".',
-            },
-            options: {
-              type: 'array',
-              description: 'Optional choices to show the user. If you recommend one, put it first and append "(Recommended)" to that label.',
-              items: {
-                type: 'object',
-                additionalProperties: true,
-                properties: {
-                  label: { type: 'string', required: true, description: 'Short user-facing option label.' },
-                  description: { type: 'string', description: 'One sentence explaining the tradeoff or impact.' },
-                },
-              },
-            },
-            multi_select: {
-              type: 'boolean',
-              description: 'Whether the user may select more than one option. Defaults to false.',
-            },
-          },
-        },
-      },
+      ...questionParameters,
       // The `userQuestions` projection reads this parameter's presence out of
       // the logged request header to tell a timed call from a legacy one.
       [TIMED_WAIT_PARAMETER]: {
@@ -198,8 +200,7 @@ export function registerTimedAskUser(ctx: Context, timeout = 120): void {
     },
     async execute(args, exec) {
       const timeout = validateTimeout(args.timeout ?? defaultTimeout)
-      validateQuestionIds(args.questions)
-      const request = questionRequest(args.questions, exec)
+      const request = questionRequest(args, exec)
       if (timeout !== -1) {
         if (exec.agent === undefined) throw new Error('timed questions require a live agent')
         const result = await ctx.userQuestions.askTimed({ ...request, agent: exec.agent }, exec.callId, timeout * 1000)
@@ -212,5 +213,4 @@ export function registerTimedAskUser(ctx: Context, timeout = 120): void {
       return answerResult(result)
     },
   }))
-  /* jscpd:ignore-end */
 }

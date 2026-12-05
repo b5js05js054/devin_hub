@@ -437,6 +437,31 @@ describe('task admission and package contracts', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it.each([
+    { execution: 'continuable' },
+    { interactiveApproval: true },
+    { resume: true },
+    { structuredEvents: true },
+    { workspaceDiff: true },
+  ] as const)('rejects unsupported direct and managed capability requirements %j before SDK startup', async (requiredCapabilities) => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SessionProjectionRegistry)
+      await mountWorkingDirectoryFixture(ctx)
+      await ctx.plugin(SubagentRuntime)
+      await ctx.plugin(LocalSubprocessRuntime)
+      await ctx.plugin(claudeCode, {})
+      const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+      const provider = ctx.subagents.getProvider('claude-code')!
+      await expect(provider.start!({ ...request(), cwd: process.cwd(), requiredCapabilities }))
+        .rejects.toMatchObject({ name: 'SubagentError', code: 'UNSUPPORTED_CAPABILITY' })
+      await expect(startExternalActivation(ctx, 'claude-code', { ...request(), requiredCapabilities }))
+        .rejects.toMatchObject({ name: 'SubagentError', code: 'UNSUPPORTED_CAPABILITY' })
+      expect(queryMock).not.toHaveBeenCalled()
+      expect(spawn).not.toHaveBeenCalled()
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('registers the default descriptor, validates config, and unregisters on HMR', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)
@@ -447,11 +472,23 @@ describe('task admission and package contracts', () => {
     expect(ctx.subagents.getProvider('claude-code')).toMatchObject({
       name: 'claude-code',
       capabilities: {
+        execution: 'one-shot',
+        interactiveApproval: false,
+        resume: false,
+        structuredEvents: false,
+        workspaceDiff: false,
         agentPreset: false,
         outputSchema: false,
         depthLimit: false,
       },
       inheritsParentContext: false,
+    })
+    expect(ctx.subagents.getCapabilities('claude-code')).toMatchObject({
+      execution: 'one-shot',
+      interactiveApproval: false,
+      resume: false,
+      structuredEvents: false,
+      workspaceDiff: false,
     })
     expect(ctx.subagents.list()).toEqual(['claude-code'])
     await fiber.dispose()

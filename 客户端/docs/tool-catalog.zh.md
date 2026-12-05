@@ -552,14 +552,14 @@ browser 通过 ctx.subprocess，在调用方 Session 自己的浏览器中按顺
   "properties": {
     "questions": {
       "type": "array",
-      "description": "Questions to ask the user before continuing.",
+      "description": "Questions to ask the user before continuing. For a single question you can instead use the top-level question and its fields.",
       "items": {
         "type": "object",
         "additionalProperties": true,
         "properties": {
           "id": {
             "type": "string",
-            "description": "Stable id for this question; echoed in the answer."
+            "description": "Optional ID echoed in the answer. Omit it to use an available qN ID."
           },
           "question": {
             "type": "string",
@@ -596,15 +596,48 @@ browser 通过 ctx.subprocess，在调用方 Session 自己的浏览器中按顺
           }
         },
         "required": [
-          "id",
           "question"
         ]
       }
+    },
+    "id": {
+      "type": "string",
+      "description": "Optional ID echoed in the answer. Omit it to use an available qN ID."
+    },
+    "question": {
+      "type": "string",
+      "description": "The specific question to ask the user."
+    },
+    "header": {
+      "type": "string",
+      "description": "Optional short heading for the question, such as \"Confirm\" or \"Choose Mode\"."
+    },
+    "options": {
+      "type": "array",
+      "description": "Optional choices to show the user. If you recommend one, put it first and append \"(Recommended)\" to that label.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Short user-facing option label."
+          },
+          "description": {
+            "type": "string",
+            "description": "One sentence explaining the tradeoff or impact."
+          }
+        },
+        "required": [
+          "label"
+        ]
+      }
+    },
+    "multi_select": {
+      "type": "boolean",
+      "description": "Whether the user may select more than one option. Defaults to false."
     }
-  },
-  "required": [
-    "questions"
-  ]
+  }
 }
 ```
 
@@ -2778,6 +2811,10 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
               "in_progress",
               "completed"
             ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Optional caller label, omitted from saved and returned todos."
           }
         },
         "required": [

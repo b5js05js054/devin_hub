@@ -53,37 +53,43 @@ function text(result: { content: { type: string; text?: string }[] }): string {
 }
 
 describe('dsh-tool-todo', () => {
-  it('registers a `todo_write` tool whose schema is an array of {content,status}', async () => {
+  it('requires content and status and accepts an optional string id on each todo', async () => {
     const ctx = await setup(true)
     const schema = ctx.tools.schemas().find(s => s.name === 'todo_write')
     expect(schema).toBeDefined()
     const props = (schema!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
     expect(Object.keys(props)).toEqual(['todos'])
-    const todos = props.todos as { type: string; items?: { properties?: Record<string, { type: string; enum?: string[] }> } }
+    const todos = props.todos as { type: string; items: { properties: Record<string, unknown> } }
     expect(todos.type).toBe('array')
-    const itemProps = todos.items?.properties ?? {}
-    expect(Object.keys(itemProps).sort()).toEqual(['content', 'status'])
-    expect(itemProps.status?.enum).toEqual(['pending', 'in_progress', 'completed'])
+    expect(todos.items).toMatchObject({ additionalProperties: false, required: ['content', 'status'] })
+    expect(todos.items.properties).toEqual({
+      content: expect.objectContaining({ type: 'string' }),
+      status: expect.objectContaining({ type: 'string', enum: ['pending', 'in_progress', 'completed'] }),
+      id: expect.objectContaining({ type: 'string' }),
+    })
   })
 
-  it('appends a todo/write event carrying the whole list to the calling session', async () => {
+  it.each(['with', 'without'] as const)('writes only content and status %s caller ids', async (mode) => {
     const ctx = await setup(true)
     const agent = agentWithSession('writer')
     const todos: TodoItem[] = [
       { content: 'plan', status: 'in_progress' },
       { content: 'build', status: 'pending' },
+      { content: 'test', status: 'pending' },
     ]
-    const result = await callTodo(ctx, { todos }, { agent })
-    expect(result.isError).toBe(false)
+    const input = mode === 'with' ? todos.map((todo, index) => ({ ...todo, id: String(index + 1) })) : todos
+    const result = await callTodo(ctx, { todos: input }, { agent })
+    expect(result.isError, text(result)).toBe(false)
     if (result.isError) throw new Error('expected todo_write success')
     expect(result.value).toEqual({
       todos,
-      counts: { pending: 1, inProgress: 1, completed: 0 },
+      counts: { pending: 2, inProgress: 1, completed: 0 },
     })
-    expect(text(result)).toContain('1 pending, 1 in progress, 0 completed')
+    expect(text(result)).toBe('Updated todo list: 2 pending, 1 in progress, 0 completed.')
 
     const event = agent.session.snapshotEvents().findLast(e => e.type === 'todo/write')!
     expect(event.data.todos).toEqual(todos)
+    expect(ctx.sessionProjections.snapshot(agent.session).values.todos).toEqual(todos)
   })
 
   it('stores the trimmed content (the dedupe/length key), not the raw input', async () => {
@@ -189,12 +195,20 @@ describe('dsh-tool-todo', () => {
   it.each([
     { label: 'empty content', todos: [{ content: '   ', status: 'pending' }], fragment: 'non-empty' },
     { label: 'duplicate content', todos: [{ content: 'dup', status: 'pending' }, { content: 'dup', status: 'completed' }], fragment: 'duplicate' },
-    { label: 'unknown item keys', todos: [{ content: 'a', status: 'pending', children: [] }], fragment: 'not a declared property' },
+    { label: 'numeric content', todos: [{ content: 1, status: 'pending', id: '1' }], fragment: '"todos[0].content" must be a string' },
+    { label: 'numeric id', todos: [{ content: 'a', status: 'pending', id: 1 }], fragment: '"todos[0].id" must be a string' },
+    {
+      label: 'unknown item keys',
+      todos: [{ content: 'a', status: 'pending', id: '1', children: [] }],
+      fragment: '"todos[0].children" is not a declared property',
+    },
   ])('rejects $label as an isError result', async ({ todos, fragment }) => {
     const ctx = await setup(true)
-    const result = await callTodo(ctx, { todos })
+    const agent = agentWithSession()
+    const result = await callTodo(ctx, { todos }, { agent })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain(fragment)
+    expect(agent.session.snapshotEvents().some(e => e.type === 'todo/write')).toBe(false)
   })
 
   it('rejects a non-agent caller (the list has no owning session)', async () => {

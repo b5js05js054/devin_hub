@@ -6,11 +6,15 @@
 
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { UsageRate } from './usage-report.ts'
 
 export type { ContextBreakdownProjection, ContextPressureProjection, TokenUsageProjection } from './projection.ts'
 
-/** Token-meter plugin configuration; the fixed estimator has no settings. */
-export type TokenMeterConfig = Record<string, never>
+/** Optional effective-dated prices for USD estimates in human usage reports. */
+export interface TokenMeterConfig {
+  /** Effective-dated prices used to estimate the USD cost of reported tokens. */
+  rates?: UsageRate[]
+}
 
 /** The baseline from which a signed surface delta produces current pressure. */
 export type TokenMeasurementBaseline =

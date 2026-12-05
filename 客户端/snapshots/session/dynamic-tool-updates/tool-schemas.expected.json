@@ -412,6 +412,10 @@
                     "in_progress",
                     "completed"
                   ]
+                },
+                "id": {
+                  "type": "string",
+                  "description": "Optional caller label, omitted from saved and returned todos."
                 }
               },
               "required": [
@@ -1053,6 +1057,10 @@
                       "in_progress",
                       "completed"
                     ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "Optional caller label, omitted from saved and returned todos."
                   }
                 },
                 "required": [
@@ -1685,6 +1693,10 @@
                       "in_progress",
                       "completed"
                     ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "Optional caller label, omitted from saved and returned todos."
                   }
                 },
                 "required": [

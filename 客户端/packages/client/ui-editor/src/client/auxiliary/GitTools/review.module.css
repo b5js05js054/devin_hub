@@ -1,0 +1,9 @@
+.section { display: grid; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.inputs, .files { display: grid; min-width: 0; gap: 4px; margin: 0; padding: 0; border: 0; }
+.inputs { justify-items: start; }
+.inputs > label { display: grid; gap: 2px; width: 100%; }
+.inputs select, .inputs textarea, .inputs > label > input { box-sizing: border-box; max-width: 100%; font: inherit; color: inherit; background: var(--dsw-alias-bg-base); border: 0.5px solid var(--dsw-alias-border-l2); }
+.files label { display: flex; align-items: baseline; gap: 6px; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 8px; margin: 0; }
+.facts dt { color: var(--dsw-alias-label-secondary); }
+.facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }

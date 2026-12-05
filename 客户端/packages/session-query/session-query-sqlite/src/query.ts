@@ -140,15 +140,19 @@ export function normalizeEventRequest(
 /**
  * Compile logical-session predicates against selected-document columns.
  * @param filters - validated ANDed logical-session clauses.
+ * @param compactIds - bind a message index membership set as one JSON array.
  * @returns parameterized SQL fragment and ordered bindings.
  */
-export function buildSessionWhere(filters: readonly SessionResultFilter[]): SqlWhere {
+export function buildSessionWhere(filters: readonly SessionResultFilter[], compactIds = false): SqlWhere {
   const clauses: string[] = []
   const params: Array<string | number> = []
   for (const filter of filters) {
     switch (filter.kind) {
       case 'id':
-        addList(clauses, params, 'session_id', filter.values)
+        if (compactIds) {
+          clauses.push('session_id IN (SELECT value FROM json_each(?))')
+          params.push(JSON.stringify(filter.values))
+        } else addList(clauses, params, 'session_id', filter.values)
         break
       case 'cwd':
         addNullableList(clauses, params, 'cwd', filter.values)

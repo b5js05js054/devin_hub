@@ -1,0 +1,5 @@
+- list "Background jobs":
+  - listitem:
+    - button "Finished 1" [expanded]
+    - button "Clear"
+  - listitem: "pwsh for ($i = 0; $i -lt 3000; $i++) { if (Test-Path '.background-job-list.release') { break }; Start-Sleep -Milliseconds 200 } cancelled killed before exit; cancelled by the user {{duration}} Owner session: background-job-list-web-e2e"

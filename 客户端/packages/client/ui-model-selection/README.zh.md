@@ -55,7 +55,7 @@ composer 菜单中的模型名称和推理等级均使用 400（regular）字重
 
 ### 不可路由的会话
 
-目录可用性不会阻止使用已保存选择发送消息；请求执行负责报告凭据缺失或模型不可用。刷新及刷新失败期间保留上次显示的选择和分组。Host 重置时清空这些显示。退登后选择器隐藏账号提供方，同时保留已保存的提供方／模型 ID 和推理强度。再次登录且该模型可用时恢复目录名称。既有会话日志保持不变。
+目录可用性不会阻止使用已保存选择发送消息；请求执行负责报告凭据缺失或模型不可用。刷新期间，选择器保留上次显示的选择和分组。刷新失败时继续显示这些内容并报告错误。再次打开选择器会重试加载。Host 重置时清空这些显示。退登后选择器隐藏账号提供方，同时保留已保存的提供方／模型 ID 和推理强度。再次登录且该模型可用时恢复目录名称。既有会话日志保持不变。
 
 ### 选择失败
 
@@ -73,7 +73,7 @@ composer 菜单中的模型名称和推理等级均使用 400（regular）字重
 
 composer 的 `ModelSelect` 与 `/model` 选项构建器共用[提供方排序](src/client/provider-order.ts)，两个搜索框均在每个提供方内使用 `rankByName`。命令通过 [popupSelect API](../ui-commands/README.zh.md#use-this-package) 提供可选分组与 `searchMode: 'fuzzy-label'`；两个入口均使用 `MenuGroup`，并在渲染分组变化时重建其吸顶观察器。命令弹窗撑满 composer 浮层，按钮则保留紧凑菜单。
 
-两个入口共用一份由 `ModelDirectoryResolver`（`ctx.modelDirectories`）持有的会话级目录：`/model` popupSelect 贡献项（经 `ctx.commandUi` 注册）与 composer 的具名 `conversation.input.model` 位都经 `session.models` 加载会话的可用目录、经 `session.selectModel` 通过同一个 `ModelDirectory` 实例提交，因此任一入口所做的切换正是另一个入口接下来显示的。目录加载与选择共享一个代次计数器，旧响应不会覆盖新结果。目录把最近一次提交的选择发布为 `pending`，直到它完成或被连接重置作废；连接重置丢弃所有常驻投影，并在显示前重新拉取 Host 恢复的选择。目录按会话惰性解析，随会话作用域一并 dispose（资源释放）；已寻址 subagent 会话不公开任一入口。每份常驻目录都会直接在转发的 `llm/adapters-updated`、`settings/document-updated` 与凭据更新事件上重拉。
+`/model` 弹窗和输入框的模型选择器共用 `ctx.modelDirectories.directoryFor(sessionId)` 返回的 `ModelDirectory`。调用插件只需注入 `modelDirectories`。解析器通过自身声明的 `sessions` 和 `remote.session` 依赖打开目录，并通过 `session.selectModel` 提交选择。每个活动会话绑定持有一份目录，作用域释放时销毁。已寻址的子代理会话隐藏两个选择入口。`session.modelCatalog` 为同一 Host 连接代次提供共享目录。适配器、设置和凭据变更触发刷新，连接重置会作废待定选择并丢弃上一代 Host 的目录。
 
 </details>
 

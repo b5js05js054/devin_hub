@@ -394,6 +394,8 @@ class TodoWriteArgsTodos(TypedDict):
     content: str
     # pending (not started) | in_progress (now) | completed (done).
     status: Literal["pending", "in_progress", "completed"]
+    # Optional caller label, omitted from saved and returned todos.
+    id: NotRequired[str]
 
 class TodoWriteArgs(TypedDict):
     # The COMPLETE task list, replacing any previous list.

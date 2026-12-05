@@ -42,7 +42,7 @@ import {
   type DeleteSessionInjected, type SessionDeleteConfirmInjected, type SessionDeleteRequest,
   type SessionArchiveConfirmInjected, type SessionArchiveConfirmRequest,
   type RenameSessionInjected, type RowToast, type RowToastInjected, type RowToastState, type SessionRenameDialogInjected,
-  type SessionIdInjected, type WorkspaceBrowserInjected, type WorkspacePickerInjected,
+  type SessionIdInjected, type WorkspaceBrowserInjected, type WorkspacePickerInjected, type WorkspaceSessionInsights,
 } from './contract/slots.ts'
 import { createWorkspaceShortcutControls, installWorkspaceShortcuts } from './shortcuts.ts'
 import { UiWorkspaceService } from './navigation.ts'
@@ -63,9 +63,8 @@ import { en, zh, type WorkspaceKey } from './locales.ts'
 export type { StartSessionOptions, UiWorkspace } from './navigation.ts'
 export type {
   DirectoryFlowOwnerProps, DirectoryFlowSlotName, DirectoryPickingHooks, DirectoryPickingInjected,
-  MenuOpenState, RowToast, SessionRenameTarget, SessionRowOwnerProps, UseMenuOpenState, WorkspaceBrowserInjected,
-  SessionRowScheduleOwnerProps,
-  WorkspaceBrowserProps,
+  MenuOpenState, RowToast, SessionRenameTarget, SessionRowOwnerProps, UseMenuOpenState,
+  SessionRowScheduleOwnerProps, WorkspaceBrowserInjected, WorkspaceBrowserProps,
   WorkspacePickerInjected, WorkspacePickerProps,
 } from './contract/slots.ts'
 export type { WorkspaceKey } from './locales.ts'
@@ -137,11 +136,34 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-workspace: dictionaries')
   const shortcutControls = createWorkspaceShortcutControls()
 
-  const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal) => {
-    const result = await sessions.search(query, signal)
+  const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (...args) => {
+    const result = await sessions.search(...args)
     if (!result.ok) throw new Error(result.error.message)
     return result.value
   }
+
+  const sessionInsights = createSnapshotStore<WorkspaceSessionInsights | undefined>(undefined)
+  ctx.inject(['remote.session'], scope => {
+    const session = scope.remote.session
+    sessionInsights.set({
+      readMatch: async (request, signal) => {
+        const result = await session.readSearchMatch(request, signal)
+        if (!result.ok) throw new Error(result.error.message)
+        return result.value
+      },
+      usageReport: async (request, signal) => {
+        const result = await session.usageReport(request, signal)
+        if (!result.ok) throw new Error(result.error.message)
+        return result.value
+      },
+      rebuildSearchIndex: async (sessionId, signal) => {
+        const result = await session.rebuildSearchIndex({ sessionId }, signal)
+        if (!result.ok) throw new Error(result.error.message)
+        return result.value
+      },
+    })
+    return () => { sessionInsights.set(undefined) }
+  })
 
   // Stable per-surface occupancy sources (the renderer's hook cache keys by
   // source identity): true while the surface's directory-flow hole is filled.
@@ -300,7 +322,7 @@ export function apply(ctx: Context): void {
     requestAddWorkspace: shortcutControls.add,
     closeAddWorkspace: shortcutControls.closeAdd,
     setDirectoryBusy: shortcutControls.directoryBusy,
-    hooks: { directoryFlow: browserFlowSource, hostInfo, workspaceShortcuts: shortcutControls.state, shortcuts: ctx.shortcuts.catalog },
+    hooks: { directoryFlow: browserFlowSource, hostInfo, sessionInsights, workspaceShortcuts: shortcutControls.state, shortcuts: ctx.shortcuts.catalog },
   })
   const pickerInjected = (): WorkspacePickerInjected => ({
     createWorkspace: input => workspaces.create(input),

@@ -64,6 +64,20 @@ it.each(['dsh-app://shell/plugin-manager.html', 'dsh-app://other/index.html', 'h
   expect(electron.ipcRenderer.on.mock.calls.some(([channel]) => channel === DESKTOP_IPC.browserOpenRequested)).toBe(false)
 })
 
+it('picks a prompt file through a path-free application IPC call', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  expect(api.promptFiles).toBeDefined()
+  const preview = { kind: 'selected', name: 'notes.md', text: 'Sample text' }
+  electron.ipcRenderer.invoke.mockResolvedValueOnce(preview)
+  // JavaScript callers can supply extra arguments even to a zero-argument TypeScript operation.
+  await expect(Reflect.apply(api.promptFiles.pick, api.promptFiles, ['/renderer/input.md'])).resolves.toEqual(preview)
+  expect(electron.ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith('dsh-desktop:prompt-files-pick')
+  electron.ipcRenderer.invoke.mockRejectedValueOnce(new Error('IPC closed'))
+  await expect(api.promptFiles.pick()).resolves.toEqual({ kind: 'error', code: 'unavailable' })
+})
+
 it('reads the local machine description only from the application main frame', async () => {
   const description = 'platform=darwin; os=15.6; app_arch=arm64; cpu=Apple M4; memory_gib=32.0'
   vi.stubGlobal('location', new URL('dsh-app://app/index.html'))

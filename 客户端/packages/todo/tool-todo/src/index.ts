@@ -69,10 +69,8 @@ function describe(allowParallel: boolean): string {
 /**
  * Validate the value constraints the ParameterSchemaSpec can't express and build the canonical {@link
  * TodoItem}[]: trimmed non-empty unique content, and at most one `in_progress` item unless the
- * deployment allows parallel work. The registry has already enforced the status enum and rejected
- * unknown item keys (`additionalProperties: false` — the logged snapshot must equal what the model
- * believes it wrote, so a nested/extended item shape fails loud at the schema boundary instead of
- * silently flattening); the cast below records that guarantee.
+ * deployment allows parallel work. The registry enforces the status enum and rejects unknown item
+ * keys. The optional caller label `id` belongs only to the input.
  * @param raw - the model-supplied list, already schema-checked.
  * @param allowParallel - whether several items may be `in_progress` at once.
  * @returns the canonical list.
@@ -151,6 +149,7 @@ export function apply(ctx: Context, config: Config): void {
               enum: [...STATUSES],
               description: 'pending (not started) | in_progress (now) | completed (done).',
             },
+            id: { type: 'string', description: 'Optional caller label, omitted from saved and returned todos.' },
           },
         },
       },

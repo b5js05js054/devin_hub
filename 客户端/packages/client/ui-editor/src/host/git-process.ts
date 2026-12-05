@@ -57,15 +57,21 @@ function filterConfigOverrides(keys: string): string[] {
  * @param args - Host-selected command arguments and validated literal paths.
  * @param signal - cancellation for the complete query.
  * @param allowedExitCodes - accepted Git exit codes, defaulting to zero.
+ * @param input - bounded Host-produced patch, tree entries or ref transaction on standard input.
+ * @param writing - rechecks write authorization for a command that changes Git state.
  * @returns complete bounded stdout and the accepted exit code after subprocess cleanup.
  */
 export async function gitCommand(
   ctx: Context, config: HostConfig, scope: WorkspaceFileScope, cwd: string,
   args: readonly string[], signal: AbortSignal, allowedExitCodes: readonly number[] = [0],
+  input?: string, writing = false,
 ): Promise<GitOutput> {
   const session = ctx.sessions.get(scope.sessionId)
   if (session === undefined) throw new RemoteError('ide-git/session-unavailable', 'Open the Session before querying Git.', {})
   const policy = ctx.sandboxPolicy.resolve({ session })
+  if (writing && (policy.mode === 'read-only' || session.header.cwd !== scope.workspaceRoot)) {
+    throw new RemoteError('ide-host/denied', 'The Session does not authorize this Git write.', { sourceCode: 'GIT_WRITE_DENIED' })
+  }
   let executable: string
   try {
     executable = await ctx.subprocess.resolveExecutable(config.gitExecutable, undefined, signal)
@@ -100,11 +106,14 @@ export async function gitCommand(
     GIT_PAGER: 'cat', GIT_EXTERNAL_DIFF: undefined, GIT_NO_LAZY_FETCH: '1', GIT_LFS_SKIP_SMUDGE: '1',
     GIT_ATTR_NOSYSTEM: '1', LC_ALL: 'C', LANG: 'C',
   })
+  if (writing && (ctx.sessions.get(scope.sessionId) !== session || ctx.sandboxPolicy.resolve({ session }).mode !== policy.mode)) {
+    throw new RemoteError('ide-host/denied', 'Git write authorization changed before launch.', { sourceCode: 'GIT_WRITE_DENIED' })
+  }
   const overflow = new AbortController()
   const child = ctx.subprocess.spawn({
     argv: confined?.argv ?? argv, cwd, env, signal: AbortSignal.any([signal, overflow.signal]),
     graceMs: config.gitGraceMs,
-    stdio: { stdin: 'ignore', stdout: 'pipe', stderr: { maxBytes: config.gitMaxOutputBytes } },
+    stdio: { stdin: input === undefined ? 'ignore' : { data: input }, stdout: 'pipe', stderr: { maxBytes: config.gitMaxOutputBytes } },
   })
   try {
     const [output, outcome] = await Promise.allSettled([
@@ -128,7 +137,7 @@ export async function gitCommand(
       if (text.includes('not a git repository') || text.includes('must be run in a work tree')) {
         throw new RemoteError('ide-git/not-repository', 'The Session workspace is not a Git worktree.', {})
       }
-      throw new RemoteError('ide-git/failed', 'Git could not complete the read-only query.', { sourceCode: `GIT_EXIT_${exitCode ?? outcome.value.signal}` })
+      throw new RemoteError('ide-git/failed', 'Git could not complete the requested operation.', { sourceCode: `GIT_EXIT_${exitCode ?? outcome.value.signal}` })
     }
     return { stdout: output.value, exitCode }
   } finally {

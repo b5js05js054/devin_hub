@@ -23,6 +23,7 @@ This family runs files, ordinary processes, terminals and sandbox enforcement on
 | Package | Responsibility | Service |
 |---|---|---|
 | [`ssh`](ssh/README.md) | Connection, helper identity and transport lifecycle | `ctx.ssh` |
+| [`ssh-workspace`](ssh-workspace/README.md) | User-selected development directory, terminal, language server and preview | dsh profile |
 | [`ssh-helper-runtime`](ssh-helper-runtime/README.md) | Private Node-free executable distribution | — |
 | [`fs-ssh`](fs-ssh/README.md) | Remote file identity, reads and guarded atomic mutations | `ctx.fs` |
 | [`subprocess-ssh`](subprocess-ssh/README.md) | Executable lookup, processes, control streams and terminals | `ctx.subprocess` |

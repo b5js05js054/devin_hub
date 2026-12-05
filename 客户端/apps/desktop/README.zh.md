@@ -162,6 +162,12 @@ macOS 上自定义菜单保留 Electron 的标准 Window 菜单及应用隐藏�
 
 ### 运行时与插件激活
 
+Desktop 还内置[无限二代与 GPT Instruct](bundled-plugins/bailan-builtin-prompts/README.zh.md)，在设置 → 通用中提供两个独立开关，默认关闭。安装归属的组合包会一次性加入新旧档案，之后移除组合包或恢复禁用的选择都会保留；开发启动与打包启动携带相同资产。
+
+在「设置 → 通用设置 → 用户提示词」中，桌面端使用内置 Python 预览 UTF-8 Markdown（最大 1 MiB）或 ZIP（最大 8 MiB）。ZIP 中优先读取与压缩包同名的 Markdown；未匹配时，压缩包中须只有一份 Markdown。确认预览后，正文保存到当前档案。[会话偏好说明](../../packages/client/ui-conversation/README.zh.md)介绍如何恢复上一份正文，以及哪些聊天消息会使用它。
+
+Windows 发行版内置 MIT 许可的[电脑与浏览器操控工具](bundled-plugins/dsh-computer-use-win/NOTICE)。在新建的桌面配置中，Agent 先看到一个管理工具，再按任务启用所需操作。网页任务默认使用隔离浏览器。连接个人浏览器需要主动开启，访问已有标签页需要授权，可在设置中逐个撤销。桌面端保留已有配置的选择，包括故障恢复时禁用的插件。内置插件默认使用随客户端发布的适配器。配置中直接按包名加载的条目可以使用单独安装的副本。侧栏浏览器标签和外部 ACP 智能体各自使用自己的工具。
+
 桌面端内置 **白岚专家提供**，可在「设置 → 内置插件」和「已安装插件」列表查看，也可在新建会话时选择同名预设。每个桌面 profile 只自动启用一次；故障恢复可禁用此插件，并保留已有专家数据。接管改名后的插件时，桌面端仅移除带有 `dsh-market package-switch dsh-expert-orchestrator` 标记的禁用覆盖，包括会同时禁用内置 Remote 和预设的同名行；普通用户禁用设置保留。插件没有独立更新渠道，Web 和独立 CLI 的 profile 不变。
 
 签名资源中的 `resources/app.asar/dsh/desktop-runtime.json` 绑定 shell 版本、Electron 的 Node 版本、平台、架构、共享包版本和最终文件清单。启动读取元数据，并检查共享包记录。发布 schema、shell 版本、目标兼容性和文件完整性在打包时验证。只有出现打包校验与实际 Host 诊断无法充分解释的具体安装故障，才重新引入启动时的发布信息比较。首次启动不会把核心包复制到 profile 存储或通过 pnpm 安装核心包。

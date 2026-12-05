@@ -1,0 +1,7 @@
+- id: headless-startup
+  disabled: true
+- id: headless-runner
+  disabled: true
+- insert:
+    - id: local-acp-human-driver
+      name: './human-driver.ts'

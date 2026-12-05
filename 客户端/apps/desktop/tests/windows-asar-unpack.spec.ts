@@ -1,5 +1,8 @@
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Stats } from 'node:fs'
@@ -11,6 +14,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from '../scripts/windows-asar-unpack.mjs'
 import { createElectronBuilderConfig } from '../scripts/electron-builder-config.mjs'
 import { verifyRuntimeArchive } from '../scripts/verify-runtime-archive.ts'
+import { stageDesktopBrowserBundle } from '../scripts/stage-browser-bundle.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
 import { inventoryDesktopRuntime, type DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 
@@ -33,6 +37,7 @@ vi.mock('node:crypto', async importOriginal => ({
 }))
 
 const require = createRequire(import.meta.url)
+const runFile = promisify(execFile)
 // The locked builder omits declarations for its AsarPackager implementation.
 const { AsarPackager } = require('app-builder-lib/out/asar/asarUtil.js') as {
   AsarPackager: new (packager: object, configuration: object) => {
@@ -124,6 +129,29 @@ async function packageFixture(input: Awaited<ReturnType<typeof fixture>>) {
     defaultDestination: destination, resourcePath: input.resources, options: {}, unpackPattern: matchers[0]!.createFilter(),
   }).pack([{ src: mapping.from, destination: join(destination, 'dsh'), files, metadata }])
 }
+
+it.skipIf(process.platform !== 'win32')('makes packaged computer-use assets readable to native Windows helpers', async () => {
+  const input = await fixture(false)
+  await writeFile(join(input.source, 'package.json'), '{}')
+  stageDesktopBrowserBundle(input.source, 'win32')
+  const config = unsignedWindowsConfig('com.example.computeruse', 'windows')
+  input.config.asarUnpack = [...config.asarUnpack]
+  await packageFixture(input)
+  const provider = join(input.resources, 'app.asar', 'dsh', 'node_modules', 'dsh-computer-use-win')
+  const native = join(input.resources, 'app.asar.unpacked', 'dsh', 'node_modules', 'dsh-computer-use-win')
+  for (const file of ['mcp/server.mjs', 'scripts/windows-uia.ps1', 'scripts/virtualbox-guest.ps1', 'extension/manifest.json']) {
+    expect(await readFile(join(native, file))).toEqual(await readFile(join(input.source, 'node_modules', 'dsh-computer-use-win', file)))
+  }
+  const probe = "const { backgroundDesktopArgs } = await import(process.argv[1]); " +
+    "process.stdout.write(backgroundDesktopArgs('fixture')[5]);"
+  const { stdout: script } = await runFile(require('electron') as string,
+    ['--input-type=module', '-e', probe, pathToFileURL(join(provider, 'mcp', 'background-desktop.mjs')).href],
+    { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, timeout: 20000 })
+  const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  await runFile(powershell, ['-NoProfile', '-NonInteractive', '-Command',
+    'if (!(Test-Path -LiteralPath $env:WCU_PROBE_SCRIPT -PathType Leaf)) { exit 1 }'],
+    { env: { ...process.env, WCU_PROBE_SCRIPT: script }, windowsHide: true, timeout: 20000 })
+}, 45000)
 
 it.each([false, true])('unpacks PE files through builder source patterns (external=%s)', async (external) => {
   const input = await fixture(external)

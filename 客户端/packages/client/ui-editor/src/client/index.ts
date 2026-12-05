@@ -15,6 +15,7 @@ import type {} from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { IdeAuxiliaryOwner } from './ide-types.ts'
 import { installIdeShortcuts } from './shortcuts.ts'
 import { installIdeAuxiliary } from './auxiliary/index.ts'
+import { installWorkspaceCheckpoints } from './turn-review/index.ts'
 import { openIdeFile } from './file-opener.ts'
 import type { WorkspaceFileParams } from '@deepseek-ai/dsh-api-workspace-files/client'
 import { ideFace } from './face.ts'
@@ -67,6 +68,7 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   const bindCommands = installIdeShortcuts(ctx, t)
   installIdeAuxiliary(ctx)
+  installWorkspaceCheckpoints(ctx)
   ctx.effect(() => {
     const panelInfo = ctx.layout.panelInfo
     let activePanelId = panelInfo.getSnapshot().activePanelId

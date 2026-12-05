@@ -50,6 +50,7 @@ import type { SessionSearchResultItem } from '@deepseek-ai/dsh-api-session-contr
 import type { RemoteHostFacts } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionActivity, WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionSearchRequest, SessionSearchMatchRequest, SessionUsageRequest, SessionUsageValue } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { WorkspaceShortcutState } from '../shortcuts.ts'
 import type { StartSessionOptions } from '../navigation.ts'
@@ -212,6 +213,16 @@ export type DirectoryPickingInjected = {
 /** Component-side view of the picking share: the bound occupancy selector hook. */
 export type DirectoryPickingHooks = PropsHooks<DirectoryPickingInjected['hooks']>
 
+/** Actions available while the Host exposes the Session Remote. */
+export type WorkspaceSessionInsights = {
+  /** Read one selected message from its durable position. */
+  readMatch: (request: SessionSearchMatchRequest, signal: AbortSignal) => Promise<string>
+  /** Load the report after the reader opens the dashboard. */
+  usageReport: (request: SessionUsageRequest, signal: AbortSignal) => Promise<SessionUsageValue>
+  /** Rebuild the enabled message index with explicit owner intent. */
+  rebuildSearchIndex: (sessionId: SessionId, signal: AbortSignal) => Promise<boolean>
+}
+
 /**
  * Browser-private injected share (arrives via the register inject factory).
  * Data reads use the global framework hooks; these are the Host actions the
@@ -226,6 +237,7 @@ export type WorkspaceBrowserInjected = {
      * saw. Select the field the surface needs (`info => info.home`).
      */
     hostInfo: HostObservable<RemoteHostFacts>
+    sessionInsights: HostObservable<WorkspaceSessionInsights | undefined>
     workspaceShortcuts: HostObservable<WorkspaceShortcutState>
     shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>
   }
@@ -252,7 +264,8 @@ export type WorkspaceBrowserInjected = {
   searchSessions: (
     query: string,
     signal: AbortSignal,
-  ) => Promise<{ items: readonly SessionSearchResultItem[]; hasMore: boolean }>
+    filters?: Omit<SessionSearchRequest, 'query'>,
+  ) => Promise<{ items: readonly SessionSearchResultItem[]; hasMore: boolean; disabled?: boolean }>
   /** Maximum number of merged rows rendered for one search. */
   searchResultLimit: number
   /** Open the Session rename dialog (a row title double-click); the rename action entry raises the same request. */

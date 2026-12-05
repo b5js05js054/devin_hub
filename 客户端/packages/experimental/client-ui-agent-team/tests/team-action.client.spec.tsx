@@ -99,6 +99,7 @@ function bench(options: {
     }) as UseProjection,
     useSessions,
     useSessionStatus: bindSnapshotSelector(statuses),
+    renderSlot: () => null,
     ...injected,
     t: makeTranslate(zh, commonZh),
   } as TeamActionProps
@@ -160,7 +161,7 @@ describe('TeamAction', () => {
     expect(screen.getByText(expected)).toBeTruthy()
   })
 
-  it.each(['completed', 'deleted'] as const)('hides stale write warnings for a %s task from a legacy projection', status => {
+  it.each(['completed', 'deleted'] as const)('hides stale write warnings for a %s task from a legacy projection', (status) => {
     const b = bench()
     render(<TeamAction {...b.props} />)
     openPanel()
@@ -219,7 +220,7 @@ describe('TeamAction', () => {
       [WORKER]: { state: 'ready', error: null, values: { agentTeam: { members: [], tasks: [] } } },
       [original]: { state: 'ready', error: null, values: { agentTeam: { members: [], tasks: [{ ...task, subject: 'Private task from another tree' }] } } },
     } })
-    b.sessions.update(draft => {
+    b.sessions.update((draft) => {
       draft.byId[WORKER] = { ...summary(WORKER, false), parentId: SESSION, origin: 'subagent' }
       draft.byId[SESSION] = { ...summary(SESSION, false), parentId: original }
     })

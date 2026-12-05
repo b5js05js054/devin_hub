@@ -19,6 +19,22 @@ export type SubagentCatalogEntry =
     | { readonly mode: 'unknown'; readonly label?: string }
   )
 
+/** Root-owned totals for budgeted model requests in a local Agent tree. */
+export interface SubagentBudgetAccount {
+  /** Wall clock at the first budgeted operation, in Unix milliseconds. */
+  readonly startedAt: number
+  /** Requests admitted at the model stream, including interrupted attempts. */
+  readonly requests: number
+  /** Sum of the exact totals reported by adapters. */
+  readonly knownTokens: number
+  /** Settled or interrupted requests with no exact provider total. */
+  readonly unknownRequests: number
+  /** Admitted requests awaiting settlement. */
+  readonly pendingRequests: number
+  /** Combined context windows reserved by active streams. */
+  readonly reservedTokens: number
+}
+
 /** Durable active-turn timing for one descriptor-backed child session. */
 export interface SubagentTimingProjection {
   /** Milliseconds accumulated across completed turns after the child's own descriptor. */
@@ -68,6 +84,8 @@ export type SubagentIdentityProjection =
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
+    /** Root account and most recent budget refusal, or null before this root spends budget. */
+    subagentBudget: (SubagentBudgetAccount & { readonly lastReason?: string | undefined }) | null
     /** Direct children in parent catalog event order, excluding fork-inherited facts. */
     subagentCatalog: SubagentCatalogEntry[]
     /** Active-turn duration and latest closed-turn completion for a descriptor-backed subagent session. */

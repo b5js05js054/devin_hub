@@ -1,0 +1,8 @@
+- id: llm-relay
+  disabled: true
+- id: relay-account
+  config:
+    apiOrigin: ''
+- id: media-controller
+  config:
+    relayURL: 'http://127.0.0.1:1'

@@ -37,7 +37,8 @@ kind: "package-reference"
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `mode` | 必填 | `native`——每个 schema；`ptc`——`run_code` 加生成 SDK |
+| `mode` | 必填 | `native` 发送已激活的 schema。`ptc` 发送 `run_code` 和生成的 SDK。 |
+| `discovery` | 宿主设置 | `true` 允许每个 Agent 搜索、激活和撤销可按需声明的注册工具。`false` 在首轮声明这些工具。 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-agent-tool-presentation)是每个受支持字段的穷尽式真源。`mode` 是必填而非有默认值，因为不带这一行的 preset 会继承部署默认值。
 
@@ -97,7 +98,7 @@ kind: "package-reference"
 
 #### KV Cache 影响
 
-没有直接的失效影响；呈现方式在 agent 组装时即固定，因此其请求前缀在该会话的整个生命周期内保持稳定。
+开启发现后，激活和撤销会改变当前 Agent 的工具声明或 PTC SDK。同一 preset 下的 Agent 各自保留自己的激活状态。
 
 ## 已知限制与延期工作
 

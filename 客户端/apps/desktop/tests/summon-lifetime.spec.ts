@@ -161,6 +161,8 @@ it('returns a team job and preserves both its answer and its per-expert error', 
 it.each([true, false])('stops a running expert when the owner kills its job (resume %s)', async resume => {
   if (!resume) vi.stubEnv('DSH_EXPERT_RESUME', '0')
   const { ctx, parent, started, call, ends } = await setup()
+  const diagnostic = 'Checkout retained by the Host after cancellation.'
+  ctx.on('subagent/result', async (_info, next) => ({ ...await next(), diagnostic }))
   const result = await call('return ' + single)
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   const [job] = ctx.jobs.list(parent.id)
@@ -169,6 +171,12 @@ it.each([true, false])('stops a running expert when the owner kills its job (res
   expect(killed.value).toMatchObject({ result: { outcome: 'cancellation-requested' } })
   expect((await ctx.jobs.wait(job!.id, 3000, parent.id)).status).toBe('killed')
   await vi.waitFor(() => expect(ends).toEqual(['aborted']))
+  const collected = await call('return await tools.job_output({ job_id: ' + JSON.stringify(job!.id) + ' })')
+  expect(collected.value).toHaveProperty('result.job.status', 'killed')
+  expect(collected.value).toHaveProperty('result.text', expect.any(String))
+  expect(JSON.parse((collected.value as { result: { text: string } }).result.text)).toMatchObject({
+    expert: 'generalist', ok: false, diagnostic, delivery: { truncated: false },
+  })
 })
 
 it('runs an independent check in the dispatching turn and collects the expert when it finishes', async () => {

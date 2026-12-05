@@ -8,6 +8,12 @@
     "src"
   ],
   "references": [
+    { "path": "../../api/session-controller/tsconfig.host.json" },
+    { "path": "../../core/agent" },
+    { "path": "../../core/session" },
+    { "path": "../../core/agent-default-model" },
+    { "path": "../../session/session-projection" },
+    { "path": "../../core/tools" },
     {
       "path": "../../boot/app-boot"
     },

@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-部署可以一次启用一个浏览器操作 提供方。加载另一个 提供方 时会报错并指出已注册的 提供方 名称。各 提供方 提供自己的工具并拥有浏览器会话。本包不添加模型可见工具或浏览器操作。
+部署可以一次启用一个浏览器操作 提供方。加载另一个 提供方 时会报错并指出已注册的 提供方 名称。各 提供方 提供自己的工具并拥有浏览器会话。Desktop 侧栏用户还可以启动本地页面调试。注册服务和调试器均不添加模型可见工具。
 
 ## 目录
 
@@ -33,6 +33,8 @@ kind: "package-reference"
 
 服务没有配置。提供方 插件注入 `browserUse` 并调用 `ctx.browserUse.register(BrowserUseProviderName(name))`；品牌类型从 `@deepseek-ai/dsh-browser-use/brand` 导出。返回的 effect 清理器释放该注册。
 
+Desktop 为每个已租用的侧栏客体创建一个 `LocalTabDebugger`。用户须确认自己开发此页，文档地址须匹配，且源须为回环 HTTP(S) 地址。每次操作都会重新检查授权和客体。主框架导航、调试器断开和释放租约都会使授权失效。操作入口见[侧栏控件](../../client/ui-sidebar-browser/README.zh.md#use-this-package)。
+
 提供方 在释放注册前停止接收工具调用、关闭资源并等待自己拥有的工作结束。`ctx.browserUse.providerName` 在释放之前持续报告已注册名称。
 
 -----
@@ -43,7 +45,7 @@ kind: "package-reference"
 <details>
 <summary>实现内部机制 — 点击展开</summary>
 
-一个私有名称拥有该注册位。Cordis effect 在插件卸载时移除贡献；重复调用清理器不能移除后续注册。[源码](src/index.ts) 不包含浏览器对象、操作接口、资源生命周期或 提供方 选择器。
+一个私有名称拥有该注册位。Cordis effect 在插件卸载时移除贡献；重复调用清理器不能移除后续注册。[注册服务](src/index.ts) 管理提供方的注册。每个[调试器](src/local-debug.ts) 管理自己的客体连接、有界证据和断点。
 
 </details>
 

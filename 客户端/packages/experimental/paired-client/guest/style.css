@@ -1,0 +1,28 @@
+:root { color-scheme: light dark; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: Canvas; color: CanvasText; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { width: min(100%, 42rem); margin-inline: auto; padding: clamp(1rem, 5vw, 3rem); }
+header { display: flex; flex-wrap: wrap; gap: .8rem 1.5rem; align-items: center; justify-content: space-between; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(1.65rem, 5vw, 2.3rem); line-height: 1.12; letter-spacing: -.035em; }
+h2 { font-size: 1.1rem; }
+.theme { display: grid; gap: .25rem; font-size: .8rem; }
+#status, #code-row, #receipt { margin-block: 1rem; line-height: 1.6; }
+#code { font-variant-numeric: tabular-nums; letter-spacing: .12em; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+button, select, textarea { max-width: 100%; min-height: 44px; font: inherit; color: CanvasText; background: Canvas; border: 1px solid GrayText; border-radius: .5rem; padding: .5rem .8rem; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .65; }
+button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
+section, form { margin-block-start: 1.6rem; border-block-start: 1px solid GrayText; padding-block-start: 1rem; }
+ol { list-style: none; margin: 0; padding: 0; }
+li { margin-block: 1rem; }
+li strong { font-size: .88rem; }
+li p { white-space: pre-wrap; overflow-wrap: anywhere; margin-block-start: .28rem; line-height: 1.6; }
+form { display: grid; gap: .65rem; }
+form button { justify-self: start; }
+textarea { width: 100%; resize: vertical; line-height: 1.5; }
+@media (prefers-reduced-motion: no-preference) and (hover: hover) { button { transition: transform 120ms ease; } button:hover:enabled { transform: translateY(-1px); } }

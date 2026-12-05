@@ -36,8 +36,11 @@
   en: 0973f83f84b2a663
   zh: da4d5074848ab4e2
 /deepseek-ai-dsh-client-ui-editor/use-this-package/git-and-language-tools:
-  en: 08d4a4b25b0fb1f2
-  zh: 7789e24f3a84efcd
+  en: 1c2d94b153fa82b9
+  zh: 4cae86d2200a16a4
+/deepseek-ai-dsh-client-ui-editor/use-this-package/review-local-git-operations:
+  en: f8d46e7d3226edb2
+  zh: 58b7d247eac07ba6
 /deepseek-ai-dsh-client-ui-editor/use-this-package/layout-and-conversation:
   en: 53e1727caccc1ea1
   zh: fd86e64911a017ad
@@ -51,8 +54,8 @@
   en: 0f6f55e42fc3f8a8
   zh: 583e7e7adf7035cf
 /deepseek-ai-dsh-client-ui-editor/understand-the-implementation/state-and-i-o:
-  en: d9678b29ff76ccb1
-  zh: 54bd0781fcfbe717
+  en: 85e58fa143475186
+  zh: 16f9727f83b976be
 /deepseek-ai-dsh-client-ui-editor/understand-the-implementation/review:
   en: 8942eb39be55257e
   zh: ac1e65d0ad8f90b4
@@ -72,8 +75,8 @@
   en: 49431d2913544082
   zh: 0f4621454a99c98c
 /deepseek-ai-dsh-client-ui-editor/known-limitations-and-deferred-work:
-  en: f84c81e495184c3e
-  zh: 1c4e50500d9e49c1
+  en: f0af4a00f73f926c
+  zh: 47782fef23022042
 /deepseek-ai-dsh-client-ui-editor/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

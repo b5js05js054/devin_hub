@@ -179,6 +179,8 @@ The selector must be a pure function of the owner currency. Its non-null return 
 
 In Settings → General → User prompt, the user can save a multiline preference for their chats. The Host includes the saved text as a user-role message alongside the owner’s next and subsequent chat submissions. Saving an empty field turns the preference off for future submissions. Earlier messages keep the text that was sent with them.
 
+On Desktop, **Import instruction file** opens a file picker. **Apply import** saves the preview together with a backup of the previous text, including an empty preference. **Restore previous** previews that backup. **Confirm restore** restores it and clears the backup. Each import keeps one backup for the current profile.
+
 #### Token effect
 
 Each submission with an active preference adds the tokens for that text.

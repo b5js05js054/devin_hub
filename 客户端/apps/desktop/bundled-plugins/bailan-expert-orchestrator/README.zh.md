@@ -19,6 +19,12 @@
 
 打开项目文件夹，新建**白岚专家提供**会话，在输入框选择已配置的模型。预设通过白岚自己的 `spawn` 运行本地 `.claude/agents` 定义。专家使用白岚专家档案指定的模型，未指定时沿用当前会话模型。只需配好所选提供商要求的凭据，无需登录 Claude。可选工具 `subagent_claude_code` 会启动 Claude Code，使用它自己的配置与认证。Claude CLI 命令和 Claude 云端托管会话都需要各自的产品入口。
 
+### 导入项目专家或技能
+
+在**设置 → 白岚专家提供 · 专家来源 → 导入项目专家或技能**中选择本地项目会话、定义类型和一份不超过 64 KiB 的 UTF-8 Markdown。预览显示来源文件名、版本、目标路径、依赖技能和正文，确认后才创建文件。遇到重名或缺少技能时，处理后重新预览。
+
+YAML 文件头需要小写连字符形式的 `name` 和单行 `description`。可选字段为 `title`、`version` 和技能名称列表 `requiresSkills`。省略版本时，预览显示文件 SHA-256 的前 12 位十六进制字符。导入器拒绝未支持的字段，包括 hooks 和工具权限。现有专家预设从 `.dsh/experts/<name>.md` 发现专家，文件系统技能提供方从 `.dsh/skills/<name>/SKILL.md` 发现技能。
+
 ### 添加只读的项目专家
 
 在会话当前工作目录下新建 `.claude/agents/bailan-entry-reader.md`，将下面的 Markdown 连同 YAML 文件头一起保存。
@@ -129,7 +135,7 @@ Find the project's documented startup command and trace it to its entry file. Ci
 | 📮 **消息总线 at-least-once**（WP-2） | 游标仅在收到成功回执后前进（投递中途崩溃可重投）；携带已撤销 attempt 的消息读取时归档、不进收件箱；收件箱仅剩过期消息时返回显式 skip-round 提示 |
 | 🛡️ **门禁执法平面**（WP-3，opt-in） | 零依赖 commit-msg hook（消息格式 + 任务存在性 + 文件范围三查），仅在用户显式开启时安装进你的仓库；验证回执绑定逐文件 SHA-256 范围指纹——回执后任一文件变动即失效 |
 | ⚡ **派工即回写** | 显式实施任务要求唯一板、ready、owner 为空、依赖完成且 CAS 认领成功；失败返回拒绝，不启动专家。只读、明确的 PM 规划和无显式任务 ID 召唤保留各自路径 |
-| ⚙️ **插件配置** | 实现包含 provider 与提示级自动认领配置，当前 Loader 尚未展示其表单；公开「专家来源」页管理的是另一组数据 |
+| ⚙️ **插件配置** | 部署行提供提示级自动认领和专家回执大小的实时设置，见下方安装说明 |
 
 ## 📦 安装
 
@@ -139,7 +145,7 @@ Find the project's documented startup command and trace it to its entry file. Ci
 
 独立插件沿用 `python3` 运行任务板与消息总线；桌面通过 `DSH_EXPERT_ORCHESTRATOR_PYTHON` 指定解释器，并将 ASAR 内脚本解析到对应 `.asar.unpacked` 物理路径。桌面打包须解包两个 Python 脚本。内置 `trim-cli` 的 wrapper 与二进制不在本包内。
 
-公开「专家来源」设置面板管理来源与自定义专家，不更新插件。实现支持 provider 与提示级自动认领配置，但当前 Loader 没有展示其独立设置表单。
+在「插件 → 白岚专家提供」中打开标有 `dsh-expert-orchestrator` 的部署行，可修改提示级自动认领（`autoClaim`，默认开启）和回执大小（`expertTools.maxResultBytes`，默认 32768 字节，最小 4096）。保存后，运行中的工具即读取新值。关闭后，只读派工和明确交给项目经理的纯规划任务都会跳过提示级认领。带显式 `Tn` 的实施任务始终要先认领成功才能启动。`DSH_EXPERT_AUTOCLAIM=0` 也会关闭提示级认领。普通专家的 provider 在部署行的 `expertTools.provider` 中设置，默认 `spawn`，重载插件后生效。缺少兼容 schema 的安装仍可使用 profile 配置。「设置 → 专家来源」用于管理来源和自定义专家。
 
 ### preset 注册机制（v2.5.0+ 起）
 
@@ -188,11 +194,13 @@ Find the project's documented startup command and trace it to its entry file. Ci
 - **怎么生效**：选择只作用于该会话，并作为运行时上下文告诉编排者“本会话已指定这些专家”。之后直接交代任务即可——多位专家走 `summon_experts`，一位走 `summon_expert`；选的是团队时，编排者可以按任务内容只召唤相关成员，而不是每次全员出动。独立且已就绪的多项任务优先一次批量提交；同一文件、未完成的依赖或无法分隔的共享写入须有序执行。任务板里的写入范围是协作约定，不是文件锁；`readOnly` 只用于声明真实只读任务，不是权限沙盒。改选或清除后，下一条消息起按新的选择执行。
 - **边界**：被停用、改名或移除的专家在选择器里显示为不可用，也不会写进给编排者的提示；被召唤的专家自己的会话不继承这份选择；磁盘上只保留最近更新的 200 个会话的选择，更早的会被清理。
 
-省略 `background` 时，原生调用等待结果，PTC `run_code` 调用返回后台任务编号 `jobId`。正常完成时两种模式都以完整 JSON 交付：单专家含 `expert`、`answer` 与 `execution`，批量以 `results` 保留逐项答复/失败；所有结果都带 `delivery` 字节信息。两种模式都可指定 `background: true` 让主会话先继续独立工作，或指定 `background: false` 等待完整结果。后台方式需要宿主启用 jobs 与取结果工具；缺少服务会明确报错。主会话在派工回合内可接受插话或停止，收到完成通知后用 `job_output({ job_id: jobId })` 领取结果，使用 `job_kill` 取消任务。如果程序在显示编号前超时，先用 `job_list` 找回已接受的任务，不要重复派工。收到独立的安全检查中断或拒绝时，停止该项委派，不改写重试或转派。
+省略 `background` 时，原生调用等待结果，PTC `run_code` 调用返回后台任务编号 `jobId`。正常完成时两种模式都以完整 JSON 交付：单专家含 `expert`、`answer` 与 `execution`，批量以 `results` 保留逐项答复/失败；所有结果都带 `delivery` 字节信息。宿主启用 Git 工作树隔离时，可在单专家回执或对应的批量条目中读取 `diagnostic`，获得该专家的检出路径、分支与清理结果。这个字段也计入回执字节预算。两种模式都可指定 `background: true` 让主会话先继续独立工作，或指定 `background: false` 等待完整结果。后台方式需要宿主启用 jobs 与取结果工具；缺少服务会明确报错。主会话在派工回合内可接受插话或停止，收到完成通知后用 `job_output({ job_id: jobId })` 领取结果，使用 `job_kill` 取消任务。取消结算后，仍可用 `job_output` 领取宿主已生成的工作树诊断和批量任务中已完成的条目。如果程序在显示编号前超时，先用 `job_list` 找回已接受的任务，不要重复派工。收到独立的安全检查中断或拒绝时，停止该项委派，不改写重试或转派。
 
 `expertTools.maxResultBytes` 限制插件整次结果 JSON 的 UTF-8 字节数（含元数据）：默认 32 KiB，最小 4096。PTC `run_code` 显示返回的对象时会另加排版。在程序里返回 `JSON.stringify(result)` 可显示紧凑 JSON 原文。`delivery.truncated` 为 true 时，按 `delivery.spill.retrievalHint` 领取保存的完整结果后再验收；存储不可用或保存失败会明确报错。`execution` 报告产生此次结果的子会话请求头及字段来源，冷恢复时取续跑这一轮的值。`null`/`unknown` 表示未观察到，不能据此确认服务端的思考预算。普通专家通过自己的预设明确选择父会话工具模式；导入的 Claude 格式专家保持受限的 native 工具。
 
 **在哪里看被召唤的专家**：专家以普通子智能体的身份运行（会话标题为 `expert:<名称>`），不是客户端「智能体团队」功能里的 teammate，所以不会出现在该面板的“成员”名单里。启用了「智能体团队」的 BaiLan 客户端会在面板的“成员”之外另列一栏“子智能体”，显示本会话召唤过的专家及其运行状态，点击可打开对应会话。本地专家可以读取根会话的团队任务板。需要补充信息时，用团队的 `list_agents` 查到可续写专家的 `target`，再用 `send_message` 发送。
+
+在「智能体团队」面板的项目板列表中选择当前本地会话工作区的板，再查看 `T1` 等板内任务号。刷新会从所选板的事件记录读取最新修订，即使已保存的视图过期也可查看。宿主会检查所有者身份、项目板文件及其事件文件的工作区范围。
 
 ### 零 token 专家手势（v2.7）：`/expert-名称`
 

@@ -1,0 +1,17 @@
+{
+  "calls": [
+    "tool_discovery",
+    "tool_discovery",
+    "mcp__fixture__add",
+    "tool_discovery"
+  ],
+  "target_advertised": [
+    false,
+    false,
+    true,
+    true,
+    false
+  ],
+  "mcp_tool_calls": 1,
+  "final_response": "MCP client smoke ok"
+}

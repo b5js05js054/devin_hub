@@ -9,7 +9,8 @@
     "src/index.ts",
     "src/types.ts",
     "src/changes.ts",
-    "src/search.ts"
+    "src/search.ts",
+    "src/checkpoints.ts"
   ],
   "references": [
     {
@@ -21,6 +22,8 @@
     {
       "path": "../../core/session"
     },
+    { "path": "../../deliverables/workspace-changes" },
+    { "path": "../../util/brand" },
     {
       "path": "../../fs/fs"
     },

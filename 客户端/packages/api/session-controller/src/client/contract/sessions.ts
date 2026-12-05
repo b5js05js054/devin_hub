@@ -120,7 +120,8 @@ export interface ISessions {
   search(
     query: string,
     signal: AbortSignal,
-  ): Promise<RemoteResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>>
+    filters?: Omit<import('../../types.ts').SessionSearchRequest, 'query'>,
+  ): Promise<RemoteResult<{ items: SessionSearchResultItem[]; hasMore: boolean; disabled?: boolean }>>
   /**
    * Fork a session from an exact inclusive prefix of the source; on
    * resolution the child is catalogued and can be explicitly retained.

@@ -13,3 +13,4 @@
     - paragraph: Check the task description before you start work. Check the task description before you start work. Check the task description before you start work.
     - button "Show more"
     - text: "task-2Owner: UnownedReady"
+  - paragraph: No background jobs to show for this chat.

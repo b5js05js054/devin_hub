@@ -44,6 +44,7 @@ FS_SEARCH_TEXT = "filesystem search smoke ok"
 FS_SEARCH_MARKER = "PACKAGED_FS_SEARCH_OK"
 MCP_PROMPT = "Exercise the packaged MCP client with one external stdio server."
 MCP_TEXT = "MCP client smoke ok"
+DISCOVERY_PROMPT = "Find the addition tool, add 19 and 23, then revoke it."
 PROFILE_PLUGIN_PROMPT = "Verify the Python-installed dsh profile plugin."
 PROFILE_PLUGIN_TEXT = "profile plugin smoke ok"
 PROFILE_PLUGIN_MARKER = "PYTHON_INSTALLED_DSH_PROFILE_PLUGIN"
@@ -107,6 +108,7 @@ RESTART_FIRST_SESSION_ID = "process-one"
 RESTART_SECOND_SESSION_ID = "process-two"
 RESUME_PROMPT = "Continue the first Python SDK session after restarting the runtime."
 RESUME_TEXT = "RESUMED_PROCESS_OK"
+SHARED_BUDGET_PROMPT = "Ask a subagent to review the title. Use the shared one-request allowance."
 RECOVERY_PROMPT = "Run three todo updates; the scheduler will reject the second call."
 RECOVERY_CONTINUE_PROMPT = "Continue after the scheduler failure without repeating any tools."
 RECOVERY_TEXT = "SCHEDULER_RECOVERY_OK"
@@ -279,10 +281,11 @@ def write_advanced_profile_patch(
     ])
 
 
-def write_mcp_patch(root: Path, sessions: Path, server_script: Path) -> Path:
+def write_mcp_patch(root: Path, sessions: Path, server_script: Path, deferred: bool = False) -> Path:
     """Write a profile patch that mounts the packaged MCP client."""
-    return write_profile_patch(root, "mcp.patch.yml", sessions, [{
-        "insert": [{
+    return write_profile_patch(root, "mcp.patch.yml", sessions, [
+        {"id": "tools", "config": {"discovery": deferred}},
+        {"insert": [{
             "id": "mcp-fixture",
             "name": "@deepseek-ai/dsh-mcp-client",
             "config": {
@@ -376,6 +379,20 @@ def completion_chunks(body: dict[str, object]) -> list[dict[str, object]]:
             if result.get("is_error") or "python" not in json.loads(tool_text):
                 raise AssertionError(f"packaged Python query failed: {tool_text}")
             return text_chunks(EXPECTED_TEXT)
+        if call_id.startswith("discover-"):
+            target = "mcp__fixture__add"
+            names = advertised_tool_names(body)
+            if result.get("is_error"):
+                raise AssertionError(f"discovery call {call_id} failed: {tool_text}")
+            if call_id == "discover-search" and target in tool_text and target not in names:
+                return tool_call_chunks("discover-activate", "tool_discovery", {"action": "activate", "query": target})
+            if call_id == "discover-activate" and target in names:
+                return tool_call_chunks("discover-add", target, {"a": 19, "b": 23})
+            if call_id == "discover-add" and target in names and "42" in tool_text:
+                return tool_call_chunks("discover-revoke", "tool_discovery", {"action": "revoke", "query": target})
+            if call_id == "discover-revoke" and target not in names:
+                return text_chunks(MCP_TEXT)
+            raise AssertionError(f"unexpected tool visibility or result after {call_id}: {tool_text}")
         mcp = mcp_tool_followup(call_id, tool_name, tool_text)
         if mcp is not None:
             return mcp
@@ -427,6 +444,7 @@ def completion_chunks(body: dict[str, object]) -> list[dict[str, object]]:
             {"command": MINIMAL_SHELL_COMMAND},
         )
     scenario_prompts = {
+        SHARED_BUDGET_PROMPT,
         SNAPSHOT_DIRECT_CHILD_PROMPT,
         SNAPSHOT_WORKFLOW_CHILD_PROMPT,
         SNAPSHOT_PROMPT,
@@ -435,6 +453,7 @@ def completion_chunks(body: dict[str, object]) -> list[dict[str, object]]:
         FS_SEARCH_PROMPT,
         SPAWN_NODE_PROMPT,
         MCP_PROMPT,
+        DISCOVERY_PROMPT,
         RESTART_FIRST_PROMPT,
         RESTART_SECOND_PROMPT,
         RESUME_PROMPT,
@@ -446,6 +465,9 @@ def completion_chunks(body: dict[str, object]) -> list[dict[str, object]]:
         (candidate for candidate in user_prompts if candidate in scenario_prompts),
         message_text(latest.get("content")),
     )
+    if prompt == SHARED_BUDGET_PROMPT:
+        assert_advertised_tool(body, "subagent")
+        return tool_call_chunks("call_budget", "subagent", {"description": "Review the title", "prompt": "Check the heading of the sample."})
     if prompt == SNAPSHOT_DIRECT_CHILD_PROMPT:
         return text_chunks("DIRECT_CHILD_OK")
     if prompt == AUTHORING_PROMPT:
@@ -516,6 +538,11 @@ def completion_chunks(body: dict[str, object]) -> list[dict[str, object]]:
             MINIMAL_SHELL_TOOL,
             {"command": SPAWN_NODE_COMMAND, "description": "Report the reachable Node version"},
         )
+    if prompt == DISCOVERY_PROMPT:
+        assert_advertised_tool(body, "tool_discovery")
+        if "mcp__fixture__add" in advertised_tool_names(body):
+            raise AssertionError("deferred tool advertised before activation")
+        return tool_call_chunks("discover-search", "tool_discovery", {"action": "search", "query": "add"})
     if prompt == MCP_PROMPT:
         assert_advertised_tool(body, "mcp__fixture__add")
         return tool_call_chunks(
@@ -803,7 +830,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--scenario",
-        choices=("all", "sdk-default", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-mcp", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-profile-plugin", "sdk-office", "sdk-authoring", "sdk-live", "runner", "direct"),
+        choices=("all", "sdk-default", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-mcp", "sdk-tool-discovery", "sdk-snapshot", "sdk-recovery", "sdk-shared-budget", "sdk-restart", "sdk-profile-plugin", "sdk-office", "sdk-authoring", "sdk-live", "runner", "direct"),
         default="all",
     )
     parser.add_argument("--exe", type=Path)
@@ -822,10 +849,10 @@ def main() -> None:
         parser.error("--scenario sdk-profile-plugin requires --installed-wheel")
     if args.installed_wheel:
         args.exe = assert_installed_wheel_environment()
-    if args.scenario in {"all", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-office", "sdk-authoring", "runner", "direct"} and args.exe is None:
-        parser.error("--exe is required for custom, minimal, dynamic-tools, fs-search, spawn-node, snapshot, recovery, restart, office, runner, and direct scenarios")
-    if args.update_snapshots and args.scenario not in {"all", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-authoring"}:
-        parser.error("--update-snapshots requires --scenario sdk-minimal, sdk-minimal-in-history, sdk-dynamic-tools, sdk-snapshot, sdk-recovery, sdk-restart, sdk-authoring, or all")
+    if args.scenario in {"all", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-snapshot", "sdk-recovery", "sdk-shared-budget", "sdk-restart", "sdk-office", "sdk-authoring", "runner", "direct"} and args.exe is None:
+        parser.error(f"--exe is required for the {args.scenario} scenario")
+    if args.update_snapshots and args.scenario not in {"all", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-snapshot", "sdk-recovery", "sdk-shared-budget", "sdk-tool-discovery", "sdk-restart", "sdk-authoring"}:
+        parser.error("--update-snapshots requires --scenario sdk-minimal, sdk-minimal-in-history, sdk-dynamic-tools, sdk-snapshot, sdk-recovery, sdk-shared-budget, sdk-tool-discovery, sdk-restart, sdk-authoring, or all")
     if args.exe is not None and not args.exe.is_file():
         parser.error(f"runtime executable does not exist: {args.exe}")
 
@@ -874,12 +901,17 @@ def main() -> None:
             smoke_sdk_spawn_node(model.url, args.exe.resolve())
         if args.scenario in {"all", "sdk-mcp"}:
             smoke_sdk_mcp(model.url, None if args.exe is None else args.exe.resolve())
+        if args.scenario in {"all", "sdk-tool-discovery"}:
+            smoke_sdk_mcp(model.url, None if args.exe is None else args.exe.resolve(), deferred=True, update_snapshots=args.update_snapshots)
         if args.scenario in {"all", "sdk-snapshot"}:
             assert args.exe is not None
             smoke_sdk_snapshot(model.url, args.exe.resolve(), args.update_snapshots)
         if args.scenario in {"all", "sdk-snapshot", "sdk-recovery"}:
             assert args.exe is not None
             smoke_sdk_scheduler_recovery(model.url, args.exe.resolve(), args.update_snapshots)
+        if args.scenario in {"all", "sdk-snapshot", "sdk-shared-budget"}:
+            assert args.exe is not None
+            smoke_sdk_shared_budget(model.url, args.exe.resolve(), args.update_snapshots)
         if args.scenario in {"all", "sdk-restart"}:
             assert args.exe is not None
             smoke_sdk_restart_snapshot(model.url, args.exe.resolve(), args.update_snapshots)
@@ -1478,7 +1510,7 @@ def smoke_sdk_spawn_node(base_url: str, executable: Path) -> None:
         assert_session_log(sessions, root, SPAWN_NODE_TEXT, "PKG_EXECPATH=ABSENT")
 
 
-def smoke_sdk_mcp(base_url: str, executable: Path | None) -> None:
+def smoke_sdk_mcp(base_url: str, executable: Path | None, *, deferred: bool = False, update_snapshots: bool = False) -> None:
     """Discover and call an external stdio MCP tool through the packaged client."""
     from deepseek_harness import DeepSeekHarness
 
@@ -1488,7 +1520,8 @@ def smoke_sdk_mcp(base_url: str, executable: Path | None) -> None:
         sessions = dsh_home / "sessions"
         server_script = root / "mcp_server.py"
         server_script.write_text(MCP_SERVER_SCRIPT)
-        patch = write_mcp_patch(root, sessions, server_script)
+        patch = write_mcp_patch(root, sessions, server_script, deferred)
+        first_request = len(MockModelHandler.requests)
         discovery_log = server_script.with_suffix(".log")
         with DeepSeekHarness(
             provider="deepseek-official",
@@ -1505,7 +1538,7 @@ def smoke_sdk_mcp(base_url: str, executable: Path | None) -> None:
             base_url=base_url,
             request_timeout_seconds=60,
         ) as harness:
-            result = harness.run(MCP_PROMPT, session_id="mcp-smoke")
+            result = harness.run(DISCOVERY_PROMPT if deferred else MCP_PROMPT, session_id="mcp-smoke")
 
         assert result.final_response == MCP_TEXT, result.final_response
         assert discovery_log.read_text().splitlines() == [
@@ -1516,6 +1549,18 @@ def smoke_sdk_mcp(base_url: str, executable: Path | None) -> None:
             "tools/call",
         ]
         assert_session_log(sessions, root, MCP_TEXT, "mcp__fixture__add", "42")
+        if deferred:
+            requests = MockModelHandler.requests[first_request:]
+            target = "mcp__fixture__add"
+            calls = [event["data"]["name"] for event in result.events if event["type"] == "tool/call"]
+            expected_calls = ["tool_discovery", "tool_discovery", target, "tool_discovery"]
+            if calls != expected_calls or len(requests) != 5:
+                raise AssertionError(f"unexpected discovery steps: {calls}, {len(requests)} requests")
+            transcript = {"calls": calls, "target_advertised": [target in advertised_tool_names(body) for body in requests],
+                          "mcp_tool_calls": discovery_log.read_text().splitlines().count("tools/call"),
+                          "final_response": result.final_response}
+            compare_snapshot_files({"result.json": json.dumps(transcript, indent=2) + "\n"}, update_snapshots,
+                                   ADVANCED_SNAPSHOT_ROOT / "tool-discovery", ("result.json",))
 
 
 def smoke_sdk_profile_plugin(base_url: str) -> None:
@@ -1841,6 +1886,53 @@ def smoke_sdk_restart_snapshot(base_url: str, executable: Path, update_snapshots
             raise AssertionError(f"resume did not continue the saved turn sequence: {turns}")
         if RESUME_TEXT not in render_jsonl(restored):
             raise AssertionError("resumed response was not appended to the saved session")
+
+
+def smoke_sdk_shared_budget(base_url: str, executable: Path, update_snapshots: bool) -> None:
+    """Exercise the Session budget through the Python SDK and the loopback Messages endpoint."""
+    from deepseek_harness import DeepSeekHarness
+
+    session_id = "shared-budget"
+    first_request = len(MockModelHandler.requests)
+    with tempfile.TemporaryDirectory(prefix="dsh-sdk-budget-") as temporary:
+        root = Path(temporary).resolve()
+        sessions = root / "sessions"
+        patch = write_profile_patch(root, "budget.patch.yml", sessions, [
+            {"id": "subagent", "config": {"sharedBudget": {"maxRequests": 1}}},
+            {"id": "session-title-llm", "disabled": True},
+            {"id": "session-log-deepseek", "config": {"enabled": False}},
+            {"id": "tool-subagent", "config": {"provider": "spawn", "toolName": "subagent"}},
+        ])
+        with DeepSeekHarness(
+            provider="deepseek-official", model="smoke-model", cwd=str(root),
+            dsh_bin=str(executable), dsh_home=str(root / "home"), patches=(str(patch),),
+            env={"DSH_TELEMETRY_DISABLED": "1"}, api_key="sk-keyless-smoke", base_url=base_url,
+            request_timeout_seconds=60,
+        ) as harness:
+            result = harness.run(SHARED_BUDGET_PROMPT, session_id=session_id)
+        logs = read_session_logs(sessions)
+        if set(logs) != {session_id}:
+            raise AssertionError(f"unexpected sessions after budget exhaustion: {sorted(logs)}")
+        events = logs[session_id]
+        budget = [event["data"] for event in events if event.get("type") == "subagent/budget"]
+        requests = len(MockModelHandler.requests) - first_request
+        if requests != 1 or not budget:
+            raise AssertionError(f"expected one model request and a saved budget, got {requests} and {len(budget)} events")
+        reason = next(event["data"]["reason"] for event in result.events if event["type"] == "turn/end")
+        tool_errors = [event["data"].get("error", {}).get("code") for event in result.events if event["type"] == "tool/result"]
+        if tool_errors != ["SHARED_BUDGET_REQUESTS"]:
+            raise AssertionError(f"unexpected SDK tool result: {tool_errors}")
+        account = budget[-1]["account"]
+        if reason.get("error", {}).get("code") != "SHARED_BUDGET_REQUESTS" or account["knownTokens"] != 6:
+            raise AssertionError(f"unexpected budget outcome: {reason}, {account}")
+        value = {
+            "final_response": result.final_response, "finish_reason": result.finish_reason,
+            "stop_code": reason["error"]["code"], "tool_codes": tool_errors, "model_requests": requests,
+            "events": [event["action"] for event in budget],
+            "account": {key: account[key] for key in ("requests", "knownTokens", "unknownRequests", "pendingRequests", "reservedTokens")},
+        }
+        compare_snapshot_files({"result.json": json.dumps(value, indent=2) + "\n"}, update_snapshots,
+                               ADVANCED_SNAPSHOT_ROOT / "shared-budget", ("result.json",))
 
 
 def smoke_sdk_scheduler_recovery(base_url: str, executable: Path, update_snapshots: bool) -> None:

@@ -10,16 +10,43 @@
 
 可选的 `request.cwd` 指定子级的初始目录；相对路径以父级当前有效目录为基准解析。省略时，在准入阶段捕获该目录。本地子 Session 保留父级的原始项目，冷恢复保留其日志中的目录状态。
 
+`getCapabilities(name)` 返回已注册提供方的执行模式，以及它对交互审批、恢复执行、结构化事件和工作区差异的支持情况。宿主调用方可以通过 `request.requiredCapabilities` 指定所需的值。若声明与要求不匹配，服务会在创建子级或启动外部执行前抛出 `UNSUPPORTED_CAPABILITY`。
+
 ```ts type-equiv
 /**
- * Start-time options supported by a registered backend. The manager checks
- * every requested option before preparing a local child or starting an external
- * execution. depthLimit controls maxDepth; the remaining flag names match
- * SubagentStartRequest fields.
+ * Provider execution features and supported start-time options. The service
+ * checks requiredCapabilities and requested options before preparing a local
+ * child or starting an external execution. Omitted feature flags resolve to
+ * false; depthLimit controls maxDepth.
  */
 interface SubagentCapabilities {
+  /** Execution selected by prepareContinuable presence; conflicting explicit declarations fail registration. */
+  readonly execution?: 'one-shot' | 'continuable'
+  /** Whether the provider can suspend execution for a human approval decision. */
+  readonly interactiveApproval?: boolean
+  /** Whether the provider can resume a previous provider-owned execution. */
+  readonly resume?: boolean
+  /** Whether the provider exposes a stable host-facing structured event stream, not private SDK messages. */
+  readonly structuredEvents?: boolean
+  /** Whether the provider reports a host-facing structured workspace diff, not merely filesystem access. */
+  readonly workspaceDiff?: boolean
   readonly agentOptions: boolean
   /** Supports selecting a preset independently of the parent's composition. */
+  readonly agentPreset: boolean
+  readonly outputSchema: boolean
+  readonly depthLimit: boolean
+}
+```
+
+```ts type-equiv
+/** Complete provider features resolved by the host service. */
+interface ResolvedSubagentCapabilities {
+  readonly execution: 'one-shot' | 'continuable'
+  readonly interactiveApproval: boolean
+  readonly resume: boolean
+  readonly structuredEvents: boolean
+  readonly workspaceDiff: boolean
+  readonly agentOptions: boolean
   readonly agentPreset: boolean
   readonly outputSchema: boolean
   readonly depthLimit: boolean
@@ -93,6 +120,13 @@ interface SubagentStartRequest {
    * remaining turn work when it fires afterward.
    */
   readonly signal: AbortSignal
+  /**
+   * Host-only feature requirements, not model tool input. Each supplied value
+   * must exactly match the resolved matrix, including false; mismatches fail
+   * with UNSUPPORTED_CAPABILITY before child preparation or provider startup.
+   */
+  readonly requiredCapabilities?: Partial<Pick<ResolvedSubagentCapabilities,
+    'execution' | 'interactiveApproval' | 'resume' | 'structuredEvents' | 'workspaceDiff'>>
   /**
    * Optional host-Agent provider, model, reasoning-effort, and output-token
    * overrides. Requires {@link SubagentCapabilities.agentOptions}; in-process
@@ -247,7 +281,7 @@ type SubagentInterruptAuthority =
 
 SubagentResult 供程序消费方读取。activation 注册表保留外部后端句柄，直到释放完成。清理失败不会覆盖已捕获的执行结果：activation 结果与父级通知保留该结果，dispose 拒绝，而在线 subagent/end 事件报告 error。后端提供的诊断必须满足下述安全信息要求。
 
-子级资源清理后，宿主可以通过父级作用域中的 `subagent/result` waterfall（瀑布式事件）在结果投递前补充诊断信息。监听器须等待 `next()` 并保留子级输出。如果监听器抛错，调用方会收到已捕获的输出、`stopReason: 'error'` 和结果处理失败的诊断信息。此时释放 activation 的操作也会失败。采用父级投递时，运行时会把诊断信息写入结束通知。
+子级资源清理后，宿主可以通过父级作用域中的 `subagent/result` waterfall（瀑布式事件）在结果投递前补充诊断信息。监听器须等待 `next()` 并保留子级输出。如果监听器抛错，调用方会收到已捕获的输出、`stopReason: 'error'` 和结果处理失败的诊断信息。此时释放 activation 的操作也会失败。运行时将最终诊断写入父级结算通知，以及在线 `subagent/end` 事件的可选 `diagnostic` 字段。子级助手输出保存在自己的字段中。
 
 ```ts type-equiv
 /** Host-owned context available after child cleanup and before result delivery. */
@@ -482,6 +516,13 @@ Named provider registry with managed activations, durable discovery, and local c
 resolveMaxDepth(configured?: number | 'provider-managed'): number | undefined
 
 /**
+ * Read the complete registered provider capability matrix.
+ * @param name - registered provider name.
+ * @returns normalized capabilities; omitted execution metadata is resolved from provider methods.
+ */
+getCapabilities(name: string): ResolvedSubagentCapabilities
+
+/**
  * Start a local child under its reserved identity.
  * @param spec - local task, reserved child id, and result recipient.
  * @returns activation with its accepted initial message id.
@@ -628,8 +669,9 @@ listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<Subagen
 /**
  * Register a provider under its name. Registration is effect-scoped and HMR
  * safe; removing a provider blocks new starts but does not revoke runs that
- * were already returned to their holders. Providers without either execution
- * method are rejected with UNSUPPORTED_CAPABILITY before registration.
+ * were already returned to their holders. Missing execution methods and
+ * declarations conflicting with the selected method are rejected with
+ * UNSUPPORTED_CAPABILITY before registration.
  * @param provider - the trusted provider implementation.
  * @returns the exact Cordis effect disposer.
  */

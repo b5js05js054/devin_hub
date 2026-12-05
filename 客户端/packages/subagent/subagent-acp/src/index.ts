@@ -16,6 +16,7 @@ import type {
 } from '@deepseek-ai/dsh-subagent'
 import { assertUsableCwd } from '@deepseek-ai/dsh-subagent'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { mountSessionCommand } from './session-command.ts'
 import { acpConfigurationFailure, type AcpRunSpec, DEFAULT_DISPOSE_EOF_GRACE_MS, DEFAULT_DISPOSE_GRACE_MS, type PermissionPolicy, startAcpRun } from './run.ts'
 
 export const name = 'subagent-acp'
@@ -25,14 +26,19 @@ export const inject = ['subagents', 'subprocess']
 export interface Config {
   /** Provider name on `ctx.subagents` (default `acp`). */
   providerName: string
+  /** Human command name for a user-selected local text assistant. Omission disables interactive sessions. */
+  sessionCommand?: string
+  /** Maximum UTF-8 bytes per interactive message, displayed permission or assistant response. */
+  sessionMaxBytes?: number
+  /** Maximum time in ms for an interactive handshake or prompt including a pending permission decision. */
+  sessionTimeoutMs?: number
   /** The executable to spawn for each run (the child ACP agent). */
   command: string
   /** Arguments passed to {@link command}. */
   args: string[]
   /**
-   * How to auto-answer the child's `session/request_permission` prompts:
-   * `reject` (default — decline every prompt) or `allow` (approve via the first
-   * `allow_once` or `allow_always` option). No prompt is surfaced to a human.
+   * Unattended requests always decline permission. The legacy allow value is accepted
+   * for configuration compatibility. Use sessionCommand for per-request human consent.
    */
   permission: PermissionPolicy
   /**
@@ -55,6 +61,9 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   providerName: z.string().default('acp'),
+  sessionCommand: z.string(),
+  sessionMaxBytes: z.number().default(64 * 1024),
+  sessionTimeoutMs: z.number().default(120_000),
   command: z.string().required(),
   args: z.array(z.string()).default([]),
   permission: z.union(['allow', 'reject'] as const).default('reject'),
@@ -70,7 +79,7 @@ function assertPositiveFinite(name: string, value: number): void {
   }
 }
 
-type ResolvedConfig = Required<Config>
+type ResolvedConfig = Config & Required<Pick<Config, 'disposeEofGraceMs' | 'disposeGraceMs' | 'sessionMaxBytes' | 'sessionTimeoutMs'>>
 
 /**
  * The ACP provider. Advertises NO start-time capabilities: an out-of-process
@@ -90,6 +99,9 @@ class AcpProvider implements SubagentProvider {
   constructor(readonly name: string, private readonly ctx: Context, private readonly config: ResolvedConfig) {}
 
   start(request: ResolvedSubagentStartRequest) {
+    if (this.config.sessionCommand !== undefined) {
+      throw new Error('This ACP provider requires selection through its human session command.')
+    }
     if (request.signal.aborted) {
       throw new Error('subagent request was aborted before the ACP child started')
     }
@@ -120,10 +132,15 @@ class AcpProvider implements SubagentProvider {
   }
 }
 
-export function apply(ctx: Context, config: Config): void {
+export function apply(ctx: Context, config: Config): void | Promise<void> {
   // schemastery (Config) has already filled every defaulted field.
   const resolved = config as ResolvedConfig
   assertPositiveFinite('disposeEofGraceMs', resolved.disposeEofGraceMs)
   assertPositiveFinite('disposeGraceMs', resolved.disposeGraceMs)
   ctx.subagents.registerProvider(new AcpProvider(resolved.providerName, ctx, resolved))
+  if (resolved.sessionCommand !== undefined) {
+    assertPositiveFinite('sessionTimeoutMs', resolved.sessionTimeoutMs)
+    if (!Number.isSafeInteger(resolved.sessionMaxBytes) || resolved.sessionMaxBytes <= 0) throw new Error('sessionMaxBytes must be a positive safe integer')
+    return mountSessionCommand(ctx, resolved, resolved.sessionCommand)
+  }
 }

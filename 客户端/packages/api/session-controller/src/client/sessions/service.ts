@@ -367,8 +367,9 @@ export class ClientSessions implements ISessions {
   search(
     query: string,
     signal: AbortSignal,
-  ): Promise<RemoteResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>> {
-    return this.manager.search(query, signal)
+    filters?: Omit<import('../../types.ts').SessionSearchRequest, 'query'>,
+  ): Promise<RemoteResult<{ items: SessionSearchResultItem[]; hasMore: boolean; disabled?: boolean }>> {
+    return this.manager.search(query, signal, filters)
   }
 
   /**

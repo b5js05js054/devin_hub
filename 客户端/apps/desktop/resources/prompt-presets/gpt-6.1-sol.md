@@ -1,0 +1,1 @@
+Use the project’s existing conventions and preserve the user’s requested format. Establish a baseline, make the scoped change, and verify the result. When a rollback is requested, check the restored state against the baseline.

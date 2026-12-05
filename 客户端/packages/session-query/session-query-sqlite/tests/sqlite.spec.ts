@@ -1,4 +1,4 @@
-import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
@@ -288,6 +288,21 @@ describe('SQLite session search', () => {
     await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('rebuilds the selected message index from an unchanged durable revision', async () => {
+    const path = await temporaryPath()
+    const ctx = await liveContext({ path, openAt: 'first-search', documentMode: 'messages' })
+    TestPersistence.reset([{ meta: header('kept'), events: messageEvents('recorded milestone') }])
+    await ctx.plugin(TestPersistence)
+    try {
+      await ctx.sessionQuery.searchSessions({ query: 'milestone' })
+      const db = new DatabaseSync(path)
+      try { db.exec('DELETE FROM persisted_docs') } finally { db.close() }
+      await expect(ctx.sessionQuery.searchSessions({ query: 'milestone' })).resolves.toEqual({ items: [] })
+      await ctx.sessionMessageIndex.rebuild(new AbortController().signal)
+      await expect(ctx.sessionMessageIndex.searchSessions({ query: 'milestone' })).resolves.toMatchObject({ items: [{ header: { id: 'kept' } }] })
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('opens once on the first search and reuses readiness for later searches', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
@@ -363,6 +378,31 @@ describe('SQLite session search', () => {
       })
     await expect(ctx.sessionQuery.searchSessions({ query: 'AI' }))
       .resolves.toMatchObject({ items: [{ header: session.header, live: true, persisted: false }] })
+  })
+
+  it('indexes only visible conversation text in the persistent message index', async () => {
+    const path = await temporaryPath()
+    const ctx = await liveContext({ path, openAt: 'first-search', documentMode: 'messages' })
+    try {
+      const session = ctx.sessions.create(SessionId('message-index'))
+      session.append('assistant/message', {
+        stream: [], turn: 1, step: 1,
+        message: createAssistantMessage({
+          content: [
+            { type: 'text', text: 'public milestone' },
+            { type: 'reasoning', text: 'private reasoning' },
+            { type: 'tool-call', id: ToolCallId('call-1'), name: 'read', arguments: '{"token":"private credential"}' },
+          ],
+          source: { provider: 'mock', model: 'mock' },
+        }),
+      }, { surfaceOp: 'append' })
+      await expect(ctx.sessionQuery.searchSessions({ query: 'private' })).resolves.toEqual({ items: [] })
+      await expect(ctx.sessionQuery.searchSessions({ query: 'milestone' })).resolves.toMatchObject({
+        items: [{ bestMatch: { seq: 0, snippet: 'public milestone' } }],
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('excludes assistant reasoning while indexing visible answer text', async () => {

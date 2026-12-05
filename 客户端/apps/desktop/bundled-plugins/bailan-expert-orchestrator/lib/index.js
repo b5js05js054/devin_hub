@@ -66,14 +66,8 @@ import {
   statSync, lstatSync, rmSync, renameSync,
 } from 'node:fs'
 
-// ── WP-8 ①: host settings-page Config schema ────────────────────────────────
-//
-// Exported `Config` registers the plugin's user-facing configuration on the
-// host's 插件配置 page (see lib/host-settings.js for the verified host seam and
-// the degradation discipline). Everything here is fail-open: when schemastery
-// is not resolvable (bare dev checkouts, test runs) or the build degrades,
-// `Config` stays undefined and the host simply renders no settings page — the
-// plugin load itself must never depend on this registration succeeding.
+// The desktop Loader selects the default plugin object. Both export forms share this optional Config.
+// With no compatible schemastery, Cordis passes the raw profile to apply.
 export const Config = await (async () => {
   try {
     const settings = await import('./host-settings.js')
@@ -2051,6 +2045,7 @@ function refreshEntry(rel, dst, log) {
 
 export default {
   name: PRESET_ID,
+  Config,
   // cordis 门禁：未声明 inject 的插件访问服务即抛 "cannot get property ... without
   // inject"（2026-09-19 召唤链路全断根因一）。registerExpertTools/引导段注册共触及
   // 三个 service：tools（召唤工具注册进全局层）、subagents（spawn 发射专家）、

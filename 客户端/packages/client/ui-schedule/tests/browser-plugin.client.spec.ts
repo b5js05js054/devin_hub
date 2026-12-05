@@ -43,6 +43,7 @@ function headerEntryIds(ctx: Context): (string | undefined)[] {
 interface SidebarStubs {
   readonly openTab: Mock
   readonly register: Mock
+  readonly mounted: ReturnType<typeof createSnapshotStore<SessionId | undefined>>
   readonly tabsIn: Mock
 }
 
@@ -68,7 +69,7 @@ function injectedFace(entry: StoredEntry, ...args: never[]): object {
  * @returns fresh spies for the tab registry, the navigation face, and one Session's committed tabs.
  */
 function sidebarStubs(): SidebarStubs {
-  return { openTab: vi.fn(), register: vi.fn(() => () => {}), tabsIn: vi.fn(() => [{ id: 'tab-1' }]) }
+  return { mounted: createSnapshotStore<SessionId | undefined>(undefined), openTab: vi.fn(), register: vi.fn(() => () => {}), tabsIn: vi.fn(() => [{ id: 'tab-1' }]) }
 }
 
 interface RemoteStubInput {
@@ -100,7 +101,7 @@ async function baseContext(
   } }).await()
   ctx.provide('uiWorkspace', { openSession: vi.fn(), startSession: vi.fn() } as never)
   ctx.provide('sidebarRightTabs', { register: sidebar.register } as never)
-  ctx.provide('sidebarRight', { openTab: sidebar.openTab, tabsIn: sidebar.tabsIn } as never)
+  ctx.provide('sidebarRight', { openTab: sidebar.openTab, tabsIn: sidebar.tabsIn, mounted: sidebar.mounted } as never)
   const id = 'cold-original' as SessionId
   const sessions: SessionListState = {
     ids: [id], byId: { [id]: { id, displayTitle: id, running: false, blank: false, updatedAt: 0, retainedBy: {} } },
@@ -284,9 +285,22 @@ describe('ui-schedule browser half', () => {
     const fiber = ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
     try {
-      expect(sidebar.register).toHaveBeenCalledExactlyOnceWith(
+      expect(sidebar.register).toHaveBeenCalledWith(
         expect.objectContaining({ id: SCHEDULE_TASK_ID, kind: SCHEDULE_TASK_KIND, priority: 'builtin' }),
       )
+      expect(sidebar.register).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'activityRecovery', guide: [expect.objectContaining({ id: 'activity-recovery' })],
+      }))
+      expect(ctx.slots.entries('sidebar.right.pane.tab').map(row => row.options.key))
+        .toContain('@deepseek-ai/dsh-client-ui-schedule/recovery')
+      const recovery = ctx.slots.entries('sidebar.right.pane.tab').find(row => row.options.key?.endsWith('/recovery'))!
+      const face = injectedFace(recovery, 'original' as never) as { openReminder: (id: ScheduleId) => void }
+      const id = 'job-review' as ScheduleId
+      sidebar.mounted.set('original' as SessionId)
+      face.openReminder(id)
+      sidebar.mounted.set('fresh-selection' as SessionId)
+      face.openReminder(id)
+      expect(sidebar.openTab).toHaveBeenCalledExactlyOnceWith(SCHEDULE_TASK_KIND, { params: { sessionId: 'original', id } })
       const body = ctx.slots.entries('sidebar.right.pane.tab')[0]!
       expect(body.component).toBe(ScheduleTaskTab)
       expect(body.options).toMatchObject({ key: SCHEDULE_TASK_ID })

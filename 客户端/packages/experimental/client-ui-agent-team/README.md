@@ -1,5 +1,5 @@
 ---
-description: "Use and debug the experimental Web Agent Teams roster, shared task board, and teammate navigation panel."
+description: "Inspect the Team roster, shared tasks, subagent history and background jobs in the experimental Web Agent Teams panel."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package adds an Agent Teams action to the Web conversation header, where a user can inspect the current roster and the Lead's other subagents, inspect the shared task board, and navigate into a teammate's or subagent's conversation. It reads the Lead Session's `agentTeam` and `subagentCatalog` projections from the shared Session store, where Host projection frames keep them current without a refresh control, and keeps ordinary child-history navigation on the stable addressed-subagent path. Choose it through the published experimental Agent Teams bundle. The browser projection does not extend the stable API Proxy, store Team state, or register model-facing input.
+This package adds an Agent Teams action to the Web conversation header, where a user can inspect the current roster and the Lead's other subagents, inspect shared tasks and background jobs visible to the current chat, and navigate into a teammate's or subagent's conversation. It reads the Lead Session's `agentTeam` and `subagentCatalog` projections from the shared Session store, where Host projection frames keep them current without a refresh control, and keeps ordinary child-history navigation on the stable addressed-subagent path. Choose it through the published experimental Agent Teams bundle. The browser projection does not extend the stable API Proxy, store Team state, or register model-facing input.
 
 ## Table of Contents
 
@@ -29,7 +29,7 @@ Enable this package through [`@deepseek-ai/dsh-experimental-agent-team-profile`]
 
 ### Inspect and navigate the roster
 
-The panel follows local subagent ancestry to the Lead Session and shows its roster and task board from the shared Session store. A host fork starts its own board. Task and roster updates appear while the panel stays open. Opening the panel performs no projection requests. The panel shows a loading notice while the conversation or Session list is loading, and an unavailable notice when no Team value is present afterward.
+The panel follows local subagent ancestry to the Lead Session and shows its roster and task board from the shared Session store. A host fork starts its own board. Task and roster updates appear while the panel stays open. Opening the panel reads the cached Team projections. The panel shows a loading notice while the conversation or Session list is loading, and an unavailable notice when no Team value is present afterward.
 
 Roster rows show durable names and phases. Provisioning and running members use the shared ongoing loader, inactive members use a person icon, and failed members use error. Live Session status supplies running activity; the shared `modelSelection` projection supplies a model when available. The current conversation carries a Current chat tag and cannot be selected. Selecting the Lead from a teammate conversation opens the Lead Session directly. Selecting an active teammate opens its ordinary continuable child address. The Host validates the parent, child, and mode when history opens; later human prompts use the same addressed-subagent conversation.
 
@@ -45,6 +45,12 @@ Ready pending tasks use idle, blocked pending tasks use warning, in-progress tas
 
 The read-only task board shows task identity, owner, blockers, readiness, and advisory write scopes. For pending and in-progress tasks, the panel shows the ID of each in-progress task whose declared scope overlaps, in the current interface language. Descriptions longer than two lines have an expand toggle. Section headings show member, subagent, and task counts; an empty board shows a short description, and a lone member with no tasks and at most one other subagent uses a single-column panel. Team agents create and update tasks through their tools; the panel provides no task mutation controls. When the projection reports a rejected persisted Team record, the panel shows that failure above the last valid roster and tasks.
 
+When the desktop expert plugin is present, select a board under **Expert project boards** to read its current revision and tasks. The board belongs to the displayed session’s workspace. Its task numbers are local to that board. Refresh reads its event stream again and preserves the files on disk.
+
+### Inspect background jobs
+
+With the [jobs service](../../api/job-controller/README.md) available, the open panel shows jobs owned by the current conversation and public jobs with no owner. On a teammate's page the Team sections identify the Lead as their source, while the jobs list uses the teammate's Session. Each read-only row shows the producer kind, scope, status and any progress or terminal reason. An expert job can finish independently of a shared task or a desktop expert project-board item.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -53,14 +59,15 @@ The read-only task board shows task identity, owner, blockers, readiness, and ad
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The Client export registers its locale dictionaries and one conversation-header slot through Cordis effects; it mounts no Remote namespace. Disposing the plugin fiber removes both registrations.
+The Client export registers its locale dictionaries and a conversation-header action through Cordis effects. The jobs service activates a Session-scoped child slot. Its component calls `jobs.watchRows(sessionId)` while mounted and reads `rows[sessionId]` through the renderer-bound selector. Closing the panel or unloading the service releases its watch.
 
-The panel renders outside the conversation container and stays within the viewport. Member cards use the shared elevation stroke for their outlines in resting, selected, and hover states. Hovering the trigger opens the panel after 150ms; leaving both trigger and panel closes it after a 120ms grace period. Clicking the trigger pins the panel and moves focus into it. Outside clicks and Escape dismiss the panel; Escape returns focus to the trigger only when focus was inside the panel. In a narrow header, the trigger becomes an icon and opens only on click. The component derives every row from the `useSessions`, `useSessionStatus`, and `useSession` seats: the Lead identity comes from the current Session's subagent address and the shared list's ancestor rows, the Team view from `projectionsBySession[lead].values.agentTeam`, member activity from Session status with the list summary as fallback, and the model from `projectionsBySession[member].values.modelSelection.next`. The Subagents section is `projectionsBySession[lead].values.subagentCatalog` without the roster's Session ids; its rows use the same activity and model sources, and read completion from the list summary's `subagentTiming` projection value. Each roster and subagent row selects its own running state. The two injected callbacks open a roster Session and an ordinary child Session using the current and target Session ids; the child callback also carries the catalog mode. Switching conversations closes the panel and clears a navigation failure.
+The panel renders outside the conversation container and stays within the viewport. Member cards use the shared elevation stroke for their outlines in resting, selected, and hover states. Hovering the trigger opens the panel after 150ms; leaving both trigger and panel closes it after a 120ms grace period. Clicking the trigger pins the panel and moves focus into it. Outside clicks and Escape dismiss the panel; Escape returns focus to the trigger only when focus was inside the panel. In a narrow header, the trigger becomes an icon and opens only on click. The component derives the Team and subagent rows from the `useSessions`, `useSessionStatus`, and `useSession` seats: the Lead identity comes from the current Session's subagent address and the shared list's ancestor rows, the Team view from `projectionsBySession[lead].values.agentTeam`, member activity from Session status with the list summary as fallback, and the model from `projectionsBySession[member].values.modelSelection.next`. The Subagents section is `projectionsBySession[lead].values.subagentCatalog` without the roster's Session ids; its rows use the same activity and model sources, and read completion from the list summary's `subagentTiming` projection value. Each roster and subagent row selects its own running state. The two injected callbacks open a roster Session and an ordinary child Session using the current and target Session ids; the child callback also carries the catalog mode. Switching conversations closes the panel and clears a navigation failure.
 
 | File | Role |
 |---|---|
 | [`src/client/mount.ts`](src/client/mount.ts) | Locale, navigation, and slot registrations |
 | [`src/client/TeamAction.tsx`](src/client/TeamAction.tsx) | Projection-derived roster and task board with panel interaction state |
+| [`src/client/TeamJobs.tsx`](src/client/TeamJobs.tsx) | Read-only current-conversation and public job rows |
 | [`src/client/locales.ts`](src/client/locales.ts) | English and Chinese panel copy |
 | [`src/index.ts`](src/index.ts) | Inert Host entry |
 
@@ -91,6 +98,7 @@ No direct effect; the Team tools and ordinary conversation submission own any la
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- **Job availability** — the jobs service publishes the same absence of rows before the first roster frame, when the visible list is empty, and after a stream failure. The panel reports only that it has no background jobs to show.
 - **No mailbox timeline** — the projection view carries roster and tasks only; peer messages are not shown.
 - **Late plugin activation** — after enabling Agent Teams in an already-open conversation, reload the page to receive its Team projection.
 - **Model availability** — a model appears only when the shared store has a durable selection or request for that member. Missing cold-cache values stay absent until normal Session loading or a live update supplies them.

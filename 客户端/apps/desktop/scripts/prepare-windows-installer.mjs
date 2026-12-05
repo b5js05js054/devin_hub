@@ -37,7 +37,7 @@ if (values['compile-progress-only'] || values['test-progress']) {
   }
 }
 writeFileSync(join(output, 'compile-frame.cmd'), `${compile.join('\r\n')}\r\n`, 'ascii')
-execFileSync(process.env.ComSpec, ['/d', '/v:off', '/c', 'compile-frame.cmd'], { cwd: output, stdio: 'inherit', windowsHide: true,
+execFileSync(process.env.ComSpec, ['/d', '/v:off', '/c', '.\\compile-frame.cmd'], { cwd: output, stdio: 'inherit', windowsHide: true,
   env: { ...process.env, INSTALLER_VCVARS: join(visualStudio, 'VC/Auxiliary/Build/vcvars32.bat'), INSTALLER_SOURCE: installer, INSTALLER_TESTS: tests },
 })
 if (values['test-progress']) {
@@ -73,4 +73,9 @@ for (const name of ['brand', 'brand-2x', 'brand-dark', 'brand-dark-2x', 'uninsta
   }
   writeFileSync(join(output, `${name}.bmp`), bmp)
 }
+writeFileSync(join(output, 'installer-entry.nsh'), [
+  '!define INSTALLER_BUILD_DIR "${__FILEDIR__}"',
+  `!include "${join(import.meta.dirname, 'installer.nsh')}"`,
+  '',
+].join('\n'))
 console.log(`Prepared native installer resources: ${output}`)

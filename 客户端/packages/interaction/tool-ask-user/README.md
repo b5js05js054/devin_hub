@@ -43,7 +43,7 @@ This is a plugin row, not a top-level `--patch` entry. In the Web profile, chang
 
 Set `multi_select: true` on each question that allows multiple choices. Questions default to single-select. Both modes accept the boolean alias `multiSelect` for compatibility. An explicit `multi_select` takes precedence, including `false`.
 
-Send one or more questions with ids unique within the call; the answer echoes those ids. Put a recommended option first and append `(Recommended)` to its label. The optional per-call `timeout` is in seconds; use `-1` when work cannot safely continue without an answer. A timeout is never approval. In the Web card, editing or choosing Take time also holds that Client's wait until submission or cancellation.
+Send a `questions` array or put one `question` and its options at the top level. When you omit `id`, the tool assigns `q1`, `q2`, and so on in input order, skipping all IDs you supplied. Answers echo the assigned or supplied IDs. Use just one input form and keep supplied IDs unique within the call. Put a recommended option first and append `(Recommended)` to its label. The optional per-call `timeout` is in seconds; use `-1` when work cannot safely continue without an answer. A timeout is never approval. In the Web card, editing or choosing Take time also holds that Client's wait until submission or cancellation.
 
 ```json
 {

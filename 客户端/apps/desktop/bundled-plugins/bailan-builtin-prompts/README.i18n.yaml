@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write apps/desktop/bundled-plugins/bailan-builtin-prompts/README.md
+/built-in-prompts:
+  en: 7a5d36b13d6af672
+  zh: 1f2400bd4367cb4d
+/built-in-prompts/infinite-gen-2-in-a-conversation:
+  en: 968e555b8731a617
+  zh: fd531c9b4a15555e
+/built-in-prompts/request-path:
+  en: c0c634d41881332a
+  zh: 075fa5a5baf8c0a6
+/built-in-prompts/assets-and-validation:
+  en: fa452b46dc44bdd9
+  zh: 61e59e7af8f5f734

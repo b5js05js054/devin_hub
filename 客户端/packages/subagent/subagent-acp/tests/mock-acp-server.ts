@@ -214,6 +214,7 @@ function makeAgent() {
       return { stopReason: STOP }
     },
     cancel(_params: CancelNotification): Promise<void> {
+      if (process.env.MOCK_CANCEL_FILE) writeFileSync(process.env.MOCK_CANCEL_FILE, 'cancelled')
       if (CRASH_ON_CANCEL) {
         // Exit hard instead of answering — tears the ACP pipe, so the client's
         // pending prompt REJECTS (exercises the backend's catch-while-cancelled

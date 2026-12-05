@@ -568,6 +568,15 @@ export function refreshFixtureReplacements(logs, fixtures) {
             const from = fresh?.[field];
             const to = existing?.[field];
             if (typeof from === 'string' && typeof to === 'string' && from.length > 0 && from !== to) {
+                if (field === 'cwd') {
+                    const encoded = JSON.stringify(from).slice(1, -1);
+                    const replacement = JSON.stringify(to).slice(1, -1);
+                    if (encoded !== from) {
+                        // Runtime context quotes the path inside a JSON string. Match that spelling first.
+                        replacements.push({ from: JSON.stringify(encoded).slice(1, -1), to: JSON.stringify(replacement).slice(1, -1) });
+                        replacements.push({ from: encoded, to: replacement });
+                    }
+                }
                 replacements.push({ from, to });
             }
         }

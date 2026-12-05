@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+可选的工作区消息索引使用独立路径和 `documentMode: messages`。索引只保留本会话当前可见的用户输入和助手文本。语义搜索使用默认的 `semantic` 模式。调用 `ctx.sessionMessageIndex.rebuild(signal)` 会重新读取保留的会话，包括持久化版本未变的记录。禁用的实例不提供消息索引，也不会打开 SQLite 连接。
+
 当组合需要对会话历史进行排序后的全文搜索时——例如 Web 内容搜索或 `/resume` 既往工作检索——挂载本包。常用路径是显式的：挂载插件、给它一个专用数据库路径，然后从代码调用 `ctx.sessionQuery.searchSessions` 或 `searchEvents`。
 
 ### 何时选择

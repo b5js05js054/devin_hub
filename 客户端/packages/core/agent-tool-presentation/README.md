@@ -37,7 +37,8 @@ Add this row to an agent preset to fix how every agent joined to that preset see
 
 | Field | Default | Meaning |
 |---|---|---|
-| `mode` | required | `native` — every schema; `ptc` — `run_code` plus generated SDK |
+| `mode` | required | `native` sends active schemas. `ptc` sends `run_code` plus the generated SDK. |
+| `discovery` | host setting | `true` lets each Agent search, activate and revoke eligible registrations. `false` declares them eagerly. |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-agent-tool-presentation) is the exhaustive source for every accepted field. `mode` is required rather than defaulted because a preset without this row inherits the deployment default.
 
@@ -97,7 +98,7 @@ Indirectly, through the tool presentation it selects in `dsh-tools` — the row 
 
 #### KV Cache effect
 
-No direct invalidation; the presentation is fixed when the agent is composed, so its request prefix is stable for the session's life.
+With discovery enabled, activation and revocation change the selected Agent’s tool declarations or PTC SDK. Agents sharing a preset keep independent selections.
 
 ## Known Limitations and Deferred Work
 

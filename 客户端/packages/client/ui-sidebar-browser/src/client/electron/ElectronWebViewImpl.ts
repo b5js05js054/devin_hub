@@ -1,5 +1,6 @@
 /** Electron navigation and guest lifetime, independent from DOM placement. */
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { LocalDebugReply, LocalDebugRequest } from '@deepseek-ai/dsh-browser-use'
 import type { DesktopBrowserBridge, DesktopBrowserLeaseId } from '../../types.ts'
 import type { ElectronWebviewPresentation, WebviewElement } from './ElectronWebviewPresentation.ts'
 import { emptyBrowserFrame, type BrowserFrame, type BrowserFrameState, type BrowserLoadError } from '../browser/BrowserFrame.ts'
@@ -41,13 +42,23 @@ export class ElectronWebViewImpl implements BrowserFrame {
     private readonly workspace: (signal: AbortSignal) => Promise<string>,
     private readonly presentation: ElectronWebviewPresentation) {
     this.checkpoint = currentBrowserTarget(options.initial)
-    this.store = createSnapshotStore(emptyBrowserFrame())
+    this.store = createSnapshotStore({ ...emptyBrowserFrame(), debugAvailable: bridge.debug !== undefined })
   }
 
   /** @returns immutable carrier-neutral navigation state. */
   getSnapshot = (): BrowserFrameState => this.store.getSnapshot()
   /** @param listener - state invalidation. @returns unsubscribe callback. */
   subscribe = (listener: () => void): (() => void) => this.store.subscribe(listener)
+
+  /** @param request - explicit operation for this physical guest. @returns sanitized evidence for its current document. */
+  async debug(request: LocalDebugRequest): Promise<LocalDebugReply> {
+    if (!this.ready || !this.lease || this.lifetime.signal.aborted || !this.bridge.debug) return { ok: false, reason: 'expired' }
+    const lease = this.lease
+    try {
+      const result = await this.bridge.debug(lease, request)
+      return this.lease === lease ? result : { ok: false, reason: 'expired' }
+    } catch { return { ok: false, reason: 'unknown' } }
+  }
 
   /** A physical mount may recreate a lost guest; ordinary Sidebar hiding never calls this. */
   attach(): void {
@@ -167,7 +178,8 @@ export class ElectronWebViewImpl implements BrowserFrame {
     }, { signal })
     element.addEventListener('did-start-navigation', (event) => {
       if ((event as NavigationEvent).isMainFrame) {
-        this.store.set({ ...this.store.getSnapshot(), loading: true, error: undefined })
+        const current = this.store.getSnapshot()
+        this.store.set({ ...current, documentRevision: (current.documentRevision ?? 0) + 1, loading: true, error: undefined })
       }
     }, { signal })
     for (const name of ['did-start-loading', 'did-stop-loading', 'page-title-updated']) {
@@ -258,7 +270,10 @@ export class ElectronWebViewImpl implements BrowserFrame {
     this.firstDocument = true
     const lease = this.lease
     this.lease = undefined
-    return lease === undefined ? Promise.resolve() : this.release(lease)
+    if (lease === undefined) return Promise.resolve()
+    const current = this.store.getSnapshot()
+    this.store.set({ ...current, documentRevision: (current.documentRevision ?? 0) + 1 })
+    return this.release(lease)
   }
 
   private release(lease: DesktopBrowserLeaseId): Promise<void> {

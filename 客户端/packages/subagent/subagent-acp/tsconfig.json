@@ -29,6 +29,10 @@
     {
       "path": "../../subprocess/subprocess"
     },
+    { "path": "../../interaction/commands" },
+    { "path": "../../session/working-directory" },
+    { "path": "../../subprocess/subprocess-local" },
+    { "path": "../../storage/storage-domain" },
     {
       "path": "../../util/timeout"
     },

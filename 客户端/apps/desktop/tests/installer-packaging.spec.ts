@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os'
 import { readFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Arch, Platform } from 'electron-builder'
 import { Packager } from 'app-builder-lib'
@@ -69,10 +69,15 @@ describe('installer preparation preserves application dependencies', () => {
   it('uses the build Node to prepare Windows resources in the NSIS input directory', async () => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
     const env = { DSH_DESKTOP_APP_ID: 'com.example.installer', DSH_DESKTOP_UNSIGNED: '1',
+      DSH_DESKTOP_BUILD_ROOT: join(tmpdir(), 'desktop-acceptance'),
       DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
       DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
     }
     const config = createElectronBuilderConfig({ ...env, DSH_DESKTOP_WINDOWS_TOKEN_PIN: 'test-only' }, 'win32', 'x64')
+    const target = join(env.DSH_DESKTOP_BUILD_ROOT, 'targets', 'win-x64')
+    expect(config.directories.output).toBe(join(target, 'unsigned-artifacts'))
+    expect(dirname(config.nsis.installerSidebar)).toBe(join(target, 'installer-ui'))
+    expect(config.nsis.include).toBe(join(target, 'installer-ui', 'installer-entry.nsh'))
     execute.mockClear()
     await config.beforeBuild()
     expect(execute).toHaveBeenCalledExactlyOnceWith(process.execPath, [

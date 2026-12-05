@@ -1,0 +1,3 @@
+- insert:
+    - id: paired-client
+      name: '@deepseek-ai/dsh-experimental-paired-client'

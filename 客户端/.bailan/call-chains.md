@@ -31,7 +31,7 @@ Go 中继 `Catalog`(每 `model_catalog_refresh_seconds` 向后台 `/api/license/
 `cordis.patch.yml`(web-app)关闭固定身份句 → "powered by DevinHub" → 后接 `You are a coding agent powered by the {{model}} model.`
 
 ## 五个中继包
-relay-account(会话、PKCE)→ relay-license(卡密、设备、余额)→ api-relay-controller(Remote `relay` 命名空间)→ client-ui-relay-account(设置页)→ llm-relay(模型通道,relayURL=http://devin.ainu.eu.cc/api)
+relay-account(会话、PKCE)→ relay-license(卡密、设备、余额)→ api-relay-controller(Remote `relay` 命名空间)→ client-ui-relay-account(设置页)→ llm-relay(模型通道,relayURL=http://devin.tkaw.cloud/api)
 
 ## IDE 文件编辑、审阅与关闭
 

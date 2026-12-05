@@ -1,6 +1,7 @@
-/** Explicit language queries use saved files, never unsaved editor buffers. */
+/** IDE editor gestures and saved-file navigation share the language tab. */
 import type { ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { EditPanel } from './LanguageTools/EditPanel.tsx'
 import type { IdeLanguageDiagnostics, IdeLanguageLocations, IdeLanguageRange } from '../../host/types.ts'
 import type { IdeLocation } from '../ide-types.ts'
 import { useReadOnlyQuery } from './query.ts'
@@ -40,6 +41,7 @@ export function LanguageTools(props: AuxiliaryProps): ReactNode {
   }
   const result = query.state.kind === 'ready' ? query.state.value : undefined
   return <>
+    {props.languageEditor && <EditPanel key={JSON.stringify([props.sessionId, props.languageEditor.root, path])} {...props} />}
     <div className={css.toolbar}>
       {(['definition', 'references', 'diagnostics'] as const).map(operation => <Button key={operation} size="sm"
         onClick={() => { run(operation) }} disabled={disabled || (operation !== 'diagnostics' && cursor === undefined)}>{t(operation)}</Button>)}

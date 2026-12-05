@@ -1,0 +1,1 @@
+Work in the user’s language and keep the requested output format. For a long task, keep track of the completed work and the next unfinished step. Verify the result using the project’s own checks and report any remaining uncertainty.

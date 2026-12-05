@@ -71,6 +71,8 @@ kind: "package-reference"
 
 `workspace/symbol` 搜索当前源文件所在的项目。对于 TypeScript，`useSyntaxServer: never` 会把首次搜索交给加载整个项目的语义服务器。查询调用关系时，提供方先向光标位置发送 `textDocument/prepareCallHierarchy`，然后将返回的每个条目传给 `callHierarchy/incomingCalls` 或 `callHierarchy/outgoingCalls`。所有请求均可取消，最后关闭源文件。
 
+编辑器请求复用相同队列与进程池。每次请求按编辑器修订号打开当前缓冲区，向服务器查询文本更改，随后关闭所有缓冲区。可用操作由服务器声明的能力决定。IDE 支持纯文本补全和直接返回完整文本更改的代码操作，会略过代码片段、命令、文件资源操作以及需要二次解析的操作。
+
 ### 可观察的成功与失败
 
 成功的导航返回规范化位置，悬停返回规范化文本或无可悬停提示；空结果是成功的无结果响应。当服务器不支持该操作或临时打开／关闭同步（`LSP_UNSUPPORTED_OPERATION`）、源文件缺失、非普通文件、非 UTF-8、过大或位于规范工作区之外（在服务器启动前被拒绝），或服务器返回格式错误的载荷（`LSP_MALFORMED_RESPONSE`）时，查询会失败。服务器拒绝协议请求时，错误信息会指明请求方法以及服务器提供的错误码。被强制杀死的 harness 会让服务器继续运行直到自行退出——优雅关闭只发生在服务释放时。

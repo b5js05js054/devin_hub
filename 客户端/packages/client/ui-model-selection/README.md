@@ -55,7 +55,7 @@ Import this package's `/client` declarations type-only, then register through `c
 
 ### Unroutable sessions
 
-Catalog availability does not block sending with a saved selection; request execution reports missing credentials or unavailable models. Refreshes and refresh failures retain the last displayed selection and groups. A Host reset clears that display. Sign-out hides the account provider from the picker while preserving the saved provider/model ID and reasoning effort. Signing in restores the catalog name when that model is available again. Existing session logs remain unchanged.
+Catalog availability does not block sending with a saved selection; request execution reports missing credentials or unavailable models. During a refresh the selector keeps the last displayed selection and groups. A refresh failure keeps them visible and reports the error. Opening the selector again retries the load. A Host reset clears that display. Sign-out hides the account provider from the picker while preserving the saved provider/model ID and reasoning effort. Signing in restores the catalog name when that model is available again. Existing session logs remain unchanged.
 
 ### Selection failures
 
@@ -73,7 +73,7 @@ Menus use the shared `MenuSurface` material, including the macOS backing for bac
 
 The composer `ModelSelect` and `/model` option builder share [provider ordering](src/client/provider-order.ts), while both searches use `rankByName` within each provider. The command supplies optional groups and `searchMode: 'fuzzy-label'` through the [popupSelect API](../ui-commands/README.md#use-this-package); both entries use `MenuGroup` and rebuild its sticky observer when the rendered groups change. The command popup fills the composer overlay, while the button retains its compact menu.
 
-Two entries over ONE per-session directory owned by `ModelDirectoryResolver` (`ctx.modelDirectories`): the `/model` popupSelect contribution (registered through `ctx.commandUi`) and the composer's named `conversation.input.model` seat both load the session's available directory through `session.models` and submit through `session.selectModel` via the same `ModelDirectory` instance, so a switch made in either entry is what the other shows next. Directory loads and selections share a generation counter so an older response never overwrites a newer one. The directory publishes the latest submitted selection as `pending` until it settles or a connection reset invalidates it; a connection reset drops every resident projection and repulls the Host-restored selection before display. Directories are per-session, resolved lazily, and disposed with the session scope; addressed subagent sessions expose neither entry. Every resident directory refetches directly on forwarded `llm/adapters-updated`, `settings/document-updated`, and credential update events.
+The `/model` popup and the composer model selector share the `ModelDirectory` returned by `ctx.modelDirectories.directoryFor(sessionId)`. A consuming plugin injects `modelDirectories`. The resolver uses its own `sessions` and `remote.session` dependencies to open the directory and submit choices through `session.selectModel`. Each Session has one directory per live binding, disposed with its scope. Addressed subagent sessions hide both selectors. `session.modelCatalog` supplies one catalog per Host generation. Adapter, settings, and credential events refresh it. A connection reset invalidates pending selections and discards the previous Host's catalog.
 
 </details>
 

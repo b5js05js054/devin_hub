@@ -86,6 +86,15 @@ export function apply(ctx: unknown, config: Config): void {}
       .toEqual(new Set(['mode', 'headless', 'endpoint']))
   })
 
+  it.each(['headless', 'hidden'])('checks an imported literal config key (%s)', field => {
+    const { root, write } = fixture()
+    write('packages/test/runtime/src/fields.ts', 'export const OPTION = ' + JSON.stringify(field))
+    write('packages/test/runtime/src/config.ts', "import { OPTION } from './fields.ts'\n" +
+      sharedSchema.replace('headless: Schema.boolean()', '[OPTION]: Schema.boolean()'))
+    if (field === 'hidden') expect(() => collectConfigCatalog(root)).toThrow("schema validates key 'hidden'")
+    else expect(collectConfigCatalog(root).find(entry => entry.pkg === '@test/provider')?.schemaKeys).toContain('headless')
+  })
+
   it('rejects a schema field absent from the shared config type', () => {
     const { root } = fixture(sharedSchema.replace('headless: Schema.boolean()', 'headless: Schema.boolean(), hidden: Schema.string()'))
     expect(() => collectConfigCatalog(root)).toThrow("schema validates key 'hidden' but config type 'Config' declares no such member")

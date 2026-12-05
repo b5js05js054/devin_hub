@@ -48,6 +48,11 @@ describe('product-provider public Loader composition', () => {
         {
           name: 'claude-code',
           capabilities: {
+            execution: 'one-shot',
+            interactiveApproval: false,
+            resume: false,
+            structuredEvents: false,
+            workspaceDiff: false,
             agentOptions: false,
             agentPreset: false,
             outputSchema: false,
@@ -58,6 +63,11 @@ describe('product-provider public Loader composition', () => {
         {
           name: 'claude-primary',
           capabilities: {
+            execution: 'one-shot',
+            interactiveApproval: false,
+            resume: false,
+            structuredEvents: false,
+            workspaceDiff: false,
             agentOptions: false,
             agentPreset: false,
             outputSchema: false,
@@ -68,6 +78,11 @@ describe('product-provider public Loader composition', () => {
         {
           name: 'claude-secondary',
           capabilities: {
+            execution: 'one-shot',
+            interactiveApproval: false,
+            resume: false,
+            structuredEvents: false,
+            workspaceDiff: false,
             agentOptions: false,
             agentPreset: false,
             outputSchema: false,

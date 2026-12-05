@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -51,6 +51,7 @@ describe('desktop development project', () => {
     const descriptor = JSON.parse(readFileSync(join(project, 'desktop-runtime.json'), 'utf8')) as { platform: string; arch: string; sharedPackages: unknown[] }
     expect(descriptor).toMatchObject({ platform: 'darwin', arch: 'arm64' })
     expect(descriptor.sharedPackages).toContainEqual({ name: 'unhoisted', version: '1.2.3', path: 'node_modules/unhoisted' })
+    expect(descriptor.sharedPackages).not.toContainEqual(expect.objectContaining({ name: 'dsh-computer-use-win' }))
   })
 
   it('manages development plugins without modifying the linked workspace packages', async () => {
@@ -90,8 +91,21 @@ describe('desktop development project', () => {
     }
     expect(manifest.dependencies['@deepseek-ai/dsh']).toBe('1.2.3')
     expect(manifest.dependencies['@deepseek-ai/dsh-desktop-host']).toBe('1.2.3')
-    const descriptor = JSON.parse(readFileSync(join(project, 'desktop-runtime.json'), 'utf8')) as { platform: string; arch: string }
+    expect(manifest.dependencies['dsh-computer-use-win']).toBe('0.6.7+bailan.1')
+    const promptManifest = JSON.parse(readFileSync(
+      new URL('../bundled-plugins/bailan-builtin-prompts/package.json', import.meta.url), 'utf8',
+    )) as { version: string }
+    expect(manifest.dependencies['bailan-builtin-prompts']).toBe(promptManifest.version)
+    expect(existsSync(join(project, 'node_modules', 'bailan-builtin-prompts', 'client.js'))).toBe(true)
+    const descriptor = JSON.parse(readFileSync(join(project, 'desktop-runtime.json'), 'utf8')) as {
+      platform: string
+      arch: string
+      sharedPackages: unknown[]
+    }
     expect(descriptor).toMatchObject({ platform: 'win32', arch: 'x64' })
+    expect(descriptor.sharedPackages).toContainEqual({
+      name: 'dsh-computer-use-win', version: '0.6.7+bailan.1', path: 'node_modules/dsh-computer-use-win',
+    })
     const manager = new DesktopProjectManager(resolveDesktopPaths(join(root, 'home')), {
       dsh: project,
     })

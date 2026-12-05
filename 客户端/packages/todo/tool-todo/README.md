@@ -49,7 +49,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### What each call does
 
-The agent sends the ENTIRE list on every update; the new list replaces the previous one, so there are no partial updates or per-item edits. Each item is a short task description plus a status of `pending`, `in_progress`, or `completed`. A successful update returns the new counts — `Updated todo list: <pending> pending, <inProgress> in progress, <completed> completed.` — and the UI shows the new plan. Updates fail visibly when a task description is empty or duplicated, when an item carries fields beyond the description and status, or — when parallel work is disabled — when more than one task is marked in progress.
+Every update replaces the entire list. Each item requires a short `content` line and a `status` of `pending`, `in_progress`, or `completed`. An optional string `id` labels an item for the caller. Items in the `todo/write` event, the `todos` projection, and the returned list contain only `content` and `status`. Success reports `Updated todo list: <pending> pending, <inProgress> in progress, <completed> completed.` and the UI shows the new plan. The tool rejects unknown item fields, empty or duplicate task descriptions, and multiple active tasks when parallel work is disabled.
 
 ### Single owner
 
@@ -72,7 +72,7 @@ The tool is built on four commitments:
 - **Whole-list replace, log-backed state.** The model resends the entire list; the `todo/write` snapshot lives on the event-sourced session log, so durability, replay, and resume reconstruction come from the log rather than a service.
 - **Single owner.** The list belongs to the calling agent session; there is no shared or swarm scope, and non-agent callers are rejected.
 - **Deployment policy, not a coded rule.** `allowParallelInProgress` is a required composition choice because the tool cannot observe runtime concurrency.
-- **Validation keeps the logged snapshot honest.** Schema-level rejection of unknown keys and `execute`-level rejection of empty or duplicate content keep the durable snapshot equal to what the model believes it wrote.
+- **Validation before writing.** The schema rejects unknown item fields and invalid types or statuses. `execute` trims task content and rejects empty or duplicate descriptions before appending the list.
 
 The [todo_write tool Agent Note](../../../.agents/notes/archived/feature/2026-06-29-todo-write-tool.md) records the original design and alternatives; the [parallel in-progress Agent Note](../../../.agents/notes/archived/feature/2026-07-26-todo-parallel-in-progress.md) records the policy decision.
 
@@ -121,7 +121,7 @@ Read these pages when the package-level contract is not enough. They move from t
 
 #### What the model sees
 
-The model sees the generated [`todo_write` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-todo): an object with one required `todos` array of `{ content, status }` items, where `status` is `pending`, `in_progress`, or `completed`. The `todos` description states that each call replaces the whole list; the tool description's active-status clause follows `allowParallelInProgress`.
+The generated [`todo_write` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-todo) requires a `todos` array. Each item requires `content` and `status` and accepts an optional string `id` as a caller label. The status is `pending`, `in_progress`, or `completed`. The `todos` description states that each call replaces the whole list. The tool description's active-status clause follows `allowParallelInProgress`.
 
 #### Token effect
 
@@ -153,7 +153,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 These limits define when the tool is a poor fit. They are current package constraints, not a task backlog.
 
 - **Single-owner scope only** — the list belongs to the one calling agent session; subagent, shared, and swarm scopes are a deliberate cut, and a non-agent caller is rejected.
-- **The item shape is deliberately minimal** — `content` plus three-state `status`; whole-list replacement needs no stable id, priority, or active-form fields.
+- **Stored items have two fields** — `content` and a three-state `status`. Whole-list replacement needs no stable ID, priority, or active-form field.
 - **Whole-list replacement is the only operation** — no partial updates, no read-back tool, and no per-item edits; the model must resend the entire list each call.
 
 <a id="dev-note"></a>

@@ -7,6 +7,7 @@
  */
 import { describe, expect, onTestFinished, vi } from 'vitest'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import { openStream } from '@deepseek-ai/dsh-remote-mock'
 import { createClientTest, type TestClient, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import { inject } from '../src/client/index.ts'
 import type { SettingsRootInjected } from '../src/client/shell-contract.ts'
@@ -36,12 +37,10 @@ const CHILD_SPECS = {
 } as const
 const CHILD_NAMES = Object.keys(CHILD_SPECS) as Array<keyof typeof CHILD_SPECS>
 
-/**
- * Section ids the web-app roster registers, in nav order: this package, then
- * ui-settings-models, ui-settings-plugins, and ui-agent-preset. A plugin
- * adding a section changes this list.
- */
-const PRODUCT_SECTIONS: readonly string[] = ['general', 'models', 'plugins', 'agent-presets']
+/** Section ids in the signed-out web settings navigation. */
+const PRODUCT_SECTIONS: readonly string[] = [
+  'relay-account', 'relay-usage', 'background-image', 'general', 'models', 'plugins', 'agent-presets', 'mcp',
+]
 /** Onboarding steps the web-app roster registers, in coordinator order; both come from ui-settings-models. */
 const PRODUCT_ONBOARDING: readonly { id: string; order: number }[] = [
   { id: 'welcome-notice', order: -100 },
@@ -86,7 +85,8 @@ describe('ui-settings-general shell', () => {
     for (const name of CHILD_NAMES) expect(c.ctx.slots.spec(name)).toEqual(CHILD_SPECS[name])
   }, COLD_BOOT_TIMEOUT_MS)
 
-  it('projects the section ledger: product sections in order, defaults for bare rows, stable snapshots', async ({ start }) => {
+  it('projects the section ledger: product sections in order, defaults for bare rows, stable snapshots', async ({ mock, start }) => {
+    mock.stream('relay/watch', openStream())
     const c = await start()
     const { sections } = injectedOf(c).hooks
     const product = sections.getSnapshot()
@@ -109,7 +109,8 @@ describe('ui-settings-general shell', () => {
     off()
   })
 
-  it('shows Account first only while signed in and removes it on sign-out', async ({ start }) => {
+  it('shows Account first only while signed in and removes it on sign-out', async ({ mock, start }) => {
+    mock.stream('relay/watch', openStream())
     const c = await start()
     const { sections } = injectedOf(c).hooks
     await c.mock.streams.opened('account/watch', 1)

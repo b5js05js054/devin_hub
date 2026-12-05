@@ -6,7 +6,7 @@
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { JobId } from '@deepseek-ai/dsh-jobs/brand'
-import { JobListAction } from './JobListAction.tsx'
+import { JobListAction, RecoveryJobs } from './JobListAction.tsx'
 import type { JobListInjected } from './JobListAction.tsx'
 import type {} from '@deepseek-ai/dsh-api-job-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -32,6 +32,14 @@ export const inject = ['jobs', 'slots', 'locale']
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-jobs: dictionaries')
+  const roster = () => ({
+    hooks: { jobs: ctx.jobs.state },
+    watchRows: (sessionId) => ctx.jobs.watchRows(sessionId),
+    observe: (sessionId, id) => ctx.jobs.observe(sessionId, id),
+  } satisfies Omit<JobListInjected, 'killJob'>)
+  ctx.slots.inject('activity.recovery.section', () => ctx.slots.register({
+    name: 'activity.recovery.section', key: 'jobs', locale: NS, inject: roster,
+  }, RecoveryJobs))
   ctx.slots.inject(
     'conversation.session.header.actions',
     () => ctx.slots.register({
@@ -41,9 +49,7 @@ export function apply(ctx: ClientContext): void {
       order: 20,
       locale: NS,
       inject: (): JobListInjected => ({
-        hooks: { jobs: ctx.jobs.state },
-        watchRows: sessionId => ctx.jobs.watchRows(sessionId),
-        observe: (sessionId, id) => ctx.jobs.observe(sessionId, id),
+        ...roster(),
         // The brand is nominal typing only; the row key is the registry id the
         // roster stream delivered, so the wire boundary stamps it back here.
         killJob: async (sessionId, jobId) => (await ctx.jobs.kill(sessionId, jobId as JobId)).ok,

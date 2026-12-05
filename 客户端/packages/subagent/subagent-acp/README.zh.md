@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-使用本包可将任务委派给运行在全新子进程中的 ACP 兼容 agent；子 agent 拥有独立的运行时、会话、模型和工具。每次运行只共享选定的工作目录，通过 ACP 发送任务，并返回子 agent 的最终答案或安全错误；中间消息和工具流量不会进入父级对话。权限提示由配置的策略自动应答，无需人工介入。当委派需要进程隔离或需要使用非 Harness ACP agent 时选择本包；当子 agent 必须共享父级能力时，选择进程内后端。
+使用本包可将任务委派给运行在全新子进程中的 ACP 兼容 agent；子 agent 拥有独立的运行时、会话、模型和工具。每次运行只共享选定的工作目录，通过 ACP 发送任务，并返回子 agent 的最终答案或安全错误；中间消息和工具流量不会进入父级对话。单次委派会拒绝外部工具申请。配置人工命令后，用户可以与本地文本助手续聊并逐次审阅权限申请。当委派需要进程隔离或需要使用非 Harness ACP agent 时选择本包；当子 agent 必须共享父级能力时，选择进程内后端。
 
 ## 目录
 
@@ -38,7 +38,10 @@ kind: "package-reference"
 | `providerName` | `acp` | `ctx.subagents` 上的注册表名称 |
 | `command` | 必填 | 每次运行时 spawn 的可执行文件（子 ACP agent） |
 | `args` | `[]` | 命令参数 |
-| `permission` | `reject` | 自动应答权限请求：拒绝，或选择第一个 `allow_once` 或 `allow_always` 选项（`allow`） |
+| `permission` | `reject` | 单次运行总是拒绝工具申请。为兼容旧配置，仍接受 `allow` |
+| `sessionCommand` | 未设置 | 用户选择此本地提供方的命令名。设置后提供方仅接受人工命令 |
+| `sessionMaxBytes` | `65536` | 单条交互文本、完整授权提示或回复的 UTF-8 字节上限 |
+| `sessionTimeoutMs` | `120000` | 交互握手或一轮消息的时限，包括等候批准的时间 |
 | `env` | `{}` | 叠加在已清理凭据的父环境之上的显式子环境 |
 | `disposeEofGraceMs` | `6000` | stdin EOF 之后、平台终止之前的宽限 |
 | `disposeGraceMs` | `3000` | 失败后观察结构化进程事实的时限；在 POSIX 上也是 SIGTERM 到 SIGKILL 的宽限 |
@@ -59,6 +62,16 @@ DeepSeek Harness 子进程使用产品启动器和一个显式的绝对路径 `D
       DSH_HOME: /absolute/path/to/isolated-child-home
       DEEPSEEK_API_KEY: !!js process.env.DEEPSEEK_API_KEY
 ```
+
+### 人工会话与旧配置迁移
+
+在带有命令服务的 profile 中挂载提供方并设置 `sessionCommand: review`。用户输入 `/review new` 选择助手，`/review send <文本>` 发送消息，`/review status` 查看回答或完整审批请求。只有所选本地助手会收到文本。人机命令结果保存在父会话的命令记录中。实际操作见[本地示例](../../../examples/acp-session/README.zh.md)。
+
+每次申请只允许展示完整输入的 ACP `read` 文本审阅，输入为 `{ "text": "…" }`。命令展示工具标识、标题、类别和输入。用户选择 `allow <id>` 或 `reject <id>`。许可仅适用于本父会话、连接、消息和请求，一次用完。工具更新、请求撤回、轮次结束、超时和断开都会注销旧决定。其他工具、含未展示字段的输入和永久许可均被拒绝。子进程使用其操作系统权限，profile 应只选择本人信任的文本助手。
+
+`cancel` 和 `disconnect` 撤回待批请求，尝试通知助手取消，然后等待本地子进程退出。`resume` 优先使用助手声明的 `session/resume`，其次使用 `session/load`。加载历史时不会重放权限，恢复失败时保留书签并报告错误。每个父会话在同一提供方上只保留一个活动连接。新会话的书签保存完成后即可发送消息。书签保存原工作目录和外部会话 ID。更改提供方名称、人工命令名、可执行文件、启动参数或显式环境会使用独立的书签。
+
+**兼容性变更。** 旧版 `permission: allow` 不再自动授权。无人值守配置请改为 `reject`。需要审阅的工作改用人工命令，旧单次运行没有可用于恢复的交互书签。
 
 ### 你会得到什么
 
@@ -159,7 +172,7 @@ spawn、初始化或新建会话失败会在发布前拒绝，通常先证明 ma
 - **仅支持本地工作区**——解析后的工作目录是交给同一台机器上子进程的本地路径；远程工作区映射尚未设计。
 - **不支持可选启动时能力**——本提供方无法在远程进程内应用 `agentPreset`、`agentOptions`、`outputSchema` 或深度上限，因此 seam 会拒绝需要它们的请求。
 - **只收集已提交的 `agent_message_chunk` 文本**——自动化服务器把推理（reasoning）、工具活动、计划和其他 trace 数据保留在子 agent 会话日志中，不通过 ACP 发出。
-- **权限提示自动应答**（`permission: allow | reject`）——不会把子 agent 的 `session/request_permission` 呈现给人。
+- **权限支持范围**——人工会话逐次处理文本审阅，终端、文件系统和 MCP 调用均关闭。
 
 <a id="dev-note"></a>
 ### 开发备注
@@ -171,6 +184,6 @@ spawn、初始化或新建会话失败会在发布前拒绝，通常先证明 ma
 
 - **进程池**——持久进程复用是可能的未来优化，但会改变每次运行的隔离模型。
 - **远程工作区**——映射远程 ACP agent 的工作区需要独立的后端能力。
-- **可继续执行的 ACP 子 agent**——需要持久化远程会话 id，并为每个子 agent 声明继续执行能力。
+- **父级模型委派**——交互恢复属于用户命令。每次模型发起的 ACP 委派仍拥有单独的一次 activation。
 
 </details>

@@ -73,6 +73,9 @@ export interface WireServerCapabilities {
   readonly workspaceSymbolProvider?: WireProviderCapability
   readonly callHierarchyProvider?: WireProviderCapability
   readonly diagnosticProvider?: WireProviderCapability
+  readonly renameProvider?: WireProviderCapability
+  readonly completionProvider?: WireProviderCapability
+  readonly codeActionProvider?: WireProviderCapability
 }
 
 /** The `initialize` result envelope. */

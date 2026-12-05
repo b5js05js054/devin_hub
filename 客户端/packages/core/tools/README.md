@@ -76,13 +76,22 @@ The `mode` config decides what the model sees: `native` (every visible schema) o
 | Field | Default | Meaning |
 |---|---|---|
 | `mode` | `native` | How visible tools are presented to the model: `native` or `ptc` |
+| `discovery` | `false` | Offer deferred registrations to each Agent through `tool_discovery` |
 | `maxParallelSubCalls` | `10` | Concurrency cap for a `run_code` program's overlapping sub-calls; `1` restores strictly serial dispatch |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tools) is the exhaustive source for every accepted field. Non-native modes require a composed `ctx.ptcRuntime` whose language has a registered SDK renderer; an agent preset selects its own presentation with [`dsh-agent-tool-presentation`](../agent-tool-presentation/README.md), and one agent can shadow the default with `presentAs(mode)`.
 
+### Discover and activate tools
+
+Set `discovery: true` on the host or a preset. A registration becomes discoverable when its definition has `deferLoading: true` or its producer calls `ctx.tools.register(definition, { deferLoading: true })`. The MCP client uses the registration option for tools returned by a connected server. Other registrations keep their usual presentation. If a scope has eligible tools, its model can search their names and descriptions with `tool_discovery({ action: "search", query: "label" })`. Results contain up to ten names, their activation state, and a `more` flag. A narrower query can retrieve a specific match.
+
+Use `activate` with an exact returned name. The next native request or PTC program can call that tool normally. Use `revoke` to withdraw it. Existing allow/deny masks filter discovery, and callers still pass the original tool's policy and execution pipeline. An allow list needs both `tool_discovery` and the tools the Agent may select. If an admitted producer already owns this discovery name, enable discovery after renaming the producer.
+
+Selections belong to one live Agent and registration. Replacing or unloading the registration invalidates the selection. A fresh Agent starts cold. Session replay reconstructs the original declarations, updates and results from the recorded history. A route supporting in-history removals can retain a deferred schema in its request and carry the removal in the conversation. The registry enforces revocation on every route.
+
 ### Restrict tools per agent
 
-`ctx.tools.restrict(filter)` applies an allow or deny mask to the global tools one agent inherits; masks intersect, scoped registrations stay visible, and the restriction lifts when disposed. An explicit deny also hides inherited tools listing that capability in `deniedWith`. An allow list matches each tool’s own name. `ctx.tools.get(name, scope)` resolves a tool as one scope sees it. A Host-local presenter consumer passes the calling agent when it must match the definition that executed. `ctx.tools.schemas(scope)` returns the visible schemas without the `execute` functions.
+`ctx.tools.restrict(filter)` applies an allow or deny mask to the global tools one agent inherits; masks intersect, scoped registrations stay visible, and the restriction lifts when disposed. An explicit deny also hides inherited tools listing that capability in `deniedWith`. An allow list matches each tool’s own name. `ctx.tools.get(name, scope)` resolves a tool as one scope sees it. A Host-local presenter consumer passes the calling agent when it must match the definition that executed. `ctx.tools.schemas(scope)` returns the scope-admitted schemas, including dormant registrations, so host policy can identify tools before activation.
 
 ### Enforce policy on calls
 
@@ -114,6 +123,7 @@ The registry holds typed `ToolDefinition`s in scoped layers and projects them on
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: `ToolRuntime` service, config, registry, execution pipeline |
 | [`src/types.ts`](src/types.ts) | `ToolDefinition`, `ToolExecution`, `ToolExecutionResult`, guard and decision types |
+| [`src/discovery.ts`](src/discovery.ts) | Scoped search, selection and registration lifetime |
 | [`src/schema.ts`](src/schema.ts) | The `defineTool` DSL: `ValueSchemaSpec`, `ParameterSchemaSpec`, `InferValue`, `InferArgs` |
 | [`src/json-schema.ts`](src/json-schema.ts) | The enforced raw JSON Schema subset and validation |
 | [`src/presentation.ts`](src/presentation.ts) | The `card`-tagged UI render intents |
@@ -169,7 +179,7 @@ In normal mode the model sees each visible definition's exact name, description,
 
 #### Token effect
 
-Fixed per-request cost proportional to the visible definitions. Restrictions that hide tools remove their entire schema cost for that agent.
+The first request carries the schemas visible at cold start. Discovery trades the deferred schemas for one search declaration and the extra model requests needed for selection. See the [MCP benchmark](../../../benchmarks/tool-discovery/README.md) for bytes, request counts and successful reads.
 
 #### KV Cache effect
 
@@ -180,6 +190,8 @@ Prefix-stable while visible definitions and their order are unchanged. Registrat
 #### What the model sees
 
 PTC mode exposes the generated [`run_code` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tools), the SDK instructions below, and the generated exact SDK block for the loaded runtime's language. Both runtime languages list `code` before `description`; this is presentation order, not an enforced JSON member order. The TypeScript instructions use a return-value example for function-body runtimes and a printed-output example for REPL runtimes. They identify generated declarations as program-only bindings. When the current `bash` parameter schema accepts the example arguments, they also show a complete `run_code` call around `tools.bash(...)`. The `tools:sdk` section uses first-party order 5000 and disables prompt-variable interpolation, preserving literal `{{…}}` text in tool descriptions and schemas for both runtime languages. Under `ptc`, the prompt also carries the `tools:ptc-only` rule earlier in the first-party order, so the model reads which tools it may call before it reads what each one is for.
+
+The TypeScript SDK recommends a JSON-quoted string for file contents when the `write` binding accepts `file_path` and `content`. This preserves literal backticks and template expressions in generated files.
 
 ##### TypeScript PTC mode SDK instructions with bash
 
@@ -237,7 +249,7 @@ These limits define when the registry needs special care. They are current packa
 - **PTC mode intermediate values are execution-local and unbounded by bytes** — they cannot be reconstructed from session replay and may exhaust process or worker memory; only the outer `run_code` output has the worker's configurable hard cap.
 - **State depends on the runtime**: the default backend starts fresh; a REPL backend retains memory per live Agent. Agent disposal awaits release. Restart and execution failures can clear memory; model-visible guidance explains how to recreate missing variables. Programs and results remain in the Session log, without serializing live objects.
 
-`defineTool()`, registry schema projection, and system-prompt assembly preserve `deferLoading: true`. The marker requests deferred definition loading and does not imply a `tool-addition` record; the [LLM package](../../../packages/llm/llm/README.md#known-limitations-and-deferred-work) documents provider enforcement limits.
+With discovery disabled, the registry passes a definition’s `deferLoading: true` marker to the provider. With discovery enabled, the registry withholds a dormant definition and declares it normally after activation. The route determines how the provider receives subsequent additions and removals. See the [LLM package](../../../packages/llm/llm/README.md#known-limitations-and-deferred-work).
 
 <a id="dev-note"></a>
 ### Dev Note

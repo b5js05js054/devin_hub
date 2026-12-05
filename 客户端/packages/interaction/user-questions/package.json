@@ -22,6 +22,10 @@
       "types": "./lib/types/types.d.ts",
       "default": "./lib/types/types.js"
     },
+    "./question-input": {
+      "types": "./lib/types/question-input.d.ts",
+      "default": "./lib/types/question-input.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json",
     "./typert": {

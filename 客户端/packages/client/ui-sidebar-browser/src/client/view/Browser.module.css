@@ -241,6 +241,35 @@
   border-top: 0.5px solid var(--dsw-alias-border-l3);
 }
 
+.debug {
+  max-height: 52%;
+  overflow: auto;
+  padding: 8px 12px;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-primary);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.debug header, .controls {
+  display: flex;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.debug p, .debug dl, .debug ol { margin: 6px 0; }
+.debug figure { margin: 6px 0; }
+.debug figcaption { color: var(--dsw-alias-label-secondary); }
+.debug img { max-width: 100%; height: auto; }
+.debug header span, .features dd { color: var(--dsw-alias-label-secondary); }
+.features { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 3px 12px; }
+.features div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
+.features dd { margin: 0; }
+.controls { margin-block: 6px; }
+.controls label { display: inline-flex; gap: 4px; align-items: baseline; }
+.controls input { width: 5em; }
+.controls input, .controls select { font: inherit; color: inherit; background: var(--dsw-alias-bg-layer-1); }
+
 .titleIcon {
   flex: 0 0 auto;
   margin-right: 4px;

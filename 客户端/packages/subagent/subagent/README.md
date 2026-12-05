@@ -56,9 +56,27 @@ The current `maxActiveSubagents` value is sampled before every new or cold-resum
 
 At capacity, creation or cold resume rejects with `ACTIVATION_LIMIT_REACHED` (browser prompts receive `subagent/delivery-unavailable`): wait for a child to finish or continue using the existing agents. Admission does not queue, because a parent waiting for descendants must not wait for its own occupied slot. Slots are process-local and do not constrain cumulative Session history or token usage.
 
+### Shared model budget
+
+Set one or more `sharedBudget` limits on the host’s `dsh-subagent` row to meter a root Agent and its local descendants. An omitted or empty configuration leaves model calls unmetered. Each limit accepts a non-negative safe integer. Zero refuses that resource immediately.
+
+```yaml
+sharedBudget:
+  maxRequests: 12
+  maxConcurrentRequests: 2
+  maxTokens: 600000
+  maxElapsedMs: 300000
+```
+
+Each local activation reserves its first model call before publication. Further calls, including retries, share the same request count and concurrency slots. A token cap requires a route with a declared combined input/output window. Admission reserves that entire window and checks the actual bound route again at dispatch. Settlement charges the adapter's exact `totalTokens` and releases unused capacity. A route can therefore be refused even for a short prompt. External subagent providers execute outside this accounting and their starts are refused. Auxiliary model calls associated with an Agent share its request and concurrency limits. A token or time cap refuses auxiliary calls whose window or cancellation the Agent cannot guarantee.
+
+`maxElapsedMs` measures wall time since the tree's first budgeted operation, including time offline, and accepts at most 2,147,483,647 ms. Expiry cancels active turns and pending child starts. Read the root Session’s `subagent/budget` records or `subagentBudget` projection for admitted requests, in-flight model reservations, exact token totals, unknown requests and the most recent refusal or expiry. Child startup reservations are process-local. A checkpoint failure before dispatch returns all reserved capacity. Incomplete provider usage is recorded as `totalTokens: null`. A persisted request left open at restart becomes unknown and releases its process-local capacity. Further token-limited requests are refused while any exact total is unknown. Resume the root before continuing a child. Older readers that do not recognize this required event refuse to reopen budgeted logs.
+
 ### Local and external children
 
 `startActivation({ provider, label, request, signal, delivery })` returns `{ childId, messageId?, result, dispose }`. Supplying `childId` selects a local backend and guarantees `messageId`. Local children accept later messages and can cold-resume; external children expose one execution and reject continuation. `request.agentOptions` overrides supported child model settings. `delivery: 'parent'` supplies the model-facing completion notice; `delivery: 'caller'` lets workflows await the result without a parent notice or initial return guidance. Local parent delivery requires persistence; caller delivery can use an ephemeral local session. Cold resume requires persistence and Session query.
+
+Host callers can inspect `ctx.subagents.getCapabilities(provider)` before selecting a backend and pass `request.requiredCapabilities` to enforce their selection when starting the child. See the [subagent capability declarations](../../../docs/subsystems/subagent.md).
 
 ### Child presets
 
@@ -74,7 +92,7 @@ Every exact live Agent can use `sendMessage()` with a direct continuable child; 
 
 ### Host result finalization
 
-Hosts can register a parent-scoped `subagent/result` waterfall to finalize a result after child resources are disposed but before the result promise and parent settlement notice are published. The listener receives `{ provider, id, parent, session }`; `session` is the closed local Session, or `undefined` for an external child. Always `await next()` before adding host-owned diagnostics. Without listeners the captured result is unchanged. If a listener throws, output is retained, `stopReason` becomes `error`, a finalization diagnostic is appended, and activation disposal rejects rather than hiding the failure.
+Hosts can register a parent-scoped `subagent/result` waterfall to finalize a result after child resources are disposed but before the result promise and parent settlement notice are published. The listener receives `{ provider, id, parent, session }`; `session` is the closed local Session, or `undefined` for an external child. Always `await next()` before adding host-owned diagnostics. Observers of a settled activation can read its optional `diagnostic` on `subagent/end`, alongside the child's `lastAssistantMessage`. If a listener throws, output is retained, `stopReason` becomes `error`, a finalization diagnostic is appended, and activation disposal rejects rather than hiding the failure.
 
 ### Failure and recovery
 
@@ -104,6 +122,7 @@ This section explains how the service is built and where the observable behavior
 | [`src/index.ts`](src/index.ts) | Service entry: provider registry, start and continuation API, lifecycle events |
 | [`src/manager.ts`](src/manager.ts) | Unified startup, message admission, cold resume, parent ownership, settlement, and disposal |
 | [`src/activation.ts`](src/activation.ts) | Execution records, capacity slots, child locks, and local output capture |
+| [`src/shared-budget.ts`](src/shared-budget.ts) | Model admission, exact usage settlement, deadlines, and the root account projection |
 | [`src/continuation-messages.ts`](src/continuation-messages.ts) | Adjacent-Agent messages, return guidance, and settlement notices |
 | [`src/internal.ts`](src/internal.ts) | Internal host adapters, adjacent-Agent tool markers, and shared delegation selection exports |
 | [`src/model-selection.ts`](src/model-selection.ts) | Exact-route allowlists, option merging, and live route preflight |

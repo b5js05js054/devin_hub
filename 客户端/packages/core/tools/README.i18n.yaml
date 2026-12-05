@@ -21,11 +21,14 @@
   en: 9d2e6caa39c53d62
   zh: 096a777f828c7565
 /deepseek-ai-dsh-tools/use-this-package/configure-the-presentation-mode:
-  en: 4e27c45ae889369e
-  zh: 7a0cd7a9dc7fe139
+  en: 5ca9ec4216765cab
+  zh: def600081b4b298d
+/deepseek-ai-dsh-tools/use-this-package/discover-and-activate-tools:
+  en: 3ce24dbc4ee389fa
+  zh: fc341403cc148324
 /deepseek-ai-dsh-tools/use-this-package/restrict-tools-per-agent:
-  en: 3f4fb3ff1b0a5122
-  zh: 0744cd34c82403eb
+  en: a8628d1ea7ca6aee
+  zh: 0955c063d6e93728
 /deepseek-ai-dsh-tools/use-this-package/enforce-policy-on-calls:
   en: cbfe8317565ac62d
   zh: 1e71c66941e50881
@@ -39,8 +42,8 @@
   en: 92e8af53e6067bad
   zh: 33c7b99b42c5acac
 /deepseek-ai-dsh-tools/understand-the-implementation/source-map:
-  en: c14e20d6a5c4c408
-  zh: ab9dc0fd38006749
+  en: d28782cd7411a1f2
+  zh: 607fee470f86bace
 /deepseek-ai-dsh-tools/understand-the-implementation/execution-and-cancellation:
   en: dc44a88997777988
   zh: 56454aeace1c8b77
@@ -63,8 +66,8 @@
   en: beda295a874b30a1
   zh: 253c4cf007c4db3f
 /deepseek-ai-dsh-tools/model-experience/normal-tool-schemas/token-effect:
-  en: d594b71ff5e4cc87
-  zh: dcec1ea0dd2a0fa6
+  en: 4c01a699a0ecf0b6
+  zh: 26362010b0261a25
 /deepseek-ai-dsh-tools/model-experience/normal-tool-schemas/kv-cache-effect:
   en: 7c5e75964e020b2c
   zh: d50d0402d15232d9
@@ -72,8 +75,8 @@
   en: eaefd7303f22977d
   zh: 9c425f9501128224
 /deepseek-ai-dsh-tools/model-experience/ptc-mode-schema-and-system-prompt/what-the-model-sees:
-  en: 3e170a222d746e98
-  zh: 1ea442fc59874cc5
+  en: dfb5373082ecd49d
+  zh: 0938cf50fa25e6ef
 /deepseek-ai-dsh-tools/model-experience/ptc-mode-schema-and-system-prompt/what-the-model-sees/typescript-ptc-mode-sdk-instructions-with-bash:
   en: 3a8df15e4ae32f9e
   zh: fc4a800ba363e835
@@ -96,8 +99,8 @@
   en: 2fbf2175168e8244
   zh: ad59a120b54a0996
 /deepseek-ai-dsh-tools/known-limitations-and-deferred-work:
-  en: 4a412f89b8a71b5a
-  zh: 803d995b036d5dbf
+  en: 006399fbd08b9b59
+  zh: 3dbcaf2cd53373e6
 /deepseek-ai-dsh-tools/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

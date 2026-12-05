@@ -45,6 +45,8 @@ MCP_RESOURCE_INSTRUCTION: keep {{braces}} literal. Read resources from the catal
 
 `run_code({ code: "return await tools.bash({ description: 'Show current directory', command: 'pwd' })", description: "Show current directory" })`
 
+Pass file contents to `await tools.write({ file_path, content })` as a JSON-quoted string. This keeps backticks and `${...}` in HTML and scripts literal.
+
 Inside the program:
 
 - Call tools as `await tools.name(args)` — quoted access for exotic names: `tools["my-tool"](args)`. Every call resolves to the tool's typed canonical JSON value. Tool arguments must be lossless JSON.
@@ -221,6 +223,8 @@ interface ToolArgsMap {
       content: string;
       /** pending (not started) | in_progress (now) | completed (done). */
       status: "pending" | "in_progress" | "completed";
+      /** Optional caller label, omitted from saved and returned todos. */
+      id?: string;
     })[];
   } & Record<string, JsonValue>;
   /** Update the current goal. */

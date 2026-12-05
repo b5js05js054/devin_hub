@@ -102,6 +102,8 @@ export function redactSessionSnapshotIds(logs) {
     };
     for (const log of parsed) {
         for (const record of log.records) {
+            if (record.type === 'subagent/budget' && isRecord(record.data))
+                claim(record.data.actor, 'session');
             if (record.type === 'feedback/message-put' && isRecord(record.data) && isRecord(record.data.item)) {
                 claim(record.data.item.version, 'id');
             }

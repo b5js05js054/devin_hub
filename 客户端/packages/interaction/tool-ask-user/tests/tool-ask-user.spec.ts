@@ -176,10 +176,10 @@ describe('ask_user_question tool', () => {
       parameters: {
         type: 'object',
         properties: {
-          questions: { type: 'array' },
+          questions: { type: 'array', items: { required: ['question'] } },
+          question: { type: 'string' },
           timeout: { type: 'integer' },
         },
-        required: ['questions'],
       },
     })
     const parameters = schema?.parameters as unknown as OptionSchemaShape
@@ -214,7 +214,7 @@ describe('ask_user_question tool', () => {
     expect(schemas).toHaveLength(1)
     expect(schemas[0]).toMatchObject({
       description: 'Ask the user a concise question when you need confirmation, a choice, or missing information before proceeding.',
-      parameters: { properties: { questions: { description: 'Questions to ask the user before continuing.' } } },
+      parameters: { properties: { questions: { description: expect.stringContaining('For a single question') } } },
     })
     expect(schemas[0]?.parameters.properties).not.toHaveProperty('timeout')
     // The projection tells the two tools apart by this schema alone, so a
@@ -344,6 +344,37 @@ describe('ask_user_question tool', () => {
       { label: 'pnpm (Recommended)' },
       { label: 'npm' },
     ])
+  })
+
+  it.each(['legacy', 'timed'] as const)('pairs generated IDs with their answers for either input form in %s mode', async mode => {
+    const ctx = await setup({ mode, timeout: -1 })
+    const seen: AskUserQuestionRequest[] = []
+    registerQuestionAnswerer(ctx, { async ask(request) {
+      seen.push(request)
+      return { answers: request.questions.map(q => ({ id: q.id, selected: [q.question] })) }
+    } })
+    const flat = { question: 'Which target?', options: [{ label: 'Desktop' }], multi_select: false }
+    const mixed = { questions: [{ question: 'First?' }, { id: 'q1', question: 'Reserved?' }, { question: 'Last?' }] }
+    for (const args of [flat, mixed]) {
+      const result = await ctx.tools.execute({ name: 'ask_user_question', callId: ToolCallId('ask-forms'),
+        signal: testToolSignal, arguments: args })
+      expect(result.isError, JSON.stringify(result.content)).toBe(false)
+      expect(result.value).toEqual({ answers: seen.at(-1)!.questions.map(q => ({ id: q.id, selected: [q.question] })) })
+    }
+    expect(seen.map(r => r.questions.map(q => q.id))).toEqual([['q1'], ['q2', 'q1', 'q3']])
+    expect(seen[0]?.questions[0]).toMatchObject({ question: 'Which target?', multiSelect: false, options: flat.options })
+    await ctx.fiber.dispose()
+  })
+
+  it.each(['legacy', 'timed'] as const)('rejects ambiguous question input before contacting the user in %s mode', async mode => {
+    const ctx = await setup({ mode, timeout: -1 })
+    const ask = vi.fn(async () => ({ answers: [] }))
+    registerQuestionAnswerer(ctx, { ask })
+    const result = await ctx.tools.execute({ name: 'ask_user_question', callId: ToolCallId('ask-mixed'),
+      signal: testToolSignal, arguments: { questions: [{ id: 'scope', question: 'Batch?' }], question: 'Single?' } })
+    expect(result.isError).toBe(true)
+    expect(ask).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
   })
 
   it.each(['legacy', 'timed'] as const)('dispatches the nested multiSelect flag in %s mode', async (mode) => {
@@ -634,7 +665,7 @@ describe('ask_user_question tool', () => {
 
     expect(result).toMatchObject({
       isError: true,
-      content: [{ type: 'text', text: 'Error: question id "scope" must be unique within this call' }],
+      content: [{ type: 'text', text: 'Error: invalid arguments: question id "scope" must be unique within this call' }],
     })
     expect(answerer).not.toHaveBeenCalled()
   })

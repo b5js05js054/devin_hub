@@ -77,6 +77,8 @@ export class SshConnection extends Service {
   private heartbeat: NodeJS.Timeout | undefined
   private closed = false
   private readonly lifetime = new AbortController()
+  /** Aborts when this connection is lost or begins closing. Never reused by another connection. */
+  get disconnected(): AbortSignal { return this.lifetime.signal }
   private readonly operations = new Set<Promise<unknown>>()
   private disposal: Promise<void> | undefined
   private failure: Error | undefined

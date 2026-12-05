@@ -17,6 +17,8 @@ export interface IdeView {
 
 /** The editor data and navigation supplied to independent IDE tools. */
 export interface IdeAuxiliaryOwner {
+  /** Current workspace drafts and their explicit edit action. */
+  readonly languageEditor?: import('./auxiliary/LanguageTools/drafts.ts').LanguageEditorOwner
   readonly path: string | undefined
   readonly cursor: { readonly line: number; readonly column: number } | undefined
   readonly dirty: boolean

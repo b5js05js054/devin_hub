@@ -279,6 +279,10 @@ ${experts.length > 0 ? GESTURE_HEADER_APPENDIX : ''}- insert:
   # \`bailan-expert-orchestrator/lib/remote.js\`.
   - id: expert-sources-remote
     name: ./lib/remote.js
+  - id: expert-project-imports
+    name: ./lib/import/remote.js
+  - id: expert-project-boards
+    name: ./lib/project-boards.js
   # ── agent preset declaration (DSH >= 0.1.7-alpha) ─────────────────────────
   # The Loader row id follows the \`preset-<id>\` convention and addresses
   # Loader edits; \`config.id\` is the preset identity sessions save. Kept LAST

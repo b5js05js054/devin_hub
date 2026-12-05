@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use this package to delegate a task to an ACP-compatible agent running in a fresh subprocess with its own runtime, session, model, and tools. Each run shares only the selected working directory, sends the task over ACP, and returns the child's final answer or a safe error; intermediate messages and tool traffic stay outside the parent conversation. Permission prompts are answered by configured policy without human interaction. Choose it when delegation needs process isolation or a non-Harness ACP agent, and choose an in-process backend when the child must share parent capabilities.
+Use this package to delegate a task to an ACP-compatible agent running in a fresh subprocess with its own runtime, session, model, and tools. Each run shares only the selected working directory, sends the task over ACP, and returns the child's final answer or a safe error; intermediate messages and tool traffic stay outside the parent conversation. Unattended delegations decline tool requests. An optional human command supports continuing a conversation with a local text assistant and reviewing each permission request. Choose it when delegation needs process isolation or a non-Harness ACP agent, and choose an in-process backend when the child must share parent capabilities.
 
 ## Table of Contents
 
@@ -38,7 +38,10 @@ Choose this backend when the child must run with its own runtime, model, and too
 | `providerName` | `acp` | Registry name on `ctx.subagents` |
 | `command` | required | Executable spawned for each run (the child ACP agent) |
 | `args` | `[]` | Command arguments |
-| `permission` | `reject` | Auto-answer permission requests by rejecting, or choosing the first `allow_once` or `allow_always` option (`allow`) |
+| `permission` | `reject` | Unattended requests are always declined. Legacy configurations may still specify `allow` |
+| `sessionCommand` | unset | Human command selecting this local provider. Setting it reserves the provider for human commands |
+| `sessionMaxBytes` | `65536` | UTF-8 byte limit on a message, complete permission question, or response |
+| `sessionTimeoutMs` | `120000` | Deadline for a handshake or prompt, including time awaiting permission |
 | `env` | `{}` | Explicit child environment layered over the credential-scrubbed parent environment |
 | `disposeEofGraceMs` | `6000` | Grace after stdin EOF before platform termination |
 | `disposeGraceMs` | `3000` | Bound for observing structured process facts after failure and, on POSIX, the SIGTERM-to-SIGKILL grace |
@@ -59,6 +62,16 @@ A DeepSeek Harness child uses the product launcher and an explicit absolute `DSH
       DSH_HOME: /absolute/path/to/isolated-child-home
       DEEPSEEK_API_KEY: !!js process.env.DEEPSEEK_API_KEY
 ```
+
+### Human sessions and migration
+
+Mount the provider in a command-capable profile and set `sessionCommand: review`. Select the assistant with `/review new`, submit a message with `/review send <text>` and read its reply or complete permission question with `/review status`. Only the selected local assistant receives the text. Human command results go into the parent session's command log. Follow the [local example](../../../examples/acp-session/README.md).
+
+Each question accepts only an ACP `read` of explicitly supplied text with input `{ "text": "…" }`. The command shows the tool identifier, title, kind and input. Use `allow <id>` or `reject <id>`. The decision is consumed once for this parent, connection, prompt and request. A changed tool, withdrawn request, settled prompt, deadline or disconnect invalidates it. Other tools, input with undisplayed fields and persistent grants are declined. The child runs with its operating-system permissions. Select a trusted text assistant in the profile.
+
+`cancel` and `disconnect` withdraw pending approvals, attempt ACP cancellation and wait for the local child to exit. `resume` uses advertised `session/resume` first, then `session/load`. History replay confers no permission. Failed recovery preserves the bookmark and reports an error. Each parent has one live connection per provider. A new session accepts messages after its bookmark is saved. Bookmarks retain the original cwd and external session ID. Changing the provider name, command name, executable, arguments or explicit environment selects a separate bookmark.
+
+**Compatibility change.** Legacy `permission: allow` no longer authorizes tools automatically. Choose `reject` for unattended runs. For reviewed work, switch to the human command. Earlier one-shot runs have no interactive recovery bookmark.
 
 ### What you get
 
@@ -159,7 +172,7 @@ These limits define when this backend is a poor fit or needs special operational
 - **Local workspaces only** — the resolved working directory is a local path handed to a child on the same machine; remote workspace mapping is not designed.
 - **No optional start-time capabilities** — this provider cannot apply `agentPreset`, `agentOptions`, `outputSchema`, or a depth cap inside the remote process, so the seam rejects requests that require them.
 - **Only committed `agent_message_chunk` text is collected** — the automation server keeps reasoning, tool activity, plans, and other trace data in the child session log rather than emitting them on ACP.
-- **Permission prompts are auto-answered** (`permission: allow | reject`) — no human is surfaced a child's `session/request_permission`.
+- **Permission support** — human sessions support per-request text review. Terminal, filesystem and MCP client calls remain disabled.
 
 <a id="dev-note"></a>
 ### Dev Note
@@ -171,6 +184,6 @@ This Dev Note is working context for maintainers: open questions and undecided d
 
 - **Process pooling** — persistent-process reuse is a possible future optimization but changes the per-run isolation model.
 - **Remote workspaces** — mapping a remote ACP agent's workspace would need its own backend capability.
-- **Continuable ACP children** — would require persisting the remote session id and a per-child continuation advertisement.
+- **Parent model delegation** — interactive recovery belongs to the human command. Each model-initiated ACP delegation owns one activation.
 
 </details>

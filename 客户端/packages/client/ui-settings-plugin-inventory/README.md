@@ -29,6 +29,12 @@ Open the Plugins section in Settings and select the **Plugin list** tab to inspe
 
 A failed installation with pending pnpm build permissions offers **Allow these scripts and retry**. The action displays the exact package names and persistent permission scope, then retries the original package spec and activation choice. One click approves the entire displayed group, which can include pending packages from earlier attempts. Closing the page grants no permission.
 
+### Inspect effective configuration
+
+Open **Settings → Built-in plugins → Effective configuration**. With one conversation open, the page shows that Session. Use the scope selector to inspect deployment defaults or choose between open conversations. The page shows provider, model, reasoning effort, their sources and current catalog availability. **Live agent** means the running Agent reports a different selection from the recorded or default route. It lists registered tools for the chosen scope and global tools hidden from a live Session. Expand the Loader and preset entries to see enablement and runtime phase. For a live Session, the preset panel separates the modules active in its own revision from the current declaration.
+
+Choose **Refresh configuration** after changing a default, selecting a model or reloading plugins. A new scope or refresh discards the previous read. A failed read offers **Retry**. Inactive Sessions, unavailable registries and missing routes have separate labels. Tool registration describes visibility. Execution still requires the applicable permissions.
+
 ### Reading a card
 
 Each collapsed card uses the plugin's localized title and description when available; a description shows at most two lines until its card is expanded. Settings shortens literal package-name or module-name fallbacks by removing the npm scope and the `cordis:`, `cordis-plugin-`, or `dsh-`/`dsh-host-`/`dsh-client-` prefix; locale titles remain unchanged. The Host supplies locale and package-field fallbacks in `meta`; the Client selects the current language. Full module specifiers remain available in details and search. Missing descriptions are omitted, and metadata diagnostics appear with the card. This compact naming applies only to Settings, not the sidebar's Plugins page.
@@ -57,7 +63,7 @@ The tab is a read-only projection of a Host-owned snapshot; it performs no Remot
 
 ### Registration
 
-The browser plugin registers one localized `settings.plugins.tab` contribution with id `all`; the Plugins section owns the navigation entry and tab chrome. Registration uses `ctx.slots.inject()`, so it follows late tab declaration, redeclaration, locale changes, and teardown without importing the section owner.
+The browser plugin registers two localized `settings.plugins.tab` contributions, `all` and `effective`. The Plugins section owns the navigation entry and tab chrome. Registration uses `ctx.slots.inject()`, so it follows late tab declaration, redeclaration, locale changes, and teardown without importing the section owner.
 
 ### Rendering
 

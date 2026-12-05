@@ -44,11 +44,14 @@ export interface Config {
    * composed for nothing.
    */
   mode: ToolPresentationMode
+  /** Discover deferred registrations per Agent. Omission inherits the host setting. */
+  discovery?: boolean
 }
 
 /** Runtime schema. */
 export const Config: z<Config> = z.object({
   mode: z.union(['native', 'ptc'] as const).required(),
+  discovery: z.boolean(),
 })
 
 /**
@@ -61,12 +64,12 @@ export function apply(ctx: Context, config: Config): void {
   // context and hands back that exact disposer — so the declaration unwinds
   // with this row without a second wrapper owning it.
   if (config.mode === 'native') {
-    ctx.tools.presentAs('native')
+    ctx.tools.presentAs('native', config.discovery)
     return
   }
   // The wait is the loud failure: an entry still pending on `ptcRuntime` is
   // what `dsh-agent-preset-registry` reports as an unusable row, naming this id.
   ctx.inject(['ptcRuntime'], (runtimeCtx: Context) => {
-    runtimeCtx.tools.presentAs(config.mode)
+    runtimeCtx.tools.presentAs(config.mode, config.discovery)
   })
 }

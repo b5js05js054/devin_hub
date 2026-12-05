@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { JobsSnapshot, JobView, ObservedJob } from '@deepseek-ai/dsh-api-job-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { JobListAction, type JobListActionProps } from '../src/client/JobListAction.tsx'
+import { JobListAction, RecoveryJobs, type JobListActionProps } from '../src/client/JobListAction.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
 afterEach(() => {
@@ -52,6 +52,27 @@ function props(
 function openList(): void {
   fireEvent.click(screen.getAllByRole('button')[0]!)
 }
+
+describe('session recovery job roster', () => {
+  it('filters unowned and foreign jobs and releases observation when list access is revoked', () => {
+    const stopObserving = vi.fn()
+    const observe = vi.fn(() => stopObserving)
+    const base = props([outputJob({ owner: SESSION, label: 'My job' }), job({ label: 'Global job' }),
+      job({ owner: 'other' as SessionId, label: 'Other job' })], observe)
+    const view = render(<RecoveryJobs {...base} isCurrentSession={() => true} useRemoteAccess={() => true} />)
+    expect(screen.queryByText('Global job')).toBeNull()
+    expect(screen.queryByText('Other job')).toBeNull()
+    expect(observe).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /My job/ }))
+    expect(observe).toHaveBeenCalledWith(SESSION, 'bash-1')
+    view.rerender(<RecoveryJobs {...base} isCurrentSession={() => true} useRemoteAccess={action => action === 'job/list'} />)
+    expect(stopObserving).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('button')).toBeNull()
+    view.rerender(<RecoveryJobs {...base} isCurrentSession={() => true} useRemoteAccess={() => false} />)
+    expect(screen.getByText(zh['recovery.denied'])).toBeDefined()
+    expect(screen.queryByText('My job')).toBeNull()
+  })
+})
 
 describe('JobListAction visibility', () => {
   it('renders nothing while the session sees no jobs', () => {
@@ -105,6 +126,57 @@ describe('JobListAction visibility', () => {
   })
 })
 
+describe('JobListAction read-only metadata', () => {
+  it.each([
+    [zh, '归属会话：session', ['运行中', '正在停止', '已完成', '已取消', '已失败']],
+    [en, 'Owner session: session', ['running', 'stopping', 'completed', 'cancelled', 'failed']],
+  ] as const)('keeps source, owner, lifecycle and producer detail visible together', (dictionary, owner, statuses) => {
+    const states = ['running', 'stopping', 'completed', 'killed', 'failed'] as const
+    for (const [index, status] of states.entries()) {
+      const live = status === 'running' || status === 'stopping'
+      const detail = live ? 'waiting for worker' : 'exit code: 3'
+      const view = render(<JobListAction {...props([job({
+        owner: SESSION, kind: 'external-producer', status,
+        ...(live ? { progress: detail } : { detail, finishedAt: 1_700_000_003_000 }),
+      })])} t={makeTranslate(dictionary)} />)
+      openList()
+      const list = within(screen.getByRole('list', { name: dictionary['list.aria'] }))
+      expect(list.getByText('external-producer')).toBeDefined()
+      expect(list.getByText(owner)).toBeDefined()
+      expect(list.getByText(statuses[index]!)).toBeDefined()
+      expect(list.getByText(detail)).toBeDefined()
+      view.unmount()
+    }
+  })
+
+  it.each([
+    [zh, '归属会话：无归属', '已失败'],
+    [en, 'Owner session: unowned', 'failed'],
+  ] as const)('labels unowned jobs without inferring the viewing session as owner', (dictionary, owner, status) => {
+    render(<JobListAction {...props([job({ status: 'failed', finishedAt: 1_700_000_003_000 })])} t={makeTranslate(dictionary)} />)
+    openList()
+    expect(screen.getByText(owner)).toBeDefined()
+    expect(screen.getByText(status)).toBeDefined()
+  })
+
+  it('updates ownership and failure metadata from roster frames without observing output or stopping work', () => {
+    const observe = vi.fn(() => () => {})
+    const killJob = vi.fn(async () => true)
+    const view = render(<JobListAction {...props([job({ owner: SESSION, progress: 'queued remotely' })], observe, {}, killJob)} />)
+    openList()
+    expect(screen.getByText('归属会话：session')).toBeDefined()
+    view.rerender(<JobListAction {...props([job({
+      owner: 'other-owner' as SessionId, status: 'failed', detail: 'worker disconnected', finishedAt: 1_700_000_003_000,
+    })], observe, {}, killJob)} />)
+    expect(screen.queryByText('归属会话：session')).toBeNull()
+    expect(screen.getByText('归属会话：other-owner')).toBeDefined()
+    expect(screen.getByText('已失败')).toBeDefined()
+    expect(screen.getByText('worker disconnected')).toBeDefined()
+    expect(observe).not.toHaveBeenCalled()
+    expect(killJob).not.toHaveBeenCalled()
+  })
+})
+
 describe('JobListAction rows', () => {
   it('renders a settled job without retained output as a static row', () => {
     render(<JobListAction {...props([
@@ -122,7 +194,7 @@ describe('JobListAction rows', () => {
     expect(screen.getByRole('button', { name: zh['row.expandAria'].replace('{label}', 'warming up') })).toBeDefined()
   })
 
-  it('shows the live progress line in place of the status word', () => {
+  it('shows the live progress line alongside the status word', () => {
     render(<JobListAction {...props([job({ status: 'stopping', progress: 'winding down' })])} />)
     openList()
     const list = screen.getByRole('list', { name: zh['list.aria'] })
@@ -189,7 +261,7 @@ describe('JobListAction rows', () => {
     expect(screen.getByText('6秒')).toBeDefined()
   })
 
-  it('lists rows with kind, label, and detail-or-status', () => {
+  it('lists rows with kind, label, lifecycle and detail', () => {
     render(<JobListAction {...props([
       outputJob(),
       outputJob({ id: 'bash-2' as JobView['id'], status: 'failed', detail: 'exit code: 3', finishedAt: 1_700_000_002_000 }),
@@ -201,8 +273,7 @@ describe('JobListAction rows', () => {
     // The section line is a listitem too now: live row, section, settled row.
     expect(items).toHaveLength(3)
     expect(items[0]?.textContent).toContain('pnpm run build')
-    // A live row's second line is kind · duration; the status word only
-    // appears through a detail (none while running).
+    expect(items[0]?.textContent).toContain('运行中')
     expect(items[0]?.textContent).toMatch(/小时|分|秒/)
     expect(items[2]?.textContent).toContain('exit code: 3')
   })
@@ -247,7 +318,7 @@ describe('JobListAction rows', () => {
       .toEqual(['first', 'second'])
   })
 
-  it('prefers the producer detail over the generic status word', () => {
+  it('retains the producer detail alongside the lifecycle word', () => {
     render(<JobListAction {...props([
       job({ status: 'killed', detail: 'signal: SIGTERM', finishedAt: 1_700_000_000_000 + 2_000 }),
     ])} />)

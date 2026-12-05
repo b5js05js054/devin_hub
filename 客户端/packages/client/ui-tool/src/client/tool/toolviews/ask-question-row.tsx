@@ -1,4 +1,5 @@
 import { useCallback } from 'react'
+import { recordedQuestionBatch } from '@deepseek-ai/dsh-user-questions/question-input'
 import { IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent/types'
@@ -95,16 +96,10 @@ function optionEntries(value: unknown): AskUserQuestionOption[] | undefined {
  * can be omitted while preserving the question and its recorded answer.
  */
 function questionEntries(argsRaw: string): AskUserQuestionItem[] | null {
-  const parsed = parseJson(argsRaw)
-  if (!isRecord(parsed) || !Array.isArray(parsed.questions) || parsed.questions.length === 0) return null
+  const batch = recordedQuestionBatch(parseJson(argsRaw))
+  if (batch === null) return null
   const questions: AskUserQuestionItem[] = []
-  const ids = new Set<string>()
-  for (const question of parsed.questions) {
-    if (!isRecord(question)
-      || typeof question.id !== 'string'
-      || typeof question.question !== 'string'
-      || ids.has(question.id)) return null
-    ids.add(question.id)
+  for (const question of batch) {
     const multiSelect = question.multi_select === undefined ? question.multiSelect : question.multi_select
     if (multiSelect !== undefined && typeof multiSelect !== 'boolean') return null
     const options = optionEntries(question.options)

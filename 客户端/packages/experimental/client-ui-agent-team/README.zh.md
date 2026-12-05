@@ -1,5 +1,5 @@
 ---
-description: "使用并排查实验性 Web Agent Teams roster、共享任务板与 teammate 导航面板。"
+description: "在实验性 Web Agent Teams 面板中查看团队成员、共享任务、子智能体历史和后台任务。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-本包向 Web 会话页头添加 Agent Teams action，让用户检查当前 roster 与 Lead 的其他子智能体、查看共享任务板，并导航到 teammate 或子智能体会话。它从共享 Session store 读取 Lead Session 的 `agentTeam` 与 `subagentCatalog` 投影，Host 投影 frame 使其保持最新而无需刷新控件，并让普通 child history 导航继续使用稳定的 addressed-subagent 路径。通过公开发布的实验性 Agent Teams bundle 选择本包。这个浏览器 projection 不扩展稳定 API Proxy、不存储 Team 状态，也不注册面向模型的输入。
+本包向 Web 会话页头添加 Agent Teams action，让用户检查当前 roster 与 Lead 的其他子智能体、查看共享任务板与当前会话可见的后台任务，并导航到 teammate 或子智能体会话。它从共享 Session store 读取 Lead Session 的 `agentTeam` 与 `subagentCatalog` 投影，Host 投影 frame 使其保持最新而无需刷新控件，并让普通 child history 导航继续使用稳定的 addressed-subagent 路径。通过公开发布的实验性 Agent Teams bundle 选择本包。这个浏览器 projection 不扩展稳定 API Proxy、不存储 Team 状态，也不注册面向模型的输入。
 
 ## 目录
 
@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 检查并导航 roster
 
-面板沿本地子代理的父子关系找到 Lead Session，从共享 Session store 展示它的 roster 与任务板。普通会话分叉拥有自己的任务板。面板保持打开时，任务和成员更新会直接出现。打开面板不发起投影请求。会话或 Session 列表正在加载时，面板显示加载提示；加载结束后仍无 Team 值时，显示不可用提示。
+面板沿本地子代理的父子关系找到 Lead Session，从共享 Session store 展示它的 roster 与任务板。普通会话分叉拥有自己的任务板。面板保持打开时，任务和成员更新会直接出现。打开面板时读取已缓存的团队投影。会话或 Session 列表正在加载时，面板显示加载提示；加载结束后仍无 Team 值时，显示不可用提示。
 
 Roster 行展示持久名称与阶段。provisioning 和 running 成员使用共享 ongoing loading，inactive 成员使用人物图标，failed 成员使用 error 红点。实时 Session 状态提供运行活动；共享 `modelSelection` 投影在可用时提供模型。当前会话带有“当前会话”标签且不可选择。在 teammate 会话中选择 Lead 会直接打开 Lead Session。选择 active teammate 会打开其普通 continuable 子会话地址。Host 在打开历史时校验 parent、child 与 mode；后续人类提示词使用同一 addressed-subagent 会话。
 
@@ -45,6 +45,12 @@ Roster 下方的“子智能体”分区列出 Lead 的直接 child 中不属于
 
 只读任务板展示任务标识、负责人、依赖、就绪状态和写入范围。待处理或进行中的任务若与另一项进行中任务的写入范围重叠，面板会用当前界面语言提示并显示对方的任务编号。超过两行的描述提供展开按钮。分区标题显示成员、子智能体与任务数量；空任务板显示简短描述，只有一名成员、无任务且至多一个其他子智能体时采用单列面板。Team agent 通过工具创建和更新任务；面板不提供任务修改控件。当投影报告某条持久 Team 记录被拒绝时，面板在最后有效的 roster 与任务上方显示该失败。
 
+启用桌面专家插件后，在**专家项目板**中选中一块板即可查看其当前版本与任务。项目板取自当前会话的工作区，任务编号只在所选板内有效。刷新会重新读取事件流并保留磁盘上的原文件。
+
+### 查看后台任务
+
+[后台任务服务](../../api/job-controller/README.zh.md)可用时，面板显示当前会话拥有的作业和没有归属会话的公共作业。在团队成员的会话中，面板标明成员、子智能体和共享任务来自 Lead 会话，后台作业列表则取自当前成员的会话。每个只读作业行显示来源类型、归属范围、状态，以及服务提供的进度或结束原因。专家作业、共享任务和桌面专家项目板条目各自独立结束。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -53,14 +59,15 @@ Roster 下方的“子智能体”分区列出 Lead 的直接 child 中不属于
 <details>
 <summary>实现细节——点击展开</summary>
 
-Client export 通过 Cordis effect 注册 locale dictionary 与一个 conversation-header slot；它不挂载任何 Remote namespace。Dispose plugin fiber 会移除这两项 registration。
+客户端入口通过 Cordis effect 注册语言字典和会话页头按钮。后台任务服务可用时，会激活一个会话作用域的子槽位。组件挂载期间调用 `jobs.watchRows(sessionId)`，通过渲染器绑定的选择器读取 `rows[sessionId]`。关闭面板或卸载服务会释放订阅。
 
-面板渲染在会话容器外，并保持在视口范围内。成员卡片在静止、选中和悬停状态下均使用共享 elevation 描边绘制轮廓。悬停触发按钮 150ms 后打开面板；指针离开触发按钮和面板后，经过 120ms 宽限关闭。点击触发按钮会固定面板并将焦点移入其中。点击外部或按 Escape 可关闭面板；仅当焦点原本位于面板内时，Escape 才将焦点返回触发按钮。页头较窄时触发按钮折叠为图标，只响应点击打开。组件从 `useSessions`、`useSessionStatus` 与 `useSession` 座位派生每一行：Lead 身份来自当前 Session 的 subagent address 及共享列表中的祖先记录，Team 视图来自 `projectionsBySession[lead].values.agentTeam`，成员活动来自 Session 状态并以列表摘要为后备，model 来自 `projectionsBySession[member].values.modelSelection.next`。“子智能体”分区是 `projectionsBySession[lead].values.subagentCatalog` 去掉 roster 中的 Session id 后的结果；其各行使用相同的活动与 model 来源，并从列表摘要的 `subagentTiming` 投影值读取完成状态。每个 roster 行与子智能体行只选择自己的运行状态。两个注入回调通过当前与目标 Session 的 id 分别打开 roster Session 与普通 child Session；child 回调还携带 catalog mode。切换会话会关闭面板并清除导航失败。
+面板渲染在会话容器外，并保持在视口范围内。成员卡片在静止、选中和悬停状态下均使用共享 elevation 描边绘制轮廓。悬停触发按钮 150ms 后打开面板；指针离开触发按钮和面板后，经过 120ms 宽限关闭。点击触发按钮会固定面板并将焦点移入其中。点击外部或按 Escape 可关闭面板；仅当焦点原本位于面板内时，Escape 才将焦点返回触发按钮。页头较窄时触发按钮折叠为图标，只响应点击打开。组件从 `useSessions`、`useSessionStatus` 与 `useSession` 座位派生团队和子智能体行：Lead 身份来自当前 Session 的 subagent address 及共享列表中的祖先记录，Team 视图来自 `projectionsBySession[lead].values.agentTeam`，成员活动来自 Session 状态并以列表摘要为后备，model 来自 `projectionsBySession[member].values.modelSelection.next`。“子智能体”分区是 `projectionsBySession[lead].values.subagentCatalog` 去掉 roster 中的 Session id 后的结果；其各行使用相同的活动与 model 来源，并从列表摘要的 `subagentTiming` 投影值读取完成状态。每个 roster 行与子智能体行只选择自己的运行状态。两个注入回调通过当前与目标 Session 的 id 分别打开 roster Session 与普通 child Session；child 回调还携带 catalog mode。切换会话会关闭面板并清除导航失败。
 
 | 文件 | 职责 |
 |---|---|
 | [`src/client/mount.ts`](src/client/mount.ts) | locale、导航与 slot registration |
 | [`src/client/TeamAction.tsx`](src/client/TeamAction.tsx) | 由投影派生的 roster 与任务板及面板交互状态 |
+| [`src/client/TeamJobs.tsx`](src/client/TeamJobs.tsx) | 当前会话及公共后台任务的只读行 |
 | [`src/client/locales.ts`](src/client/locales.ts) | 中英文 panel 文案 |
 | [`src/index.ts`](src/index.ts) | 不执行行为的 Host entry |
 
@@ -91,6 +98,7 @@ Client export 通过 Cordis effect 注册 locale dictionary 与一个 conversati
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- **后台任务的可见状态**——首次收到列表前、可见列表为空时，以及订阅出错后，服务提供的列表中都没有行。这三种情况下，面板仅提示暂无可显示的后台作业。
 - **没有 mailbox timeline**——投影视图只承载 roster 与任务；不显示 peer 消息。
 - **晚启用插件** — 在已经打开的会话中启用 Agent Teams 后，需要刷新页面才能接收其 Team 投影。
 - **模型可用性** — 仅当共享 store 包含该成员的持久选择或请求时才显示模型。冷缓存中缺少的值会保持缺失，直到正常 Session 加载或实时更新提供它们。

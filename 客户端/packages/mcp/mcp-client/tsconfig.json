@@ -8,6 +8,10 @@
     "src"
   ],
   "references": [
+    { "path": "../../storage/storage-domain" },
+    { "path": "../../credentials/credentials" },
+    { "path": "../../workspace/workspace" },
+    { "path": "../../typert/protocol" },
     {
       "path": "../../../vendor/cosmokit"
     },

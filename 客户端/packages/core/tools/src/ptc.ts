@@ -294,6 +294,8 @@ type RunCodeOutput = { logs: string[]; result?: JsonValue; sandbox?: PtcRunSandb
  * off its public service API and flow here as closures instead.
  */
 export interface RunCodeBridgeOptions {
+  /** Snapshot only active SDK bindings for the calling Agent. */
+  bindingSchemas: (agent: ToolRunContext['agent']) => ToolSchema[]
   /** Captures the calling Session current directory before program creation. */
   resolveWorkingDirectory: (exec: ToolRunContext) => Promise<string | undefined>
   /** Reads the approval channel when a program requests a wider sandbox mode. */
@@ -688,7 +690,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         // restricted globals vanish) — the same view the SDK section declared,
         // so a program can bind exactly what its prompt promised; sub-dispatch
         // re-resolves per call through the same view (exec.agent threads down).
-        for (const schema of registry.schemas(exec.agent)) {
+        for (const schema of options.bindingSchemas(exec.agent)) {
           if (schema.name === RUN_CODE_NAME) continue
           Object.defineProperty(functions, schema.name, { enumerable: true, value: binding(deepFreeze(schema)) })
         }

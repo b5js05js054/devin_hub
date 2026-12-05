@@ -15,6 +15,7 @@ import { basename, join } from 'node:path'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { pythonTool } from './python-tool.js'
 import { getExpertContent } from './index.js'
 import { sessionIdOfAssembleContext, sessionSelectionContext } from './teams.js'
 import { FILE_LAYER_SOURCE_ID, expertFileDirs, loadFileExperts, readFileLayerPersona, resolveFileExpert } from './expert-files.js'
@@ -546,15 +547,6 @@ export function withProfileConstraints(persona, profile) {
 const TASKBOARD_PY = fileURLToPath(new URL('../skills/expert-orchestration/tools/taskboard.py', import.meta.url))
 const BUS_PY = fileURLToPath(new URL('../skills/expert-orchestration/tools/bus.py', import.meta.url))
 
-/** Desktop supplies Python explicitly and unpacks these scripts beside app.asar.
- *  Standalone installs keep their existing python3 and package-relative paths. */
-function pythonTool(script, env = process.env) {
-  const command = env.DSH_EXPERT_ORCHESTRATOR_PYTHON || 'python3'
-  const path = env.DSH_EXPERT_ORCHESTRATOR_PYTHON
-    ? script.replace(/\.asar([\\/])/g, '.asar.unpacked$1')
-    : script
-  return { command, path }
-}
 const AUTOCLAIM_TIMEOUT_MS = 15000
 const AUTOCLAIM_MAX_IDS = 8
 
@@ -1033,11 +1025,16 @@ export function createSettlementWatcher(seam) {
     if (wake) { const w = wake; wake = null; w() }
   })
   const abortError = () => new Error('summon 已被取消（exec.signal 中止）')
+  const take = childId => {
+    const index = events.findIndex(info => info.id === childId)
+    return index === -1 ? undefined : events.splice(index, 1)[0]
+  }
   return {
+    take,
     async next(childId, signal, onAbort) {
       for (;;) {
-        const idx = events.findIndex((e) => e.id === childId)
-        if (idx !== -1) return events.splice(idx, 1)[0]
+        const settled = take(childId)
+        if (settled) return settled
         if (signal?.aborted) {
           try { onAbort?.() } catch { /* 已尽力 */ }
           throw abortError()
@@ -1473,8 +1470,10 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
       signal?.addEventListener('abort', onAbort, { once: true })
       if (signal?.aborted) onAbort()
     }
+    let diagnostic
     try {
       const result = await run.result
+      diagnostic = result?.diagnostic
       const text = expertReplyText(result?.output, result?.stopReason, signal)
       if (result?.stopReason !== 'completed') {
         throw new Error(`专家执行未正常完成（stopReason=${result?.stopReason ?? 'unknown'}）${text ? '：' + text.slice(0, 500) : ''}`)
@@ -1482,10 +1481,12 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
       return {
         expert: expert.name ?? query,
         answer: text,
+        ...(diagnostic === undefined ? {} : { diagnostic }),
         execution: executionFromSession(childSession),
       }
     } catch (error) {
       error.execution = executionFromSession(childSession)
+      if (diagnostic !== undefined) error.diagnostic = diagnostic
       throw error
     } finally {
       signal?.removeEventListener('abort', onAbort)
@@ -1506,6 +1507,8 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
     let childId
     let offResult
     let execution = unknownExecution()
+    let diagnostic
+    let failure
     try {
       // A cold resume has a new Session with the same child id. Finalization runs before subagent/end, even for a child that finishes before admission returns.
       offResult = ctx.on('subagent/result', (info, next) => {
@@ -1551,6 +1554,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
         // Older hosts only expose the live Session. Capture it once per activation while it is still resident.
         const resident = liveChildAgent(ctx, childId)?.session
         const info = await watcher.next(childId, signal, interruptTurn)
+        diagnostic = info.diagnostic
         execution = finalized.get(childId) ?? executionFromSession(resident)
         finalized.delete(childId)
         try {
@@ -1562,7 +1566,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
       }
       const first = await nextSettlement()
       if (first.stopReason === 'completed') {
-        return { expert: expert.name ?? query, answer: first.text, execution }
+        return { expert: expert.name ?? query, answer: first.text, execution, ...(diagnostic === undefined ? {} : { diagnostic }) }
       }
       const firstReason = first.stopReason
       if (!RESUMABLE_STOP_REASONS.includes(firstReason) || exec.signal?.aborted) {
@@ -1584,18 +1588,34 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
         return {
           expert: expert.name ?? query,
           execution,
+          ...(diagnostic === undefined ? {} : { diagnostic }),
           answer: `${resumed.text}\n【断点续跑】首轮中断（stopReason=${firstReason}），已按持久会话恢复并完成恰好 1 个续跑 turn`,
         }
       }
       reclaimChild()
       throw new Error(`专家执行未正常完成（stopReason=${firstReason}），已自动续跑恰好 1 个 turn 后仍中断（stopReason=${resumed.stopReason ?? 'unknown'}）——按一次性纪律以检查点+全新代理重跑`)
     } catch (error) {
-      error.execution = execution
+      failure = error
       throw error
     } finally {
-      offResult?.()
-      watcher.dispose()
-      if (exec.signal?.aborted && childId) await seam.drainChildren?.(exec.agent, [childId])
+      try {
+        if (exec.signal?.aborted && childId) {
+          // Cancellation wakes the waiter before teardown reports the retained checkout.
+          await seam.drainChildren?.(exec.agent, [childId])
+          const settled = watcher.take(childId)
+          if (settled) {
+            diagnostic = settled.diagnostic
+            execution = finalized.get(childId) ?? execution
+          }
+        }
+        if (failure) {
+          failure.execution = execution
+          if (diagnostic !== undefined) failure.diagnostic = diagnostic
+        }
+      } finally {
+        offResult?.()
+        watcher.dispose()
+      }
     }
   }
 
@@ -1932,20 +1952,37 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
         background: { type: 'boolean', description: 'Choose background job delivery. Omit to preserve native synchronous/PTC background behavior.' },
       },
       output: {
-        schema: summonOutputSchema({ expert: { type: 'string', required: true }, answer: { type: 'string' }, ok: { type: 'boolean' }, error: { type: 'string' }, refusal: { type: 'json' }, execution: { type: 'json', required: true }, delivery: { type: 'json', required: true } }),
+        schema: summonOutputSchema({ expert: { type: 'string', required: true }, answer: { type: 'string' }, diagnostic: { type: 'string' }, ok: { type: 'boolean' }, error: { type: 'string' }, refusal: { type: 'json' }, execution: { type: 'json', required: true }, delivery: { type: 'json', required: true } }),
         render: (_args, value) => value.kind === 'background' ? renderSummonReceipt(value.jobId) : [{ type: 'text', text: renderSummonResult(value) }],
       },
       async execute(args, exec) {
         const label = `expert:${args.expert}`
         return dispatchSummon(exec, label, async owner => {
           let raw
+          let failure
           try {
             raw = await runExpert(args.expert, args.task, owner, { cwd: await workspaceCwd(owner), readOnly: args.readOnly === true })
           } catch (error) {
-            if (!error?.refusal) throw error
-            raw = { expert: args.expert, ok: false, error: error.message, refusal: error.refusal, execution: unknownExecution() }
+            if (!error?.refusal && error?.diagnostic === undefined) throw error
+            if (!error.refusal) failure = error
+            raw = {
+              expert: args.expert, ok: false, error: error.message, execution: error.execution ?? unknownExecution(),
+              ...(error.refusal ? { refusal: error.refusal } : {}),
+              ...(error.diagnostic === undefined ? {} : { diagnostic: error.diagnostic }),
+            }
           }
-          return prepareSummonResult(raw, { maxResultBytes: resultBudget(), ...spillDependencies(owner, label) })
+          let receipt
+          try {
+            receipt = await prepareSummonResult(raw, { maxResultBytes: resultBudget(), ...spillDependencies(owner, label) })
+          } catch (deliveryError) {
+            if (failure) throw new Error(`${failure.message}\n${deliveryError.message}`, { cause: deliveryError })
+            throw deliveryError
+          }
+          if (failure) {
+            failure.summonReceipt = renderSummonResult(receipt)
+            throw failure
+          }
+          return receipt
         }, { background: args.background })
       },
     }),
@@ -2005,7 +2042,12 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
               const result = await runExpert(spec.expert, spec.task, owner, { cwd, claimedIds, readOnly: spec.readOnly, claimTasks })
               return { ...result, ok: true }
             } catch (error) {
-              return { expert: spec.expert, ok: false, error: String(error?.message ?? error), ...(error?.refusal ? { refusal: error.refusal } : {}), execution: error?.execution ?? unknownExecution() }
+              return {
+                expert: spec.expert, ok: false, error: String(error?.message ?? error),
+                ...(error?.refusal ? { refusal: error.refusal } : {}),
+                ...(error?.diagnostic === undefined ? {} : { diagnostic: error.diagnostic }),
+                execution: error?.execution ?? unknownExecution(),
+              }
             }
           })
           const label = `experts:${specs.map(spec => spec.expert).join(', ')}`

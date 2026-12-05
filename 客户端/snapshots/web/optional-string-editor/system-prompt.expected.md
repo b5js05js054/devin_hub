@@ -44,6 +44,8 @@ Start independent delegations with `subagent` or `subagent_fork` together in one
 
 `run_code({ code: "return await tools.bash({ description: 'Show current directory', command: 'pwd' })", description: "Show current directory" })`
 
+Pass file contents to `await tools.write({ file_path, content })` as a JSON-quoted string. This keeps backticks and `${...}` in HTML and scripts literal.
+
 Inside the program:
 
 - Call tools as `await tools.name(args)` — quoted access for exotic names: `tools["my-tool"](args)`. Every call resolves to the tool's typed canonical JSON value. Tool arguments must be lossless JSON.
@@ -59,10 +61,10 @@ type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string
 interface ToolArgsMap {
   /** Ask the user a concise question when you need confirmation, a choice, or missing information before proceeding. */
   ask_user_question: {
-    /** Questions to ask the user before continuing. */
-    questions: ({
-      /** Stable id for this question; echoed in the answer. */
-      id: string;
+    /** Questions to ask the user before continuing. For a single question you can instead use the top-level question and its fields. */
+    questions?: ({
+      /** Optional ID echoed in the answer. Omit it to use an available qN ID. */
+      id?: string;
       /** The specific question to ask the user. */
       question: string;
       /** Optional short heading for the question, such as "Confirm" or "Choose Mode". */
@@ -77,6 +79,21 @@ interface ToolArgsMap {
       /** Whether the user may select more than one option. Defaults to false. */
       multi_select?: boolean;
     } & Record<string, JsonValue>)[];
+    /** Optional ID echoed in the answer. Omit it to use an available qN ID. */
+    id?: string;
+    /** The specific question to ask the user. */
+    question?: string;
+    /** Optional short heading for the question, such as "Confirm" or "Choose Mode". */
+    header?: string;
+    /** Optional choices to show the user. If you recommend one, put it first and append "(Recommended)" to that label. */
+    options?: ({
+      /** Short user-facing option label. */
+      label: string;
+      /** One sentence explaining the tradeoff or impact. */
+      description?: string;
+    } & Record<string, JsonValue>)[];
+    /** Whether the user may select more than one option. Defaults to false. */
+    multi_select?: boolean;
   } & Record<string, JsonValue>;
   /** Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs in a fresh shell; pass `workdir` instead of using `cd`. Managed `$DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. Provide `description` before `command` in the arguments. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. An unset variable expands to an empty string, so guard variables in such paths with `${VAR:?}`. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way. */
   bash: {
@@ -334,6 +351,8 @@ interface ToolArgsMap {
       content: string;
       /** pending (not started) | in_progress (now) | completed (done). */
       status: "pending" | "in_progress" | "completed";
+      /** Optional caller label, omitted from saved and returned todos. */
+      id?: string;
     })[];
   } & Record<string, JsonValue>;
   /** Update the current goal. */

@@ -55,6 +55,7 @@ import type {
   ContinuableCreateRequest,
   ContinuableCreateSpec,
   SubagentCapabilities,
+  ResolvedSubagentCapabilities,
   SubagentActivation,
   SubagentActivationSpec,
   SubagentInterruptAuthority,
@@ -71,6 +72,7 @@ import { assertSubagentMaxDepth } from './depth.ts'
 import { createActivationObserver, createLifecycleEmitter } from './lifecycle.ts'
 import type { ActivationObserver, LifecycleEmitter } from './lifecycle.ts'
 import SubagentManager from './manager.ts'
+import { SharedBudget, sharedBudgetProjection, type SharedBudgetConfig } from './shared-budget.ts'
 import { SubagentModelDiscovery } from './model-discovery.ts'
 import { listChildren as listSubagentChildren, listDescendants as listSubagentDescendants } from './list-children.ts'
 import type { SubagentDescendantListEntry } from './list-children.ts'
@@ -88,6 +90,7 @@ export type {
   ContinuableCreateRequest,
   ContinuableCreateSpec,
   SubagentCapabilities,
+  ResolvedSubagentCapabilities,
   SubagentActivation,
   SubagentActivationSpec,
   SubagentInterruptAuthority,
@@ -129,7 +132,7 @@ export type { AgentMessageSource, SubagentSettledMessageSource } from './continu
 export type * from './control-types.ts'
 export type { SubagentDescendantListEntry } from './list-children.ts'
 export type { SubagentRunEndInfo, SubagentRunInfo, SubagentResultInfo } from './types.ts'
-export type { SubagentCatalogEntry, SubagentIdentityProjection, SubagentTimingProjection } from './projection-types.ts'
+export type { SubagentBudgetAccount, SubagentCatalogEntry, SubagentIdentityProjection, SubagentTimingProjection } from './projection-types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -200,11 +203,19 @@ export interface Config {
   maxActiveSubagents: Volatile<number>
   /** Default delegation depth for tools without an explicit limit; defaults to 1. */
   maxDepth: Volatile<number>
+  /** Optional root-owned limits on model work by this Agent tree. */
+  sharedBudget?: SharedBudgetConfig
 }
 
 /** Named provider registry with managed activations, durable discovery, and local child messaging. */
 export class SubagentRuntime extends TypertRemoteService {
   static Config = z.object({
+    sharedBudget: (z.object({
+      maxRequests: z.natural().max(Number.MAX_SAFE_INTEGER),
+      maxConcurrentRequests: z.natural().max(Number.MAX_SAFE_INTEGER),
+      maxTokens: z.natural().max(Number.MAX_SAFE_INTEGER),
+      maxElapsedMs: z.natural().max(2_147_483_647),
+    }) as z<SharedBudgetConfig | undefined>).default(undefined),
     maxDepth: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(1).volatile(),
     maxActiveSubagents: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(8).volatile(),
   })
@@ -222,7 +233,11 @@ export class SubagentRuntime extends TypertRemoteService {
     super(ctx, 'subagents')
     ctx.plugin(SubagentModelDiscovery)
     this.emitLifecycle = createLifecycleEmitter(this.ctx, parent => scopeTarget(this, parent))
+    const limits = config.sharedBudget
+    const budgetLimits = limits?.maxRequests !== undefined || limits?.maxTokens !== undefined
+      || limits?.maxConcurrentRequests !== undefined || limits?.maxElapsedMs !== undefined ? limits : undefined
     ctx.inject(['agents'], (childCtx: Context) => {
+      const budget = budgetLimits === undefined ? undefined : new SharedBudget(childCtx, budgetLimits)
       const manager = new SubagentManager(childCtx, {
         startExternal: (name, request) => {
           const provider = this.expectProvider(name) as SubagentProvider & Required<Pick<SubagentProvider, 'start'>>
@@ -233,7 +248,7 @@ export class SubagentRuntime extends TypertRemoteService {
         finalizeResult: (info, result) => this.ctx.waterfall(
           scopeTarget(this, info.parent), 'subagent/result', info, () => Promise.resolve(result),
         ),
-      }, () => this.config.maxActiveSubagents.get())
+      }, () => this.config.maxActiveSubagents.get(), budget)
       this.manager = manager
       childCtx.effect(() => () => {
         /* v8 ignore else -- one injected binding owns the slot until its fiber disposes. */
@@ -241,6 +256,7 @@ export class SubagentRuntime extends TypertRemoteService {
       }, 'subagents.managerBinding()')
     })
     ctx.inject(['sessionProjections'], (projectionCtx) => {
+      if (budgetLimits !== undefined) projectionCtx.sessionProjections.register(sharedBudgetProjection)
       projectionCtx.sessionProjections.register(subagentCatalogProjectionDefinition)
       projectionCtx.sessionProjections.register(subagentTimingProjectionDefinition)
       projectionCtx.sessionProjections.register(subagentIdentityProjectionDefinition)
@@ -261,6 +277,26 @@ export class SubagentRuntime extends TypertRemoteService {
     const depth = this.config.maxDepth.get()
     assertSubagentMaxDepth(depth)
     return depth
+  }
+
+  /**
+   * Read the complete registered provider capability matrix.
+   * @param name - registered provider name.
+   * @returns normalized capabilities; omitted execution metadata is resolved from provider methods.
+   */
+  getCapabilities(name: string): ResolvedSubagentCapabilities {
+    const provider = this.expectProvider(name)
+    return {
+      execution: provider.capabilities.execution ?? (provider.prepareContinuable === undefined ? 'one-shot' : 'continuable'),
+      interactiveApproval: provider.capabilities.interactiveApproval ?? false,
+      resume: provider.capabilities.resume ?? false,
+      structuredEvents: provider.capabilities.structuredEvents ?? false,
+      workspaceDiff: provider.capabilities.workspaceDiff ?? false,
+      agentOptions: provider.capabilities.agentOptions,
+      agentPreset: provider.capabilities.agentPreset,
+      outputSchema: provider.capabilities.outputSchema,
+      depthLimit: provider.capabilities.depthLimit,
+    }
   }
 
   /**
@@ -568,8 +604,9 @@ export class SubagentRuntime extends TypertRemoteService {
   /**
    * Register a provider under its name. Registration is effect-scoped and HMR
    * safe; removing a provider blocks new starts but does not revoke runs that
-   * were already returned to their holders. Providers without either execution
-   * method are rejected with UNSUPPORTED_CAPABILITY before registration.
+   * were already returned to their holders. Missing execution methods and
+   * declarations conflicting with the selected method are rejected with
+   * UNSUPPORTED_CAPABILITY before registration.
    * @param provider - the trusted provider implementation.
    * @returns the exact Cordis effect disposer.
    */
@@ -577,6 +614,13 @@ export class SubagentRuntime extends TypertRemoteService {
     const name = provider.name
     if (provider.start === undefined && provider.prepareContinuable === undefined) {
       throw new SubagentError(`subagent provider "${name}" must implement start or prepareContinuable`, 'UNSUPPORTED_CAPABILITY')
+    }
+    const execution = provider.prepareContinuable === undefined ? 'one-shot' : 'continuable'
+    if (provider.capabilities.execution !== undefined && provider.capabilities.execution !== execution) {
+      throw new SubagentError(
+        `subagent provider "${name}" declares "${provider.capabilities.execution}" execution but dispatches as "${execution}"`,
+        'UNSUPPORTED_CAPABILITY',
+      )
     }
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous disposer
     return this.ctx.effect(function* (this: SubagentRuntime) {
@@ -666,6 +710,16 @@ export class SubagentRuntime extends TypertRemoteService {
 
   /** Reject the first requested capability that the provider lacks. */
   private assertCapabilities(provider: SubagentProvider, request: SubagentStartRequest): void {
+    const declared = this.getCapabilities(provider.name)
+    for (const capability of ['execution', 'interactiveApproval', 'resume', 'structuredEvents', 'workspaceDiff'] as const) {
+      const required = request.requiredCapabilities?.[capability]
+      if (required !== undefined && required !== declared[capability]) {
+        throw new SubagentError(
+          `subagent provider "${provider.name}" does not support the requested "${capability}" capability`,
+          'UNSUPPORTED_CAPABILITY',
+        )
+      }
+    }
     if (request.agentPreset !== undefined && (!provider.capabilities.agentPreset || provider.inheritsParentContext)) {
       throw new SubagentError(
         `subagent provider "${provider.name}" does not support independent agent preset selection`,

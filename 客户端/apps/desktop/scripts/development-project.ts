@@ -19,6 +19,8 @@ import { DESKTOP_RUNTIME_FILE, type DesktopRuntimeDescriptor } from '../src/runt
 import type { DesktopAutoUpdateTarget } from './desktop-auto-update-environment.mjs'
 import { desktopTargetPlatform } from './desktop-build-paths.mjs'
 import { stageDesktopExpertBundle } from './stage-expert-bundle.ts'
+import { stageDesktopBrowserBundle } from './stage-browser-bundle.ts'
+import { stageDesktopPromptBundle } from './stage-prompt-bundle.ts'
 
 interface PackageManifest {
   readonly name?: string
@@ -160,6 +162,8 @@ export function prepareDevelopmentProject(options: DevelopmentProjectOptions): s
   removeOwnedPath(hostLink)
   linkDirectory(options.hostDir, hostLink)
   names.push(stageDesktopExpertBundle(options.projectDir))
+  names.push(...stageDesktopBrowserBundle(options.projectDir, desktopTargetPlatform(options.target).platform))
+  names.push(stageDesktopPromptBundle(options.projectDir))
   const sharedPackages = [...new Set([...names, '@deepseek-ai/dsh', '@deepseek-ai/dsh-desktop-host'])].flatMap((name) => {
     const manifest = readManifest(join(destinationModules, name, 'package.json'))
     return typeof manifest.version === 'string' ? [{ name, version: manifest.version, path: `node_modules/${name}` }] : []

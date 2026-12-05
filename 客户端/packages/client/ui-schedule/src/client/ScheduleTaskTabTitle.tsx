@@ -25,11 +25,15 @@ export type ScheduleTaskTabTitleProps = PropsRuntime<'sidebar.right.pane.tab.tit
  * @param props - tab information, the Host task catalog, the tab bindings, and localized copy.
  * @returns the clock glyph followed by the task's stored title, or the detail label without a catalog row.
  */
-export function ScheduleTaskTabTitle({ sessionId, useTabInfo, useCatalog, taskBindings, t }: ScheduleTaskTabTitleProps): ReactNode {
+export function ScheduleTaskTabTitle(props: ScheduleTaskTabTitleProps): ReactNode {
+  return props.useRemoteAccess('schedule/catalog') ? <VisibleTitle {...props} /> : props.t('detail.label')
+}
+
+function VisibleTitle({ sessionId, useTabInfo, useCatalog, taskBindings, t }: ScheduleTaskTabTitleProps): ReactNode {
   const { tab } = useTabInfo()
   const { params } = useTaskTabTarget(sessionId, tab, taskBindings)
   const records = useCatalog(snapshot => snapshot.records)
-  const record = params === undefined ? undefined : records.find(item => item.id === params.id)
+  const record = params === undefined ? undefined : records.find(item => item.id === params.id && item.sessionId === params.sessionId)
   return (
     <>
       <IconClockOutlineRegular size={16} className={css.tabTitleIcon} />

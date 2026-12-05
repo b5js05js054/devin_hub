@@ -32,6 +32,8 @@ it('adds host diagnostics after cleanup before resolving and delivering the chil
     return { ...result, diagnostic: 'Preserved worktree: /safe/child' }
   })
   ctx.on('subagent/result', contribution)
+  const ended = vi.fn()
+  ctx.on('subagent/end', ended)
   ctx.subagents.registerProvider({
     name: 'external', inheritsParentContext: false, capabilities: NO_START_CAPABILITIES,
     start: async () => ({
@@ -45,6 +47,9 @@ it('adds host diagnostics after cleanup before resolving and delivering the chil
   })
   pending.resolve({ output, stopReason: 'completed' })
   await expect(activation.result).resolves.toEqual({ output, stopReason: 'completed', diagnostic: 'Preserved worktree: /safe/child' })
+  expect(ended).toHaveBeenCalledWith(expect.objectContaining({
+    id: activation.childId, lastAssistantMessage: output, diagnostic: 'Preserved worktree: /safe/child',
+  }))
   expect(contribution).toHaveBeenCalledTimes(1)
   expect(order).toEqual(['disposed', 'finalized'])
   const notices = [...parent.inbox.nextTurn, ...parent.inbox.nextStep]

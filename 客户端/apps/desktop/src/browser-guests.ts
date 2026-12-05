@@ -1,6 +1,7 @@
 /** Main-process ownership and fixed isolation policy for Sidebar webview guests. */
 import { randomUUID } from 'node:crypto'
-import { app, session, type BrowserWindow, type Session, type WebContents } from 'electron'
+import { LocalTabDebugger, type LocalDebugReply } from '@deepseek-ai/dsh-browser-use'
+import { app, ipcMain, session, type IpcMainInvokeEvent, type BrowserWindow, type Session, type WebContents } from 'electron'
 import type { DesktopBrowserLeaseId, DesktopBrowserOpenRequest, DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { DESKTOP_IPC } from './ipc.ts'
 
@@ -9,6 +10,7 @@ interface GuestLease {
   readonly partition: string
   attached: boolean
   guest?: WebContents
+  debug?: LocalTabDebugger
   releaseInput?: () => void
 }
 
@@ -52,6 +54,7 @@ export class DesktopBrowserGuests {
     const lease = this.leases.get(key)
     if (lease === undefined) return
     if (lease.owner !== owner) throw new Error('desktop browser: guest belongs to another window')
+    lease.debug?.dispose()
     lease.releaseInput?.()
     this.leases.delete(key)
     const guest = lease.guest
@@ -60,6 +63,21 @@ export class DesktopBrowserGuests {
       guest.close({ waitForBeforeUnload: false })
       await destroyed
     }
+  }
+
+  /** @param owner - authenticated primary window. @param id - guest lease. @param request - explicit development operation. @returns current guest evidence or a refusal. */
+  async debug(owner: WebContents, id: unknown, request: unknown): Promise<LocalDebugReply> {
+    const lease = typeof id === 'string' ? this.leases.get(id as DesktopBrowserLeaseId) : undefined
+    if (!lease || lease.owner !== owner || !lease.debug) return { ok: false, reason: 'expired' }
+    return lease.debug.run(request)
+  }
+
+  /** @param assertSender - primary application window and top-frame authorization check. */
+  bindDebugIpc(assertSender: (event: IpcMainInvokeEvent) => void): void {
+    ipcMain.handle(DESKTOP_IPC.browserDebug, (event, lease: unknown, request: unknown) => {
+      assertSender(event)
+      return this.debug(event.sender, lease, request)
+    })
   }
 
   /**
@@ -104,9 +122,10 @@ export class DesktopBrowserGuests {
           return
         }
         lease.guest = guest
+        lease.debug = new LocalTabDebugger(guest, value => this.allowedNavigation(value))
         attachedLease = id
         lease.releaseInput = attachInput(guest, id)
-        guest.once('destroyed', () => { lease.releaseInput?.(); this.leases.delete(id) })
+        guest.once('destroyed', () => { lease.debug?.dispose(); lease.releaseInput?.(); this.leases.delete(id) })
       })
       guest.setWindowOpenHandler(({ url, postBody }) => {
         const lease = attachedLease === undefined ? undefined : this.leases.get(attachedLease)

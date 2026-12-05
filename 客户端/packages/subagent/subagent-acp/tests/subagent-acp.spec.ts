@@ -1021,13 +1021,13 @@ describe('dsh-subagent-acp', () => {
     await run.dispose()
   })
 
-  it('auto-approves a permission prompt under the allow policy', async () => {
+  it('denies an unattended request even with the legacy allow setting', async () => {
     const ctx = await setup({ MOCK_TEXT: 'approved answer', MOCK_PERMISSION: '1', MOCK_STOP: 'end_turn' }, 'allow')
     const run = await startExternalActivation(ctx, 'acp', request())
     const result = await run.result
-    expect(result.stopReason).toBe('completed')
-    expect(result.diagnostic).toBeUndefined()
-    expect(text(result.output)).toBe('approved answer')
+    expect(result.stopReason).toBe('aborted')
+    expect(result.diagnostic).toBe(expectedPermission('allow', 'unknown', 'denied'))
+    expect(result.output).toEqual([])
     await run.dispose()
   })
 
@@ -1059,7 +1059,7 @@ describe('dsh-subagent-acp', () => {
     await run.dispose()
   })
 
-  it('appends an allowed permission fact only when the run later fails', async () => {
+  it('records a refused legacy grant when the child later fails', async () => {
     const ctx = await setup({
       MOCK_PERMISSION: '1',
       MOCK_PERMISSION_IGNORE_DECISION: '1',
@@ -1071,7 +1071,7 @@ describe('dsh-subagent-acp', () => {
     expect(result.stopReason).toBe('error')
     expect(result.diagnostic).toBe(
       `${expectedFailure('stage: prompt; category: remote-limit; stop reason: max_turn_requests')}\n`
-      + expectedPermission('allow', 'execute', 'allowed'),
+      + expectedPermission('allow', 'execute', 'denied'),
     )
     await run.dispose()
   })
@@ -1366,7 +1366,7 @@ describe('dsh-subagent-acp', () => {
       start('reject', 'edit'),
     ])
     const [allowedResult, deniedResult] = await Promise.all([allowed.result, denied.result])
-    expect(allowedResult.diagnostic).toContain(expectedPermission('allow', 'execute', 'allowed'))
+    expect(allowedResult.diagnostic).toContain(expectedPermission('allow', 'execute', 'denied'))
     expect(allowedResult.diagnostic).not.toContain('policy: reject')
     expect(deniedResult.diagnostic).toContain(expectedPermission('reject', 'edit', 'denied'))
     expect(deniedResult.diagnostic).not.toContain('policy: allow')

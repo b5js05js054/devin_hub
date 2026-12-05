@@ -87,6 +87,16 @@ afterEach(async () => {
 })
 
 describe('BrowserBody', () => {
+  it('reports each unavailable protocol operation when the user opens local debugging on an iframe', () => {
+    const mounted = mountBrowser({ url: 'http://127.0.0.1:3000/' })
+    fireEvent.click(mounted.view.getByRole('button', { name: '本地开发调试' }))
+    const card = mounted.view.getByRole('region', { name: '调试证据' })
+    for (const feature of ['控制台', '网络状态', '运行错误', '截图', '性能指标', '内联源码映射', '行断点', '暂停与继续']) {
+      expect(card.textContent).toContain(feature)
+    }
+    expect(card.textContent).toContain('当前载体不支持')
+    expect(mounted.view.queryByRole('button', { name: '调试我开发的这个页面' })).toBeNull()
+  })
   it('displays the effective browser refresh accelerator', () => {
     const mounted = mountBrowser(undefined, { refreshShortcut: { id: 'page.refresh' as never,
       label: 'Refresh', aliases: [], binding: null, keys: ['Ctrl', 'R'], aria: 'Control+R',

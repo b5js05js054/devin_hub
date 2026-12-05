@@ -1,0 +1,15 @@
+- id: subagent
+  name: '@deepseek-ai/dsh-subagent'
+  config:
+    sharedBudget:
+      maxRequests: 1
+
+# Use the same model-visible tools on each OS for this one-request scenario.
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: skill
+  disabled: true

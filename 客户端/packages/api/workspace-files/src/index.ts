@@ -31,6 +31,8 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Remote, RemoteError, TypertRemoteService, type TypertLookup } from '@deepseek-ai/dsh-typert-protocol'
 import { WorkspaceChangeFeed } from './changes.ts'
+import { CheckpointRestores } from './checkpoints.ts'
+import type { CheckpointHistory, CheckpointPreview, CheckpointResult, CheckpointToken } from './types.ts'
 import type {
   WorkspaceByteRange,
   WorkspaceByteReadOptions,
@@ -208,6 +210,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   })
 
   private readonly feed: WorkspaceChangeFeed
+  private readonly restores: CheckpointRestores
 
   /**
    * @param ctx - Host context carrying the filesystem and the sandbox policy.
@@ -216,6 +219,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'workspaceFiles')
     this.feed = new WorkspaceChangeFeed(ctx)
+    this.restores = new CheckpointRestores(ctx, this, config.maxEntries, config.maxFileBytes)
     ctx.inject(['sessions', 'typert'], (scope) => {
       scope.typert.lookups.register('workspaceFileScope', {
         parameter: 'workspaceFileScope',
@@ -237,6 +241,39 @@ export class WorkspaceFiles extends TypertRemoteService {
         },
       })
     })
+  }
+
+  /** List retained checkpoints and the last confirmed result.
+   * @param workspaceFileScope - authorized Session and its workspace.
+   * @param signal - caller cancellation.
+   * @returns newest checkpoints first.
+   */
+  @Remote
+  async listCheckpoints(workspaceFileScope: WorkspaceFileScope, signal: AbortSignal): Promise<CheckpointHistory> {
+    signal.throwIfAborted()
+    return this.restores.list(workspaceFileScope)
+  }
+
+  /** Preview restoring all recorded files to the start of the selected turn.
+   * @param workspaceFileScope - authorized Session and its workspace.
+   * @param seq - retained checkpoint announcement.
+   * @param signal - caller cancellation.
+   * @returns file impacts and a one-use token when confirmation is possible.
+   */
+  @Remote
+  async previewCheckpoint(workspaceFileScope: WorkspaceFileScope, seq: number, signal: AbortSignal): Promise<CheckpointPreview> {
+    return this.restores.preview(workspaceFileScope, seq, signal)
+  }
+
+  /** Confirm the specific preview after rechecking all file versions.
+   * @param workspaceFileScope - authorized Session and its workspace.
+   * @param token - opaque token from the displayed preview.
+   * @param signal - caller cancellation.
+   * @returns every completed, refused or skipped file.
+   */
+  @Remote
+  async confirmCheckpoint(workspaceFileScope: WorkspaceFileScope, token: CheckpointToken, signal: AbortSignal): Promise<CheckpointResult> {
+    return this.restores.confirm(workspaceFileScope, token, signal)
   }
 
   /**
@@ -315,6 +352,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     expectedVersion: string,
     signal: AbortSignal,
   ): Promise<WorkspaceFileStat> {
+    const owner = this.ctx.get('sessions')?.get(workspaceFileScope.sessionId)
     if (content.includes(NUL)) {
       throw new RemoteError('workspace-file/not-text', `content for "${path}" contains NUL bytes`, { path })
     }
@@ -331,6 +369,9 @@ export class WorkspaceFiles extends TypertRemoteService {
     }
     const target = await this.confine(root, workspaceRoot, path, signal)
     const session = this.ctx.get('sessions')?.get(workspaceFileScope.sessionId)
+    if (owner !== undefined && session !== owner) {
+      throw new RemoteError('workspace-file/session-changed', 'The Session owning this write was closed or replaced.', { path })
+    }
     const policy = this.ctx.sandboxPolicy.resolve(session === undefined ? undefined : { session })
     try {
       const outcome = await this.ctx.fs.writeText(

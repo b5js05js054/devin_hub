@@ -6,7 +6,8 @@ import type { MessageId, MessageSource, UserMessage } from '@deepseek-ai/dsh-llm
 import type {} from '@deepseek-ai/dsh-settings'
 import z from '@deepseek-ai/schemastery'
 import {
-  BUSY_ENTER_FIELD, ConversationSettingsFields, USER_PROMPT_FIELD, type BusyEnterBehavior,
+  BUSY_ENTER_FIELD, ConversationSettingsFields, USER_PROMPT_BACKUP_FIELD, USER_PROMPT_FIELD,
+  type BusyEnterBehavior, type ConversationSettings,
 } from './submission-settings.ts'
 
 export {
@@ -27,12 +28,15 @@ export interface Config {
   busyEnter: Volatile<BusyEnterBehavior>
   /** Owner's default instructions, sampled when a new GUI prompt enters a step. */
   userPrompt: Volatile<string>
+  /** Previous user prompt available for a one-time restore. */
+  userPromptBackup: Volatile<ConversationSettings['userPromptBackup']>
 }
 
 /** Live conversation preferences. */
 export const Config = z.object({
   [BUSY_ENTER_FIELD]: ConversationSettingsFields[BUSY_ENTER_FIELD].volatile(),
   [USER_PROMPT_FIELD]: ConversationSettingsFields[USER_PROMPT_FIELD].volatile(),
+  [USER_PROMPT_BACKUP_FIELD]: ConversationSettingsFields[USER_PROMPT_BACKUP_FIELD].volatile(),
 })
 
 function isOwnerPrompt(source: MessageSource): boolean {

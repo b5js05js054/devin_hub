@@ -1,0 +1,25 @@
+/* Match readers and usage reports share the existing modal and theme. */
+.dialog { width: min(44rem, 100%); max-height: 100%; }
+.content {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+.controls, .totals { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; }
+.controls label, .filters label { display: grid; gap: 4px; color: var(--dsw-alias-label-secondary); font-size: 0.8125rem; }
+.controls select, .filters input, .filters select { font: inherit; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-sm); min-height: 44px; min-width: 0; max-width: 100%; padding-inline: 8px; }
+.controls :focus-visible, .filters :focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color); outline-offset: 2px; }
+.totals { margin-block: 16px; font-variant-numeric: tabular-nums; }
+.totals strong { display: block; font-size: 1.5rem; line-height: 1.25; }
+.groups { list-style: none; margin: 0; padding: 0; }
+.group { border-top: 0.5px solid var(--dsw-alias-border-l4); padding-block: 12px; }
+.group h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); gap: 8px 16px; margin: 8px 0 0; }
+.metrics dt, .note { color: var(--dsw-alias-label-secondary); font-size: 0.8125rem; line-height: 1.5; }
+.metrics dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.message { line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.filters { padding: 4px 8px; color: var(--dsw-alias-label-primary); }
+.filters summary { cursor: pointer; min-height: 44px; align-content: center; }
+.filterFields { display: grid; gap: 6px; }

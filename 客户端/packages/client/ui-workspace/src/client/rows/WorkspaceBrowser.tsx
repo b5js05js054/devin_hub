@@ -17,7 +17,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
-  Button, HoverCardGroup, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
+  Button, HoverCardGroup, IconDataOutlineRegular, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
   IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
   IconFlatListOutlineRegular, IconFolderCloseRegular, IconProjectAddOutlineRegular,
   IconQueueOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular,
@@ -30,13 +30,15 @@ import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
-import type { WorkspaceBrowserProps } from '../contract/slots.ts'
+import type { WorkspaceBrowserProps, WorkspaceSessionInsights } from '../contract/slots.ts'
 import type { ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState } from '../tree.ts'
 import {
   deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
 } from '../tree.ts'
 import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './Rows.tsx'
+import { MessageDialog, UsageDialog } from './SessionInsights.tsx'
+import insightsCss from './SessionInsights.module.css'
 import { AnimatedRows } from './AnimatedRows.tsx'
 import { FLAT_SESSION_ORDER_KEY, type SessionGroupBy } from '../stores.ts'
 import { WorkspacePickFlow } from '../WorkspacePicker.tsx'
@@ -790,7 +792,7 @@ function FlatList({
 
 interface RemoteSearchState {
   query: string
-  status: 'idle' | 'loading' | 'ready' | 'error'
+  status: 'idle' | 'loading' | 'ready' | 'disabled' | 'error'
   items: readonly SessionSearchResultItem[]
   hasMore: boolean
 }
@@ -799,6 +801,7 @@ interface RemoteSearchState {
 function SearchResults({
   useSessions,
   useSessionStatus,
+  useSessionAccess, useRemoteAccess, readMatch, anchor,
   open,
   onUnarchive,
   workspaces,
@@ -809,7 +812,9 @@ function SearchResults({
   resultLimit,
   usePanelInfo,
   t,
-}: Pick<WorkspaceBrowserProps, 'useSessions' | 'useSessionStatus' | 'open' | 't' | 'usePanelInfo'> & {
+}: Pick<WorkspaceBrowserProps, 'useSessions' | 'useSessionStatus' | 't' | 'usePanelInfo' | 'useSessionAccess' | 'useRemoteAccess' | 'open'> & {
+  readMatch: WorkspaceSessionInsights['readMatch'] | undefined
+  anchor: SessionId | undefined
   workspaces: readonly WorkspaceView[]
   archivedSessionIds: readonly SessionNode['id'][]
   /** Search matches follow the archived filter selected for the list. */
@@ -848,16 +853,16 @@ function SearchResults({
     <div className={clsx(css.treeBody, css.wide)}>
       <div className={css.list}>
         <div className={css.searchTree} role="tree" aria-label={t('search.results.aria')}>
-          {results.items.map(result => (
-            <SearchResultItem
-              key={result.id}
-              result={result}
-              currentId={currentId}
-              onOpen={open}
-              onUnarchive={onUnarchive}
-              t={t}
-            />
-          ))}
+          {results.items.map(result => {
+            const row = { result, currentId, onOpen: open, onUnarchive, t }
+            const { id, title, seq, role } = result
+            if (!readMatch || result.archived || seq === undefined || role === undefined) {
+              return <SearchResultItem key={id} {...row} />
+            }
+            return <LocatedSearchResult key={JSON.stringify([anchor, id, seq])} row={row}
+              target={{ id, title, seq, role, ...(anchor === undefined ? {} : { anchor }) }}
+              readMatch={readMatch} useSessionAccess={useSessionAccess} useRemoteAccess={useRemoteAccess} />
+          })}
         </div>
         {pending && (
           /* Two skeleton rows on an empty list, one when local matches already
@@ -874,6 +879,9 @@ function SearchResults({
             ))}
           </div>
         )}
+        {(currentRemote.status === 'disabled' || currentRemote.status === 'error') && <p className={css.searchStatus} role="status">
+          {t(currentRemote.status === 'disabled' ? 'search.disabled' : 'search.failed')}
+        </p>}
         {!pending && results.items.length === 0 && (
           <div className={css.empty}>{t('search.noMatches')}</div>
         )}
@@ -886,6 +894,85 @@ function SearchResults({
       <span className={css.fade} />
     </div>
   )
+}
+
+type InsightActionProps = Pick<WorkspaceBrowserProps, 'useSessionAccess' | 't'> & { sessionId: SessionId }
+type UsageActionProps = InsightActionProps & Pick<WorkspaceSessionInsights, 'usageReport'>
+
+function UsageAction(props: UsageActionProps) {
+  const allowed = props.useSessionAccess(props.sessionId, 'session/usageReport')
+  return allowed ? <UsageControl {...props} /> : null
+}
+
+function UsageControl({ sessionId, usageReport, t }: UsageActionProps) {
+  const [open, setOpen] = useState(false)
+  return <>
+    <Tooltip label={t('usage.title')} side="bottom" delayMs={500}>
+      <button type="button" className={css.iconButton} aria-label={t('usage.title')} onClick={() => setOpen(true)}>
+        <IconDataOutlineRegular />
+      </button>
+    </Tooltip>
+    {open && <UsageDialog sessionId={sessionId} usageReport={usageReport} t={t} onClose={() => setOpen(false)} />}
+  </>
+}
+
+type RebuildActionProps = InsightActionProps & Pick<WorkspaceSessionInsights, 'rebuildSearchIndex'>
+  & Pick<WorkspaceBrowserProps, 'useRemoteAccess'> & { onRebuilt: () => void }
+
+function RebuildAction(props: RebuildActionProps) {
+  const hostAllowed = props.useRemoteAccess('session/rebuildSearchIndex')
+  const sessionAllowed = props.useSessionAccess(props.sessionId, 'session/rebuildSearchIndex')
+  return hostAllowed && sessionAllowed ? <RebuildControl {...props} /> : null
+}
+
+function RebuildControl({ sessionId, rebuildSearchIndex, onRebuilt, t }: RebuildActionProps) {
+  const [state, setState] = useState<'idle' | 'pending' | 'done' | 'disabled' | 'error'>('idle')
+  const pending = useRef<AbortController>()
+  useEffect(() => () => pending.current?.abort(), [])
+  const rebuild = async (): Promise<void> => {
+    if (pending.current) return
+    const request = new AbortController()
+    pending.current = request
+    setState('pending')
+    try {
+      const enabled = await rebuildSearchIndex(sessionId, request.signal)
+      if (request.signal.aborted) return
+      setState(enabled ? 'done' : 'disabled')
+      onRebuilt()
+    } catch {
+      if (!request.signal.aborted) setState('error')
+    } finally {
+      pending.current = undefined
+    }
+  }
+  return <>
+    <Button variant="outline" disabled={state === 'pending'} onClick={() => { void rebuild() }}>
+      {t(state === 'pending' ? 'search.rebuilding' : 'search.rebuild')}
+    </Button>
+    {state === 'done' || state === 'disabled' || state === 'error'
+      ? <span role="status">{t(state === 'done' ? 'search.rebuilt' : state === 'disabled' ? 'search.disabled' : 'insights.failed')}</span>
+      : null}
+  </>
+}
+
+type MatchReader = Pick<WorkspaceBrowserProps, 'useSessionAccess' | 'useRemoteAccess'> & Pick<WorkspaceSessionInsights, 'readMatch'>
+type PreviewRowProps = { row: Parameters<typeof SearchResultItem>[0]; target: Parameters<typeof MessageDialog>[0]['target'] }
+
+function LocatedSearchResult({ row, target, readMatch, useSessionAccess, useRemoteAccess }: PreviewRowProps & MatchReader) {
+  const targetAllowed = useSessionAccess(target.id, 'session/readSearchMatch')
+  const sessionAllowed = useSessionAccess(target.anchor ?? target.id, 'session/readSearchMatch')
+  const globalAllowed = useRemoteAccess('session/readSearchMatch')
+  return targetAllowed && (target.anchor === undefined ? globalAllowed : sessionAllowed)
+    ? <PreviewableSearchResult row={row} target={target} readMatch={readMatch} />
+    : <SearchResultItem {...row} />
+}
+
+function PreviewableSearchResult({ row, target, readMatch }: PreviewRowProps & Pick<MatchReader, 'readMatch'>) {
+  const [show, setShow] = useState(false)
+  return <>
+    <SearchResultItem {...row} onPreview={() => setShow(true)} />
+    {show && <MessageDialog target={target} readMatch={readMatch} t={row.t} onClose={() => setShow(false)} />}
+  </>
 }
 
 /**
@@ -912,6 +999,7 @@ export function WorkspaceBrowser({
   unarchiveSession,
   createWorkspace,
   searchSessions,
+  useSessionInsights, useSessionAccess, useRemoteAccess,
   searchResultLimit,
   useDirectoryFlow,
   useHostInfo,
@@ -924,6 +1012,7 @@ export function WorkspaceBrowser({
   renderSlot,
   t,
 }: WorkspaceBrowserProps) {
+  const insights = useSessionInsights(value => value)
   const home = useHostInfo(info => info.home)
   const ideActive = usePanelInfo(info => info.activePanelId === 'ide')
   const shortcuts = useShortcuts(rows => rows)
@@ -1074,7 +1163,13 @@ export function WorkspaceBrowser({
   const [query, setQuery] = useState('')
   const [searchExpanded, setSearchExpanded] = useState(false)
   const [revealSessionId, setRevealSessionId] = useState<SessionId | undefined>(undefined)
+  const [role, setRole] = useState<'' | 'user' | 'assistant'>('')
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const invalidDates = from !== '' && to !== '' && from > to
+  const [searchGeneration, setSearchGeneration] = useState(0)
   const normalizedQuery = sanitizeSearchQuery(query).trim()
+  const searchKey = JSON.stringify([normalizedQuery, mainSessionId, role, from, to, searchGeneration])
   const [remoteSearch, setRemoteSearch] = useState<RemoteSearchState>({
     query: '',
     status: 'idle',
@@ -1151,30 +1246,36 @@ export function WorkspaceBrowser({
   }, [normalizedQuery, wide, searchExpanded, searchOnExpand])
 
   useEffect(() => {
-    if (normalizedQuery === '') {
+    if (normalizedQuery === '' || invalidDates) {
       setRemoteSearch({ query: '', status: 'idle', items: [], hasMore: false })
       return
     }
     const controller = new AbortController()
     setRemoteSearch({
-      query: normalizedQuery,
+      query: searchKey,
       status: 'loading',
       items: [],
       hasMore: false,
     })
     const timer = window.setTimeout(() => {
-      searchSessions(normalizedQuery, controller.signal).then((result) => {
+      const filters = {
+        ...mainSessionId === undefined ? {} : { sessionId: mainSessionId },
+        ...role === '' ? {} : { role },
+        ...from === '' ? {} : { from: Date.parse(from + 'T00:00:00.000Z') },
+        ...to === '' ? {} : { to: Date.parse(to + 'T23:59:59.999Z') },
+      }
+      searchSessions(normalizedQuery, controller.signal, filters).then((result) => {
         if (controller.signal.aborted) return
         setRemoteSearch({
-          query: normalizedQuery,
-          status: 'ready',
+          query: searchKey,
+          status: result.disabled ? 'disabled' : 'ready',
           items: result.items,
           hasMore: result.hasMore,
         })
       }).catch(() => {
         if (controller.signal.aborted) return
         setRemoteSearch({
-          query: normalizedQuery,
+          query: searchKey,
           status: 'error',
           items: [],
           hasMore: false,
@@ -1185,7 +1286,7 @@ export function WorkspaceBrowser({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [normalizedQuery, searchSessions])
+  }, [normalizedQuery, mainSessionId, role, from, to, searchKey, invalidDates, searchSessions])
 
   // Rename dialog (browser-owned so it outlives row unmounts during collapse).
   // The stored title decides whether confirming is a real rename; the draft is
@@ -1330,6 +1431,8 @@ export function WorkspaceBrowser({
           </div>
         )}
         <div className={clsx(css.headerActions, wide && searchExpanded && css.headerActionsHidden)}>
+          {wide && insights && mainSessionId !== undefined && <UsageAction key={mainSessionId} sessionId={mainSessionId}
+            useSessionAccess={useSessionAccess} usageReport={insights.usageReport} t={t} />}
           {wide && (
             <ViewOptionsMenu
               groupBy={groupBy}
@@ -1398,6 +1501,21 @@ export function WorkspaceBrowser({
         </Tooltip>
       </div>}
 
+      {wide && searchExpanded && normalizedQuery !== '' && <details className={insightsCss.filters}>
+        <summary>{t('search.filters')}</summary>
+        <div className={insightsCss.filterFields}>
+          <label>{t('search.role')}<select value={role} onChange={e => setRole(e.target.value === 'user' || e.target.value === 'assistant' ? e.target.value : '')}>
+            <option value="">{t('search.allRoles')}</option><option value="user">{t('search.user')}</option><option value="assistant">{t('search.assistant')}</option>
+          </select></label>
+          <label>{t('search.from')}<input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
+          <label>{t('search.to')}<input type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
+          {insights && mainSessionId !== undefined && <RebuildAction key={mainSessionId} sessionId={mainSessionId}
+            useSessionAccess={useSessionAccess} useRemoteAccess={useRemoteAccess} rebuildSearchIndex={insights.rebuildSearchIndex}
+            onRebuilt={() => setSearchGeneration(n => n + 1)} t={t} />}
+        </div>
+      </details>}
+      {invalidDates && normalizedQuery !== '' && <p role="alert" className={css.searchStatus}>{t('search.invalidDates')}</p>}
+
       {/* Always-mounted seat keeps the region's flex slot while the list
           itself is wide-only. */}
       <div className={css.listArea}>
@@ -1407,13 +1525,16 @@ export function WorkspaceBrowser({
               usePanelInfo={usePanelInfo}
               useSessions={useSessions}
               useSessionStatus={useSessionStatus}
-              open={openSearchResult}
+              open={openSearchResult} anchor={mainSessionId} readMatch={insights?.readMatch}
+              useSessionAccess={useSessionAccess} useRemoteAccess={useRemoteAccess}
               onUnarchive={onSessionUnarchive}
               workspaces={workspaces}
               archivedSessionIds={archivedSessionIds}
               archivedFilter={archivedFilter}
               query={normalizedQuery}
-              remote={remoteSearch}
+              remote={remoteSearch.query === searchKey ? { ...remoteSearch, query: normalizedQuery } : {
+                query: normalizedQuery, status: invalidDates ? 'idle' : 'loading', items: [], hasMore: false,
+              }}
               resultLimit={searchResultLimit}
               t={t}
             />

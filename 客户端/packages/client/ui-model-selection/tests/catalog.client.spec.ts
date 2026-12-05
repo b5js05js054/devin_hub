@@ -70,6 +70,29 @@ describe('ModelCatalogDirectory', () => {
     })
   })
 
+  it('shares the active refresh and keeps the newest catalog when two refreshes settle out of order', async () => {
+    const earlier = Promise.withResolvers<unknown>()
+    const later = Promise.withResolvers<unknown>()
+    const models = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: catalog('initial') })
+      .mockReturnValueOnce(earlier.promise)
+      .mockReturnValueOnce(later.promise)
+    const subject = directory(models)
+    await subject.load()
+
+    subject.refresh()
+    const stale = subject.load()
+    subject.refresh()
+    const current = subject.load()
+    expect(subject.store.getSnapshot()).toMatchObject({ status: 'loading', value: catalog('initial') })
+    later.resolve({ ok: true, value: catalog('newest') })
+    await expect(current).resolves.toEqual(catalog('newest'))
+    earlier.resolve({ ok: true, value: catalog('obsolete') })
+    await expect(stale).resolves.toEqual(catalog('obsolete'))
+    expect(subject.store.getSnapshot()).toEqual({ status: 'ready', value: catalog('newest'), error: null })
+    expect(models).toHaveBeenCalledTimes(3)
+  })
+
   it('contains refresh failures while retaining old data and clears it on a failed Host reset', async () => {
     const models = vi.fn()
       .mockResolvedValueOnce({ ok: true, value: catalog('old') })

@@ -49,7 +49,7 @@ kind: "package-reference"
 
 ### 每次调用做什么
 
-agent 每次更新都发送完整列表；新列表替换旧列表，因此没有部分更新或逐项编辑。每个条目是一句简短的任务描述，外加 `pending`、`in_progress` 或 `completed` 状态。成功的更新会返回新的计数——`Updated todo list: <pending> pending, <inProgress> in progress, <completed> completed.`——UI 随即展示新计划。任务描述为空或重复、条目带有描述与状态之外的字段、或（禁用并行时）多个任务被标记为进行中，这些情况下更新都会明确失败。
+每次更新都会替换整个列表。每个条目都需要简短的任务描述 `content` 和状态 `status`，状态取值为 `pending`、`in_progress` 或 `completed`。调用方可以用可选字符串 `id` 标记条目。`todo/write` 事件、`todos` 投影和返回列表中的条目只含 `content` 与 `status`。更新成功时，工具返回计数 `Updated todo list: <pending> pending, <inProgress> in progress, <completed> completed.`，UI 展示新计划。条目含有未知字段、任务描述为空或重复、禁用并行时有多项任务处于进行中，工具都会拒绝更新。
 
 ### 单一所有者
 
@@ -72,7 +72,7 @@ agent 每次更新都发送完整列表；新列表替换旧列表，因此没�
 - **整表替换、日志承载状态。** 模型重新发送整个列表；`todo/write` 快照存放在事件溯源的会话日志上，持久性、回放与恢复重建都来自日志而非服务。
 - **单一所有者。** 列表属于调用 agent 会话；不存在共享或 swarm 作用域，非 agent 调用方会被拒绝。
 - **部署策略，而非编码规则。** `allowParallelInProgress` 是必填组合选择，因为工具无法观测运行时并发。
-- **校验确保日志快照如实反映输入。** schema 层拒绝未知键、`execute` 层拒绝空或重复 content，使持久快照与模型自认为写入的内容一致。
+- **写入前校验。** schema 拒绝未知条目字段、错误的字段类型和无效状态。`execute` 去除任务描述首尾的空白，追加列表前会拒绝空描述和重复描述。
 
 [todo_write 工具 Agent Note](../../../.agents/notes/archived/feature/2026-06-29-todo-write-tool.md) 记录原始设计与备选方案；[并行 in-progress Agent Note](../../../.agents/notes/archived/feature/2026-07-26-todo-parallel-in-progress.md) 记录该策略决策。
 
@@ -121,7 +121,7 @@ agent 每次更新都发送完整列表；新列表替换旧列表，因此没�
 
 #### 模型看到什么
 
-模型会看到生成的 [`todo_write` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-todo)：一个对象，含一个必填的 `todos` 数组，元素为 `{ content, status }`，其中 `status` 为 `pending`、`in_progress` 或 `completed`。`todos` 描述说明每次调用都会替换整个列表；工具描述中的活跃状态条款跟随 `allowParallelInProgress`。
+生成的 [`todo_write` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-todo) 要求提供 `todos` 数组。每个条目都需要 `content` 和 `status`，并接受可选字符串 `id` 作为调用方标记。`status` 的取值为 `pending`、`in_progress` 或 `completed`。`todos` 的描述说明每次调用都会替换整个列表。工具描述中有关进行中任务数量的说明取决于 `allowParallelInProgress`。
 
 #### Token 影响
 
@@ -153,7 +153,7 @@ token 用量随模型每次提交的完整列表增长，这些调用参数会�
 这些限制说明工具何时不合适。它们是当前包约束，不是任务积压。
 
 - **仅单一所有者作用域**——列表属于唯一调用 agent 会话；subagent、共享与 swarm 作用域是有意设置的限制，非 agent 调用方会被拒绝。
-- **条目形状刻意保持最小**——`content` 加三态 `status`；整表替换不需要稳定 id、优先级或 active-form 字段。
+- **保存的条目只有两个字段**——`content` 和三态 `status`。整表替换无需稳定 ID、优先级或 active-form 字段。
 - **整表替换是唯一操作**——没有部分更新、没有回读工具、没有逐项编辑；模型每次调用都必须重新发送完整列表。
 
 <a id="dev-note"></a>

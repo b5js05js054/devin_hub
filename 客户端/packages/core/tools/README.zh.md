@@ -76,13 +76,22 @@ ctx.tools.register(defineTool({
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `mode` | `native` | 可见工具向模型呈现的方式：`native` 或 `ptc` |
+| `discovery` | `false` | 让每个 Agent 通过 `tool_discovery` 按需选择延迟声明的注册工具 |
 | `maxParallelSubCalls` | `10` | `run_code` 程序重叠子调用的并发上限；`1` 恢复严格串行分发 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tools)是每个受支持字段的穷尽式真源。非原生模式要求已组合的 `ctx.ptcRuntime` 且其语言有已注册的 SDK 渲染器；agent preset 通过 [`dsh-agent-tool-presentation`](../agent-tool-presentation/README.zh.md) 自行选择呈现方式，单个 agent 可用 `presentAs(mode)` 遮蔽默认值。
 
+### 发现和激活工具
+
+在宿主或 preset 上配置 `discovery: true`。工具定义带有 `deferLoading: true`，或生产方使用 `ctx.tools.register(definition, { deferLoading: true })` 注册时，该工具就可以按需发现。MCP 客户端对已连接服务器列出的工具使用此注册选项。其他注册工具沿用原有呈现方式。作用域内有可供发现的工具时，模型可通过 `tool_discovery({ action: "search", query: "label" })` 搜索名称和描述。结果最多返回十个名称、各自的激活状态和 `more` 标志。缩小搜索词可找到特定工具。
+
+用 `activate` 和返回的完整名称激活工具，下一次原生请求或 PTC 程序即可照常调用。用 `revoke` 撤销。发现遵守已有允许和拒绝规则，实际调用仍经原工具的策略与执行流水线。允许名单需要同时包含 `tool_discovery` 和该 Agent 可选择的工具。如果已获准的工具占用了发现工具的名称，应先重命名，再启用发现。
+
+激活状态属于当前 Agent 和这一次工具注册。替换或卸载注册后，旧的激活状态即失效。新建 Agent 从冷状态开始。会话重放通过历史记录还原原有声明、变更和结果。支持历史内撤销的路由可以在请求中保留延迟 schema，并在对话中携带撤销消息。注册表在每种路由上都执行撤销。
+
 ### 按 agent 限制工具
 
-`ctx.tools.restrict(filter)` 对单个 agent 继承的全局工具应用允许或拒绝掩码；掩码取交集，作用域注册保持可见，限制在 dispose（资源释放）时解除。显式拒绝某个能力也会隐藏 `deniedWith` 包含该能力的继承工具。允许名单仅匹配工具本身的名称。`ctx.tools.get(name, scope)` 按一个作用域的视角解析工具。使用 Host 本地展示转换器的消费方如需匹配实际执行的定义，会传入发起调用的 agent。`ctx.tools.schemas(scope)` 返回可见 schema（不含 `execute` 函数）。
+`ctx.tools.restrict(filter)` 对单个 agent 继承的全局工具应用允许或拒绝掩码；掩码取交集，作用域注册保持可见，限制在 dispose（资源释放）时解除。显式拒绝某个能力也会隐藏 `deniedWith` 包含该能力的继承工具。允许名单仅匹配工具本身的名称。`ctx.tools.get(name, scope)` 按一个作用域的视角解析工具。使用 Host 本地展示转换器的消费方如需匹配实际执行的定义，会传入发起调用的 agent。`ctx.tools.schemas(scope)` 返回该作用域获准的 schema，包括尚未激活的注册，便于宿主在激活前按工具设置策略。
 
 ### 对调用实施策略
 
@@ -114,6 +123,7 @@ ctx.tools.register(defineTool({
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：`ToolRuntime` 服务、配置、注册表、执行流水线 |
 | [`src/types.ts`](src/types.ts) | `ToolDefinition`、`ToolExecution`、`ToolExecutionResult`、守卫与决策类型 |
+| [`src/discovery.ts`](src/discovery.ts) | 作用域内搜索、激活和注册生命周期 |
 | [`src/schema.ts`](src/schema.ts) | `defineTool` DSL：`ValueSchemaSpec`、`ParameterSchemaSpec`、`InferValue`、`InferArgs` |
 | [`src/json-schema.ts`](src/json-schema.ts) | 强制执行的原始 JSON Schema 子集与校验 |
 | [`src/presentation.ts`](src/presentation.ts) | 带 `card` 标签的 UI 呈现意图 |
@@ -169,7 +179,7 @@ ctx.tools.register(defineTool({
 
 #### Token 影响
 
-每次请求的固定成本与可见定义成正比。隐藏工具的限制会为该 agent 移除其全部 schema 成本。
+首个请求携带冷启动时可见的 schema。开启发现后，延迟声明的工具以一个搜索声明取代，模型选取工具时需要额外请求。字节数、请求数和成功读取数见 [MCP 基准](../../../benchmarks/tool-discovery/README.zh.md)。
 
 #### KV Cache 影响
 
@@ -180,6 +190,8 @@ ctx.tools.register(defineTool({
 #### 模型看到什么
 
 PTC mode 会公开生成的 [`run_code` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tools)、下方 SDK 说明，以及按所加载运行时语言生成的精确 SDK 块。两种运行时语言都将 `code` 列在 `description` 前；这是呈现顺序，不强制 JSON 成员顺序。TypeScript 说明对函数体运行时使用返回值示例，对 REPL 运行时使用打印输出示例，并把生成声明明确标为只能在程序内使用的绑定。当当前 `bash` 参数 schema 接受示例参数时，说明还会给出以 `run_code` 包住 `tools.bash(...)` 的完整调用。`tools:sdk` 段使用 first-party 顺序 5000，并关闭提示词变量插值，使两种运行时语言都原样保留工具描述和 schema 中的 `{{…}}` 文本。在 `ptc` 下，提示词还会带上处于更早 first-party 顺序的 `tools:ptc-only` 规则，让模型先读到「可以调用哪些工具」再读「每个工具做什么」。
+
+当 `write` 绑定接受 `file_path` 和 `content` 时，TypeScript SDK 会提示模型将文件正文编码为 JSON 双引号字符串，以保留生成文件中的反引号和模板表达式。
 
 ##### 带 bash 的 TypeScript PTC mode SDK 说明
 
@@ -237,7 +249,7 @@ Program-only SDK bindings:
 - **PTC mode 中间值只存在于执行局部，且没有字节上限**：它们无法从会话回放重建，并可能耗尽进程或 worker 内存；只有外层 `run_code` 输出受 worker 可配置的硬上限约束。
 - **状态由运行时决定**：默认后端每次重新开始；REPL 后端按存活 Agent 保留内存。Agent 销毁时等待环境释放。重启与执行失败可能清除内存；模型说明会指导重新创建缺失变量。程序与结果仍写入 Session 日志，不序列化运行中的对象。
 
-`defineTool()`、注册表模式投影和系统提示组装会保留 `deferLoading: true`。该标记请求延迟加载工具定义，并不意味着存在 `tool-addition` 记录；提供方执行语义的限制见 [LLM 包](../../../packages/llm/llm/README.zh.md#known-limitations-and-deferred-work)。
+关闭发现时，注册表把工具定义本身的 `deferLoading: true` 标志透传给提供方。开启发现时，注册表暂缓发送尚未激活的定义，激活后再正常声明。路由决定提供方如何接收后续的新增和移除。详见 [LLM 包](../../../packages/llm/llm/README.zh.md#known-limitations-and-deferred-work)。
 
 <a id="dev-note"></a>
 ### 开发备注

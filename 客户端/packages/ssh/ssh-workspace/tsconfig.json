@@ -1,0 +1,51 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../boot/cmdline"
+    },
+    {
+      "path": "../../fs/fs"
+    },
+    {
+      "path": "../fs-ssh"
+    },
+    {
+      "path": "../../lsp/lsp"
+    },
+    {
+      "path": "../../lsp/lsp-stdio"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../ssh"
+    },
+    {
+      "path": "../../subprocess/subprocess"
+    },
+    {
+      "path": "../subprocess-ssh"
+    },
+    {
+      "path": "../../util/brand"
+    }
+  ]
+}

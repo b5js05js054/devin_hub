@@ -2653,6 +2653,7 @@ def main():
 
     p = sub.add_parser('list')
     p.set_defaults(fn=cmd_list)
+    sub.add_parser('panel', help='输出协作面板的只读任务快照（--board 和 --json）')
     p = sub.add_parser('show'); p.add_argument('id'); p.set_defaults(fn=cmd_show)
     p = sub.add_parser('claim'); p.add_argument('id'); p.add_argument('owner', nargs='?'); add_attempt_arg(p); add_write_args(p); p.set_defaults(fn=cmd_claim)
     p = sub.add_parser('claim_idle', help='#20 空闲续领原子认领（v2.9 T3/T39-①）：单锁内「无 running 判定+认领」——'
@@ -2730,6 +2731,21 @@ def main():
                 a.fn(a)
             return
         path = a.board or default_board()
+        if a.cmd == 'panel':
+            if not a.board or not json_mode:
+                ap.error('panel requires --board and --json')
+            if not (os.path.isfile(path) or os.path.isfile(events_path(path))):
+                raise BoardError('missing')
+            state = load(path, repair=False)
+            tasks = state['tasks']
+            rows = []
+            for tid in sorted(tasks, key=lambda key: int(key[1:]))[:256]:
+                task = tasks[tid]
+                rows.append({'id': tid, 'title': task['title'][:256], 'status': task['status'][:64],
+                             'owner': str(task.get('owner') or '')[:128]})
+            print(json.dumps({'ok': True, 'cmd': 'panel', 'revision': state.get('revision', 0),
+                              'data': {'tasks': rows, 'total': len(tasks)}}, ensure_ascii=False))
+            return
         if a.cmd == 'budget' and not getattr(a, 'reset', False):
             # ── T38-1 降锁（v2.9 M1/T3）：只读盘点不持 board.lock 独占写锁 ──
             # budget 是机器高频消费面（lib summonBudgetHint 每次派工逐任务盘点），此前与全部

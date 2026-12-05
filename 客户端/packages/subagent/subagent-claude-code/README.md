@@ -74,6 +74,8 @@ The bundle inserts `tool-subagent-claude-code` as a Host row, so `subagent_claud
 
 The tool returns a child id after accepting the task and sends its result to the parent Agent on completion. Each external activation executes once and accepts no follow-up input or resume.
 
+Host callers can inspect `ctx.subagents.getCapabilities(providerName)`: this provider declares `execution: 'one-shot'` and `interactiveApproval`, `resume`, `structuredEvents`, and `workspaceDiff` as `false`. These describe host-visible capabilities, not private SDK events or filesystem access. Host-only `requiredCapabilities` values must match this matrix; the shared activation service and direct provider `start()` reject mismatches with `SubagentError` code `UNSUPPORTED_CAPABILITY` before SDK startup. The model tool schema has no capability selector.
+
 ### What you get
 
 The completion notice contains the final Claude Code answer, or the stop reason and optional safe diagnostic. The parent Session also retains the external task identity and complete terminal result independently of the notice; no local child Session is created. Product reasoning, tool activity, raw stderr, and workspace diffs do not enter the parent Session.

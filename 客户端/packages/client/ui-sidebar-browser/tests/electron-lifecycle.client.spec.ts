@@ -15,6 +15,18 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+it('invalidates displayed evidence when the native guest starts another top-level document', async () => {
+  const h = fixture()
+  h.frame.loadUrl(target)
+  h.mount()
+  const guest = await h.guest()
+  const before = h.frame.getSnapshot().documentRevision ?? 0
+  guest.emit('did-start-navigation', { isMainFrame: false })
+  expect(h.frame.getSnapshot().documentRevision ?? 0).toBe(before)
+  guest.emit('did-start-navigation', { isMainFrame: true })
+  expect(h.frame.getSnapshot().documentRevision).toBe(before + 1)
+})
+
 it('waits for a mounted container and observes native history, titles and new-tab requests', async () => {
   const h = fixture()
   h.frame.goBack()
@@ -120,14 +132,18 @@ it('recreates the guest after physical remount or crash without resolving Worksp
   expect(h.workspace).toHaveBeenCalledOnce()
   second.emit('dom-ready')
   expect(second.loadURL).toHaveBeenCalledWith(target.url)
+  const beforeCrash = h.frame.getSnapshot().documentRevision ?? 0
   second.emit('render-process-gone')
+  expect(h.frame.getSnapshot().documentRevision).toBe(beforeCrash + 1)
   expect(h.frame.getSnapshot().error).toBeDefined()
   h.frame.reload()
   const third = await h.guest()
   third.emit('dom-ready')
   expect(third.loadURL).toHaveBeenCalledWith(target.url)
   expect(h.frame.getSnapshot().error).toBeUndefined()
+  const beforeClose = h.frame.getSnapshot().documentRevision ?? 0
   third.emit('destroyed')
+  expect(h.frame.getSnapshot().documentRevision).toBe(beforeClose + 1)
   expect(h.frame.getSnapshot().error).toBeDefined()
 })
 

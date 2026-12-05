@@ -99,6 +99,7 @@ function mount(
   const props = {
     sessionId: SESSION,
     useTabInfo: () => info,
+    useRemoteAccess: () => true,
     useSessions: <T,>(select: (value: SessionListState) => T): T => select(sessionState),
     useWorkspaces: <T,>(select: (value: WorkspaceSnapshot) => T): T => select(workspaces),
     onDelete: vi.fn(async () => 'deleted' as const),
@@ -162,6 +163,18 @@ function boundTo(id: ScheduleId): TaskTabBindings {
 }
 
 describe.each([['English', en], ['Chinese', zh]] as const)('task tab body in %s', (_name, dictionary) => {
+  it('hides a retained task after catalog access is denied', () => {
+    mount({}, { sessionId: SESSION, id: at.id }, dictionary, sessions, { useRemoteAccess: () => false })
+    expect(screen.getByText(dictionary['recovery.denied'])).toBeDefined()
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
+  it('rejects a deep link whose task id belongs to a different original Session', () => {
+    mount({}, { sessionId: 'different-origin' as SessionId, id: at.id }, dictionary)
+    expect(screen.queryByRole('complementary', { name: dictionary['detail.label'] })).toBeNull()
+    expect(screen.getByText(dictionary['detail.missing'])).toBeDefined()
+  })
+
   it('renders the named task rule and its actions without a close control or the hosting Session link', () => {
     const h = mount({}, { sessionId: SESSION, id: at.id }, dictionary)
     const detail = screen.getByRole('complementary', { name: dictionary['detail.label'] })
@@ -518,6 +531,7 @@ describe('task tab chip', () => {
   it('names the shown task from its stored title and without a row from the detail label', () => {
     const named = { ...at, title: 'Metrics review' }
     const props = {
+      useRemoteAccess: () => true,
       useTabInfo: () => tabInfo({ sessionId: SESSION, id: at.id }),
       useCatalog: <T,>(select: (value: CatalogSnapshot<ScheduleCatalogEntry>) => T): T =>
         select({ records: [named], status: 'ready', deleting: [], settled: true, readRequest: 0, readSettled: 0 }),
@@ -525,6 +539,10 @@ describe('task tab chip', () => {
     } as ScheduleTaskTabTitleProps
     const view = render(<ScheduleTaskTabTitle {...props} />)
     expect(view.container.textContent).toBe('Metrics review')
+    view.rerender(<ScheduleTaskTabTitle {...props} useRemoteAccess={() => false} />)
+    expect(view.container.textContent).toBe(en['detail.label'])
+    view.rerender(<ScheduleTaskTabTitle {...props} useTabInfo={() => tabInfo({ sessionId: 'wrong-origin', id: at.id })} />)
+    expect(view.container.textContent).toBe(en['detail.label'])
     const missing = { ...props, useCatalog: <T,>(select: (value: CatalogSnapshot<ScheduleCatalogEntry>) => T): T =>
       select({ records: [], status: 'ready', deleting: [], settled: true, readRequest: 0, readSettled: 0 }) }
     view.rerender(<ScheduleTaskTabTitle {...missing} />)
@@ -534,6 +552,7 @@ describe('task tab chip', () => {
   it('names a restored tab from the binding its last navigation wrote', () => {
     const props = {
       sessionId: SESSION,
+      useRemoteAccess: () => true,
       useTabInfo: () => tabInfo(undefined, 0),
       useCatalog: <T,>(select: (value: CatalogSnapshot<ScheduleCatalogEntry>) => T): T =>
         select({ records: [at], status: 'ready', deleting: [], settled: true, readRequest: 0, readSettled: 0 }),

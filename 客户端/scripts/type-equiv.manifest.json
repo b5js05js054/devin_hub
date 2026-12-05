@@ -1583,6 +1583,11 @@
     },
     {
       "doc": "docs/subsystems/subagent.md",
+      "symbol": "ResolvedSubagentCapabilities",
+      "source": "packages/subagent/subagent/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/subagent.md",
       "symbol": "SubagentStartRequest",
       "source": "packages/subagent/subagent/src/types.ts"
     },

@@ -75,8 +75,39 @@ export type WorkspaceFileDiff =
   /** A side larger than the plugin's `maxFileBytes`; no lines are served. */
   | { kind: 'oversized'; path: string; display: string }
 
+/** A changed path at a completed turn. Only a continuous sequence of observed file-tool writes has both versions. */
+export interface CheckpointFile {
+  readonly path: string
+  readonly beforeVersion?: string
+  readonly afterVersion?: string
+  readonly writer?: SessionId
+}
+
+/** The latest change announcement for one turn, ordered by the Session log. */
+export interface TurnCheckpoint {
+  readonly seq: number
+  readonly time: number
+  readonly turn: number
+  readonly total: number
+  readonly files: readonly CheckpointFile[]
+}
+
 /** Serves the summaries and file comparisons the recorder keeps for live Sessions. */
 export interface WorkspaceChanges {
+  /** List retained turn checkpoints.
+   * @param sessionId - originating root Session.
+   * @returns latest record per turn in ascending sequence order.
+   */
+  checkpoints?(sessionId: SessionId): readonly TurnCheckpoint[]
+  /** Read one captured file preserving the byte order mark, line endings and final newline.
+   * @param sessionId - originating root Session.
+   * @param seq - checkpoint announcement.
+   * @param index - file in the summary.
+   * @param signal - caller cancellation.
+   * @param side - original or final observed content. Defaults to the original.
+   * @returns exact UTF-8 text, or undefined when the entry cannot be restored.
+   */
+  checkpointText?(sessionId: SessionId, seq: number, index: number, signal: AbortSignal, side?: 'before' | 'after'): Promise<string | undefined>
   /**
    * The summary announced by one `workspace/changes` event.
    * @param sessionId - the Session that appended the event.

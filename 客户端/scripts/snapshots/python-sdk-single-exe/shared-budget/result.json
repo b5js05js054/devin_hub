@@ -1,0 +1,22 @@
+{
+  "final_response": "",
+  "finish_reason": "error",
+  "stop_code": "SHARED_BUDGET_REQUESTS",
+  "tool_codes": [
+    "SHARED_BUDGET_REQUESTS"
+  ],
+  "model_requests": 1,
+  "events": [
+    "request",
+    "settled",
+    "denied",
+    "denied"
+  ],
+  "account": {
+    "requests": 1,
+    "knownTokens": 6,
+    "unknownRequests": 0,
+    "pendingRequests": 0,
+    "reservedTokens": 0
+  }
+}

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveExampleLaunch } from '@deepseek-ai/dsh-loader-smoke'
-import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
+import { pluginRecordOf, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-tool-jobs'
@@ -28,11 +28,13 @@ const tasks = cards.map((colour, index) => ({
   task: `Read sample-${index + 1}.txt and report its ${colour} card.`,
   readOnly: true,
 }))
+const isolatedReviews = new Map([[0, 'Blue card review.\n'], [2, 'Red card review.\n']])
+const reviewTest = 'node --test --experimental-test-isolation=none --test-reporter=tap review.test.cjs'
 const answers = cards.map((colour, index) => index === 2 ? notice
   : `BEGIN-ANSWER-${index + 1}\nThe sample card is ${colour}.\n${'完整证据：保留原始多行答案，不替换成完成摘要。\n'.repeat(24)}END-ANSWER-${index + 1}`)
 
 type Mode = 'native' | 'ptc'
-interface Scenario { mode: Mode; background?: boolean; maxResultBytes?: number }
+interface Scenario { mode: Mode; background?: boolean; maxResultBytes?: number; isolated?: boolean }
 interface WireMessage {
   role: string
   content: string | readonly { type: string; text?: string }[] | null
@@ -48,8 +50,14 @@ interface WireRequest {
 interface SessionLog { header: SessionHeader; events: SessionEvent[] }
 interface ExecutionField { value: string | null; source: string }
 interface BatchResult {
-  results: { expert: string; ok: boolean; answer?: string; error?: string;
-    execution: { provider: ExecutionField; model: ExecutionField; reasoningEffort: ExecutionField; toolMode: ExecutionField } }[]
+  results: {
+    expert: string
+    ok: boolean
+    answer?: string
+    error?: string
+    diagnostic?: string
+    execution: { provider: ExecutionField; model: ExecutionField; reasoningEffort: ExecutionField; toolMode: ExecutionField }
+  }[]
   delivery: { bytes: number; maxBytes: number; truncated: boolean; spill?: { locator: string; bytes: number; retrievalHint: string } }
 }
 
@@ -71,15 +79,24 @@ function presentedCall(mode: Mode, id: string, name: string, args: object) {
 function childMode(scenario: Scenario, index: number): Mode {
   return index === 3 ? 'native' : scenario.mode
 }
-function parentReply(scenario: Scenario, previous: WireMessage | undefined) {
+function parentReply(scenario: Scenario, messages: readonly WireMessage[]) {
+  const previous = messages.findLast(message => message.role === 'tool')
   if (previous === undefined) return presentedCall(scenario.mode, 'load-skill', 'skill', { name: 'expert-orchestration' })
   if (previous.tool_call_id === 'load-skill') {
     return presentedCall(scenario.mode, 'delegate-batch', 'summon_experts', {
-      experts: tasks, ...(scenario.background === undefined ? {} : { background: scenario.background }),
+      experts: tasks.map((task, index) => scenario.isolated && isolatedReviews.has(index)
+        ? { ...task, task: `${task.task} Write your review to review.txt in your checkout.`, readOnly: false }
+        : task),
+      ...(scenario.background === undefined ? {} : { background: scenario.background }),
     })
   }
   if (previous.tool_call_id === 'delegate-batch') {
     const receipt = /(?:"jobId"\s*:\s*"|专家任务 )([\w-]+)/u.exec(text(previous))
+    if (receipt && scenario.isolated) {
+      const notified = messages.some(message => message.role === 'user' && text(message).includes(`background job ${receipt[1]} `))
+      if (!notified) return { content: 'Waiting for the isolated reviews to finish.' }
+      return presentedCall(scenario.mode, 'collect-batch', 'job_output', { job_id: receipt[1] })
+    }
     if (receipt) return presentedCall(scenario.mode, 'collect-batch', 'job_output', { job_id: receipt[1], wait: true, timeout_ms: 60000 })
   }
   if (scenario.maxResultBytes !== undefined && previous.tool_call_id === 'collect-batch') {
@@ -119,7 +136,7 @@ async function localRelay(scenario: Scenario) {
       let delta: object
       if (index === -1) {
         parent.push(request)
-        delta = parentReply(scenario, previous)
+        delta = parentReply(scenario, request.messages)
       } else {
         children[index]!.push(request)
         if (children[index]!.length === 1) {
@@ -134,7 +151,15 @@ async function localRelay(scenario: Scenario) {
           })])
           departures.push(active.size)
           delta = presentedCall(childMode(scenario, index), `read-card-${index + 1}`, 'read', { file_path: `sample-${index + 1}.txt` })
-        } else if (children[index]!.length === 2) {
+        } else if (scenario.isolated && isolatedReviews.has(index) && previous?.tool_call_id === `read-card-${index + 1}`) {
+          delta = presentedCall(childMode(scenario, index), `write-review-${index + 1}`, 'write', {
+            file_path: 'review.txt', content: isolatedReviews.get(index),
+          })
+        } else if (scenario.isolated && previous?.tool_call_id === `write-review-${index + 1}`) {
+          delta = presentedCall(childMode(scenario, index), `test-review-${index + 1}`, process.platform === 'win32' ? 'pwsh' : 'bash', {
+            description: 'Check the new card review', command: reviewTest,
+          })
+        } else if (previous?.tool_call_id === `read-card-${index + 1}` || previous?.tool_call_id === `test-review-${index + 1}`) {
           delta = { content: answers[index] }
         } else {
           throw new Error(`unexpected additional child ${index + 1} request`)
@@ -179,6 +204,10 @@ async function stageProfile(home: string, scenario: Scenario, relayUrl: string) 
     for (const [name, path] of [['dsh', '../../cli'], ['dsh-tools', '../../../packages/core/tools']] as const) {
       await symlink(fileURLToPath(new URL(path, import.meta.url)), join(packages, name), linkType)
     }
+    if (scenario.isolated) {
+      await symlink(fileURLToPath(new URL('../../../packages/experimental/worktree', import.meta.url)),
+        join(packages, 'dsh-experimental-worktree'), linkType)
+    }
     await symlink(dirname(createRequire(import.meta.url).resolve('js-yaml/package.json')), join(modules, 'js-yaml'), linkType)
     stageDesktopExpertBundle(profile)
   }
@@ -191,6 +220,12 @@ export function apply(ctx) {
   }, { prepend: true })
 }
 `)
+  const isolationRow = scenario.isolated ? [
+    '    - id: isolated-expert-checkouts',
+    '      name: "@deepseek-ai/dsh-experimental-worktree"',
+    '      config: { subagentProviders: [spawn] }',
+    '',
+  ].join('\n') : ''
   await writeFile(join(profile, 'cordis.patch.yml'), `- id: llm-deepseek
   disabled: true
 - id: session-title-llm
@@ -204,7 +239,7 @@ export function apply(ctx) {
 ${scenario.maxResultBytes === undefined ? '' : `- id: dsh-expert-orchestrator\n  config: { expertTools: { maxResultBytes: ${scenario.maxResultBytes} } }\n`}- id: agent-default-model
   config: { provider: relay, model: ${model}, reasoningEffort: ${effort} }
 - insert:
-    - id: subagent-model-selection-settings
+${isolationRow}    - id: subagent-model-selection-settings
       name: '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
     - id: agent-preset-registry
       name: '@deepseek-ai/dsh-agent-preset-registry'
@@ -221,7 +256,7 @@ ${scenario.maxResultBytes === undefined ? '' : `- id: dsh-expert-orchestrator\n 
   const experts = join(home, 'experts')
   await mkdir(experts)
   await Promise.all(tasks.slice(1, 3).map(task => writeFile(join(experts, task.expert + '.md'),
-    `---\nname: ${task.expert}\ntitle: Sample card reader\n---\nRead the assigned sample only. Return the complete evidence. Do not delegate.\n`)))
+    `---\nname: ${task.expert}\ntitle: Sample card reader\n---\nRead the assigned sample. Return the complete evidence. Do not delegate.\n`)))
   const imported = join(home, '..', '.claude', 'agents')
   await mkdir(imported, { recursive: true })
   await writeFile(join(imported, tasks[3]!.expert + '.md'),
@@ -253,6 +288,13 @@ async function launch(scenario: Scenario) {
   const temp = join(root, 'temp')
   await Promise.all([mkdir(cwd), mkdir(temp)])
   await Promise.all(cards.map((colour, index) => writeFile(join(cwd, `sample-${index + 1}.txt`), `Sample card ${index + 1}: ${colour}.\n`)))
+  if (scenario.isolated) {
+    await execa('git', ['init', '--quiet'], { cwd })
+    await writeFile(join(cwd, 'review.test.cjs'), "require('node:assert/strict').match(require('node:fs').readFileSync('review.txt', 'utf8'), /^Blue card review/);\n")
+    await execa('git', ['add', '--', 'review.test.cjs', ...tasks.map((_, index) => `sample-${index + 1}.txt`)], { cwd })
+    await execa('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'Sample cards'], { cwd })
+  }
   const runtime = await stageProfile(home, scenario, relay.url)
   const env: NodeJS.ProcessEnv = {}
   for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT', 'SystemDrive', 'ProgramFiles', 'ProgramFiles(x86)', 'LANG']) {
@@ -262,7 +304,7 @@ async function launch(scenario: Scenario) {
     srcBin: fileURLToPath(new URL('../../cli/src/bin.ts', import.meta.url)), sourceImport: 'tsx/esm',
     tsconfigPath: fileURLToPath(new URL('../../../tsconfig.json', import.meta.url)),
     ...(runtime && { mode: 'lib', libBin: join(runtime, 'node_modules/@deepseek-ai/dsh/lib/bin.js') }),
-    configArgs: ['--profile', 'headless', prompt],
+    configArgs: ['--profile', 'headless', scenario.isolated ? 'Collect four independent expert reviews. Have the blue and red reviewers save review.txt in their isolated checkouts.' : prompt],
     env: { ...env, DSH_HOME: home, DSH_AGENTS_HOME: join(root, '.agents'), CLAUDE_CONFIG_DIR: join(root, '.claude'),
       HOME: root, USERPROFILE: root, APPDATA: join(root, 'AppData/Roaming'), LOCALAPPDATA: join(root, 'AppData/Local'),
       TEMP: temp, TMP: temp, TMPDIR: temp, DSH_TELEMETRY_DISABLED: '1', DSH_EXPERT_ORIGIN_CHAIN: '0' },
@@ -275,7 +317,7 @@ async function launch(scenario: Scenario) {
   expect(relay.failures, diagnostics).toEqual([])
   expect([...relay.arrivals].sort(), diagnostics).toEqual([0, 1, 2, 3])
   expect(relay.departures, 'all four initial requests were pending before the first response').toEqual([4, 4, 4, 4])
-  expect(relay.children.map(child => child.length), diagnostics).toEqual([2, 2, 2, 2])
+  expect(relay.children.map(child => child.length), diagnostics).toEqual(scenario.isolated ? [4, 2, 4, 2] : [2, 2, 2, 2])
   const { parent, children } = await readSessions(home)
   for (const request of relay.parent) {
     expect(request.model).toBe(model)
@@ -357,12 +399,56 @@ async function launch(scenario: Scenario) {
   expect(batch.results[2]!.error).toContain('已中断')
   expect(last.isError).toBe(false)
   expect(visible).toBe(text(last))
-  return { parent, children, relay, receipts, last, visible, batch }
+  return { parent, children, relay, receipts, last, visible, batch, cwd }
 }
 
 it('overlaps four real read-only experts and retains successful answers alongside one safety interruption', async () => {
   const { parent } = await launch({ mode: 'native' })
   expect(parent.events.filter(event => event.type === 'job/registered')).toHaveLength(0)
+}, testDeadline)
+
+it('returns both isolated reviews of the same file, including the interrupted expert’s work', async () => {
+  const { batch, children, cwd, parent } = await launch({ mode: 'native', background: true, isolated: true })
+  const settled = parent.events.find(event => event.type === 'job/settled')!
+  expect(settled.data.status).toBe('completed')
+  const collections = parent.events.filter(event => event.type === 'tool/call').filter(event => event.data.name === 'job_output')
+  expect(collections).toHaveLength(1)
+  expect(collections[0]!.seq).toBeGreaterThan(settled.seq)
+  expect(collections[0]!.data.arguments).toBe(JSON.stringify({ job_id: settled.data.jobId }))
+  await expect(readFile(join(cwd, 'review.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+  const paths = new Set<string>()
+  for (const [index, child] of children.entries()) {
+    const record = child.events.map(pluginRecordOf).findLast(row => row?.type === 'plugin:worktree/isolation')
+    const review = isolatedReviews.get(index)
+    expect(record?.data).toMatchObject({ owner: child.header.id, status: review === undefined ? 'removed' : 'retained' })
+    const { branch, path } = record!.data as { branch: string; path: string }
+    if (review !== undefined) {
+      expect(await readFile(join(path, 'review.txt'), 'utf8')).toBe(review)
+      const diagnostic = batch.results[index]!.diagnostic!
+      const reference = /^Worktree review: (.+)$/mu.exec(diagnostic)?.[1]
+      expect(reference, 'the caller can open the review from its collected receipt').toBeDefined()
+      const { locator, bytes, retrievalHint } = JSON.parse(reference!) as NonNullable<BatchResult['delivery']['spill']>
+      expect(retrievalHint).toContain('read')
+      const content = await readFile(locator, 'utf8')
+      expect(Buffer.byteLength(content)).toBe(bytes)
+      const testReply = child.events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === `test-review-${index + 1}`)
+      const output = testReply?.type === 'tool/result' ? text(testReply.data.message) : ''
+      expect(output, 'the controlled Node test runner executed the card assertion').toMatch(index === 0 ? /# pass 1/u : /# fail 1/u)
+      const report = JSON.parse(content) as { changes: { files: { patch: string }[] } }
+      expect(report.changes.files[0]?.patch).toContain('+' + review.trimEnd())
+      expect(report, output).toMatchObject({
+        owner: child.header.id, checkout: { status: 'retained', branch, path },
+        changes: { files: [{ path: 'review.txt', kind: 'untracked' }] },
+        tests: { status: 'recorded', runs: [{ command: reviewTest, status: index === 0 ? 'passed' : 'failed', exitCode: index === 0 ? 0 : 1 }] },
+      })
+      expect(content).not.toContain(isolatedReviews.get(index === 0 ? 2 : 0)!.trimEnd())
+      expect(diagnostic).not.toContain(review.trimEnd())
+    }
+    paths.add(path)
+    expect(batch.results[index]?.diagnostic).toContain(path)
+    expect(batch.results[index]?.diagnostic).toContain(branch)
+  }
+  expect(paths.size).toBe(4)
 }, testDeadline)
 
 it('collects all four native background expert outcomes through the returned job id', async () => {

@@ -44,6 +44,10 @@ Client plugins can open a tab through `ctx.sidebarRight.openTab('browser', { par
 
 The `browser.new` command opens a separate Browser page in the focused dock pane, replacing a guide and retaining existing content pages. From the conversation or a floating content page, it uses the active dock pane. Desktop defaults to Cmd+T on macOS and Ctrl+T on Windows; Windows and macOS Web use the [shortcut service’s platform defaults](../shortcuts/README.md); Linux Web leaves the command unbound. The guide button uses a blue globe and displays the effective shortcut inline without a duplicate tooltip.
 
+For a page you develop at localhost, 127.0.0.1 or [::1], open **Local development debugging** and confirm the selected page. Refresh the card after interacting with the page. Capture a visible area only when its contents can be shown. The card stays in this tab’s memory. Closing the panel, leaving the tab, navigating or detaching clears the attachment.
+
+The card labels each protocol capability. Desktop retains the latest 64 event classifications and one JPEG of a viewport region up to 640 × 400 CSS pixels. Its caption identifies the last event when capture began. Network rows show status, resource type and same-origin classification. Console rows show level and argument count. Errors show type and line. Performance samples contain at most four metrics. Set one generated-line breakpoint in a numbered same-origin script, pause, resume and refresh to inspect its position. Valid inline v3 maps provide numbered original files and one-based coordinates. External maps are marked unloaded. The Web iframe lists its available capabilities in the same panel.
+
 The toolbar provides Back, Forward, Reload, Go, and Open in system browser. Web also offers a per-tab sandbox toggle; disabling it is temporary and displays an amber warning with neutral text. Desktop shows the observed page title. After a restart, Browser shows the saved title and URL; Restore or Reload opens that address only when requested.
 
 -----

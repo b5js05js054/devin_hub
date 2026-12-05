@@ -56,6 +56,8 @@ import { createSessionScheduleSource, type SessionScheduleSourceFactory } from '
 import { TaskTabBindings } from './task-tab-bindings.ts'
 import { TaskManagerPage, type TaskManagerInjected } from './TaskManagerPage.tsx'
 import type { TaskDetailInjected } from './TaskDetail.tsx'
+import { IconClockOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ActivityRecovery } from './ActivityRecovery.tsx'
 import { TaskManagerIcon } from './TaskManagerIcon.tsx'
 import { sessionLinkState } from './session-link.ts'
 import { en, NS, zh, type ScheduleCatalogKey } from './locales.ts'
@@ -165,6 +167,25 @@ export function apply(ctx: ClientContext): void {
     locale: MANAGER_NS,
     inject: (): ScheduleTaskCatalogInjected & ScheduleTaskBindingInjected => ({ hooks: detail.hooks, taskBindings }),
   }, ScheduleTaskTabTitle))
+  const recoveryId = '@deepseek-ai/dsh-client-ui-schedule/recovery'
+  const recoveryTitle = () => t('recovery.title')
+  ctx.effect(() => ctx.sidebarRightTabs.register({
+    id: recoveryId, kind: 'activityRecovery', priority: 'builtin', title: recoveryTitle,
+    guide: [{ id: 'activity-recovery', order: 30, title: recoveryTitle, icon: IconClockOutlineRegular }],
+  }), 'ui-schedule: recovery tab type')
+  ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+    name: 'sidebar.right.pane.tab', key: recoveryId, locale: MANAGER_NS,
+    children: { 'activity.recovery.section': { kind: 'keyed', scope: 'session' } },
+    inject: sessionId => {
+      const isCurrentSession = () => ctx.sidebarRight.mounted.getSnapshot() === sessionId
+      return {
+        hooks: manager.hooks, onRetry: manager.onRetry, isCurrentSession,
+        openReminder: (id: ScheduleId) => {
+          if (isCurrentSession()) ctx.sidebarRight.openTab(SCHEDULE_TASK_KIND, { params: { sessionId, id } })
+        },
+      }
+    },
+  }, ActivityRecovery))
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
     key: PANEL_ID,

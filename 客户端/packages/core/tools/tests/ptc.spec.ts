@@ -172,6 +172,43 @@ it('logs detached frozen nested metadata without changing the binding value or l
   }
 })
 
+it('binds a selected tool only in the next PTC program and expires the binding on revocation', async () => {
+  const { ctx, runtime } = await setup()
+  try {
+    const { agent, scope } = await mintAgentScope(ctx)
+    scope.ctx.tools.presentAs('ptc', true)
+    ctx.tools.register(defineTool({
+      name: 'read_label', description: 'Read a public label.', parameters: {}, deferLoading: true,
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async () => 'violet',
+    }))
+    const names: string[][] = []
+    const observed: unknown[] = []
+    runtime.behavior = async (request) => {
+      const bindings = request.bindings[0]!.functions
+      names.push(Object.keys(bindings).sort())
+      if (request.program === 'select') await bindings.tool_discovery!({ action: 'activate', query: 'read_label' })
+      if (request.program === 'read and revoke') {
+        observed.push(await bindings.read_label!({}))
+        await bindings.tool_discovery!({ action: 'revoke', query: 'read_label' })
+        await expect(bindings.read_label!({})).rejects.toThrow('unknown tool')
+      }
+      return { logs: [] }
+    }
+    const assemble = () => ctx.systemPrompt.assemble({ scope: agent })
+    expect((await assemble()).sections.find(section => section.name === 'tools:sdk')?.text).not.toContain('read_label')
+    expect((await runCode(ctx, 'select', { agent })).isError).toBe(false)
+    expect((await assemble()).sections.find(section => section.name === 'tools:sdk')?.text).toContain('read_label')
+    expect((await ctx.tools.execute({ agent, name: 'read_label', arguments: {}, callId: ToolCallId('direct'), signal: testToolSignal })).isError).toBe(true)
+    expect((await runCode(ctx, 'read and revoke', { agent })).isError).toBe(false)
+    expect((await runCode(ctx, 'inspect', { agent })).isError).toBe(false)
+    expect(observed).toEqual(['violet'])
+    expect(names).toEqual([['tool_discovery'], ['read_label', 'tool_discovery'], ['tool_discovery']])
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
 describe('mode-aware wire contribution', () => {
   it('rejects an unsupported presentation mode in configuration', () => {
     expect(() => ToolRuntime.Config({ mode: 'both' } as never)).toThrow()

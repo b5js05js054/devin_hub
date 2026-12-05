@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-A deployment can enable one browser-use provider at a time. Loading another provider fails with the registered provider name. Each provider supplies its own tools and owns browser sessions. This package adds no model-visible tools or browser operations.
+A deployment can enable one browser-use provider at a time. Loading another provider fails with the registered provider name. Each provider supplies its own tools and owns browser sessions. Desktop sidebar users can also attach a local page debugger. The registration service and debugger add no model-visible tools.
 
 ## Table of Contents
 
@@ -33,6 +33,8 @@ Mount the service once beside the chosen provider in a Cordis composition:
 
 The service has no configuration. Provider plugins inject `browserUse` and call `ctx.browserUse.register(BrowserUseProviderName(name))`; the brand is exported from `@deepseek-ai/dsh-browser-use/brand`. The returned effect disposer releases that registration.
 
+Desktop also constructs one `LocalTabDebugger` per leased sidebar guest. It requires a matching document URL, a user ownership confirmation and a loopback HTTP(S) origin. Each command rechecks the grant and guest. Main-frame navigation, debugger loss and release invalidate the grant. See the [sidebar controls](../../client/ui-sidebar-browser/README.md#use-this-package).
+
 Providers stop admitting tool calls, close their resources, and await owned work before releasing the registration. `ctx.browserUse.providerName` reports the registered name until release.
 
 -----
@@ -43,7 +45,7 @@ Providers stop admitting tool calls, close their resources, and await owned work
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-One private name owns the slot. Cordis effects remove contributions when their plugin unloads; a repeated disposer cannot remove a later registration. The [source](src/index.ts) contains no browser object, operation interface, resource lifecycle, or provider selector.
+One private name owns the slot. Cordis effects remove contributions when their plugin unloads; a repeated disposer cannot remove a later registration. The [registry](src/index.ts) owns provider registration. Each [debugger](src/local-debug.ts) owns its guest attachment, bounded evidence and breakpoint.
 
 </details>
 

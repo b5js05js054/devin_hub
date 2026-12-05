@@ -56,9 +56,27 @@ kind: "package-reference"
 
 容量耗尽时，新建或冷恢复以 `ACTIVATION_LIMIT_REACHED` 拒绝（浏览器消息返回 `subagent/delivery-unavailable`）：等待子代理完成，或继续使用现有代理。接纳不会排队，避免等待后代的父代理又等待自己占用的名额。名额仅存在于当前进程，不限制累计 Session 历史或 token 用量。
 
+### 共享模型预算
+
+在宿主的 `dsh-subagent` 配置行设置一个或多个 `sharedBudget` 上限，即可按根 Agent 及其本地后代合计用量。省略配置或使用空配置时，模型调用不计入预算。每个上限取非负安全整数。设为零时立即拒绝消耗对应资源的操作。
+
+```yaml
+sharedBudget:
+  maxRequests: 12
+  maxConcurrentRequests: 2
+  maxTokens: 600000
+  maxElapsedMs: 300000
+```
+
+本地子任务在发布前预留首次模型调用。后续调用（含重试）共享请求次数和并发名额。设置 token 上限时，路由必须声明输入与输出的合计上下文窗口。准入时预留整个窗口，派发时按实际绑定的路由再检查一次。结算按适配器的精确 `totalTokens` 扣减，归还未使用的预留。因此，短提示也可能因额度不足而被拒绝。外部子代理提供方的执行超出宿主计量范围，启用共享预算时其启动请求会被拒绝。归属于 Agent 的辅助模型调用共享请求数和并发上限。若启用 token 或时间上限，而 Agent 无法保证辅助调用的上下文窗口或取消行为，该调用也会被拒绝。
+
+`maxElapsedMs` 从树中首次受预算约束的操作起计算实际经过时间，包含离线时长，最大值为 2,147,483,647 毫秒。到期后会取消正在运行的轮次及尚未完成的子任务启动。根会话的 `subagent/budget` 记录和 `subagentBudget` 投影提供已接纳请求数、模型调用中的预留、已知 token 总量、用量未知的请求数及最近一次拒绝或到期原因。子任务启动时的预留只在进程内有效。派发前写入检查点失败会归还全部预留。提供方用量不完整时记为 `totalTokens: null`。重开时，已持久化但尚未结算的请求转为用量未知，并释放原进程占用的容量。只要仍有用量未知的请求，后续受 token 上限约束的调用就会被拒绝。续聊子级前须先恢复根会话。不识别该必需事件的旧版读取器会拒绝重开已计入预算的日志。
+
 ### 本地与外部子级
 
 `startActivation({ provider, label, request, signal, delivery })` 返回 `{ childId, messageId?, result, dispose }`。提供 `childId` 会选择本地后端，并保证返回 `messageId`。本地子级接受后续消息并支持冷恢复；外部子级只暴露一次执行，拒绝继续输入。`request.agentOptions` 覆盖后端支持的子级模型设置。`delivery: 'parent'` 提供面向模型的完成通知；`delivery: 'caller'` 让工作流等待结果，不发送父级通知，也不附加初始返回指导。本地父级投递需要持久化，调用方投递可以使用临时本地会话；冷恢复需要持久化与 Session 查询服务。
+
+宿主调用方可以在选择后端前读取 `ctx.subagents.getCapabilities(provider)`，并在启动子级时通过 `request.requiredCapabilities` 校验所选后端。参见[子代理能力声明](../../../docs/subsystems/subagent.zh.md)。
 
 ### 子级 preset
 
@@ -74,7 +92,7 @@ agent 编写的后续消息携带 `agent-message` relay 来源，标明实际发
 
 ### 宿主结果终结处理
 
-宿主可以注册 parent 作用域的 `subagent/result` waterfall，在子级资源已释放、结果 promise 与父级结算通知发布前终结结果。listener 接收 `{ provider, id, parent, session }`；`session` 是已关闭的本地 Session，外部子级则为 `undefined`。添加宿主诊断前必须 `await next()`。没有 listener 时捕获的结果保持不变。listener 抛错时保留输出，`stopReason` 改为 `error`，追加终结处理诊断，且 activation 释放会拒绝，不隐藏失败。
+宿主可以注册 parent 作用域的 `subagent/result` waterfall，在子级资源已释放、结果 promise 与父级结算通知发布前终结结果。listener 接收 `{ provider, id, parent, session }`；`session` 是已关闭的本地 Session，外部子级则为 `undefined`。添加宿主诊断前必须 `await next()`。订阅 `subagent/end` 可读取已结算 activation 的可选 `diagnostic` 字段及子级的 `lastAssistantMessage`。listener 抛错时保留输出，`stopReason` 改为 `error`，追加终结处理诊断，且 activation 释放会拒绝，不隐藏失败。
 
 ### 失败与恢复
 
@@ -104,6 +122,7 @@ agent 编写的后续消息携带 `agent-message` relay 来源，标明实际发
 | [`src/index.ts`](src/index.ts) | 服务入口：提供方注册表、启动与继续 API、生命周期事件 |
 | [`src/manager.ts`](src/manager.ts) | 统一管理启动、消息准入、冷恢复、父子所有权、结算与释放 |
 | [`src/activation.ts`](src/activation.ts) | 执行期记录、容量槽、子级锁与本地输出捕获 |
+| [`src/shared-budget.ts`](src/shared-budget.ts) | 模型请求准入、精确用量结算、到期取消及根会话预算投影 |
 | [`src/continuation-messages.ts`](src/continuation-messages.ts) | 相邻 Agent 消息、返回指引与结算通知 |
 | [`src/internal.ts`](src/internal.ts) | 内部宿主适配器、相邻 Agent 工具标记与共享委派选择导出 |
 | [`src/model-selection.ts`](src/model-selection.ts) | 精确路由白名单、选项合并与实时路由预检 |

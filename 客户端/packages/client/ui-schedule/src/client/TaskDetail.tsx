@@ -245,12 +245,14 @@ export interface TaskDetailController {
  * @param injected - detail actions, localized copy, and framework readers.
  * @param catalog - the owner's authoritative task catalog snapshot.
  * @param taskId - task the owner selected, or undefined when it selected none.
+ * @param originalSession - the required origin of a linked task, when supplied by its owning tab.
  * @returns the shown task and catalog row, its element id, its confirmation, and the detail props.
  */
 export function useTaskDetail(
   injected: TaskDetailInjected & PropsLocale<'schedule.manager'> & Pick<PropsRuntime<'main'>, 'useSessions' | 'useWorkspaces'>,
   catalog: CatalogSnapshot<ScheduleCatalogEntry>,
   taskId: ScheduleId | undefined,
+  originalSession?: SessionId,
 ): TaskDetailController {
   const [draft, setDraft] = useState<ScheduleCatalogEntry | null>(null)
   const [tab, setTab] = useState<TaskDetailTab>('rule')
@@ -260,9 +262,11 @@ export function useTaskDetail(
     setDraft(null)
     setTab('rule')
     setConfirmId(null)
-  }, [taskId])
-  const record = taskId === undefined ? undefined : catalog.records.find(item => item.id === taskId)
-  const task = record ?? (draft !== null && draft.id === taskId ? draft : undefined)
+  }, [taskId, originalSession])
+  const matches = (item: ScheduleCatalogEntry) => item.id === taskId
+    && (originalSession === undefined || item.sessionId === originalSession)
+  const record = taskId === undefined ? undefined : catalog.records.find(matches)
+  const task = record ?? (draft !== null && matches(draft) ? draft : undefined)
   return {
     record, task, id, confirmId, setConfirmId, setTab,
     props: {

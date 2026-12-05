@@ -59,13 +59,17 @@ export type ScheduleTaskTabProps = PropsRuntime<'sidebar.right.pane.tab'>
  * @returns the task's detail, or its centered loading, query-failure, or missing-task state.
  */
 export function ScheduleTaskTab(props: ScheduleTaskTabProps): ReactNode {
+  return props.useRemoteAccess('schedule/catalog') ? <VisibleTask {...props} /> : <p>{props.t('recovery.denied')}</p>
+}
+
+function VisibleTask(props: ScheduleTaskTabProps): ReactNode {
   const {
     sessionId, useTabInfo, useCatalog, onRetry, taskBindings, t,
   } = props
   const { tab } = useTabInfo()
   const { navigated, navigation, recovered, params } = useTaskTabTarget(sessionId, tab, taskBindings)
   const catalog = useCatalog(snapshot => snapshot)
-  const detail = useTaskDetail(props, catalog, params?.id)
+  const detail = useTaskDetail(props, catalog, params?.id, params?.sessionId)
   const { task, record: catalogRecord } = detail
   // A restored tab can appear with a task whose creation the last successful read
   // has not seen yet, so the retained records state that this tab's task is gone

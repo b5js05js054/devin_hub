@@ -17,6 +17,8 @@
     "src/file-references.ts",
     "src/history.ts",
     "src/list.ts",
+    "src/workspace-insights.ts",
+    "src/message-search.ts",
     "src/media-references.ts",
     "src/model-selection-projection.ts",
     "src/archived-session-gate.ts",
@@ -68,6 +70,8 @@
     {
       "path": "../../llm/llm"
     },
+    { "path": "../../llm/token-meter" },
+    { "path": "../../session-query/session-query-sqlite" },
     {
       "path": "../../util/deque"
     },

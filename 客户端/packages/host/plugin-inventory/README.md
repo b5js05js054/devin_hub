@@ -27,6 +27,14 @@ Clients can call `pluginInventory/list` to display the host’s current plugins 
 
 Call `pluginInventory/list` when a client or settings page needs to show what is currently composed in the host — which plugins are loaded, enabled, and alive, and what each agent preset would give a session. The Remote is the only entry point: the service is Remote-only and deliberately declares no same-process Cordis `Context` merge.
 
+### Effective configuration
+
+Call `pluginInventory/status(null)` for the deployment, or pass a Session id to read that Session under its normal access policy. The response reports the selected provider and model, reasoning effort and its source, and availability in the current catalog. A pending Session selection takes precedence over the last request and the deployment default. If the live Agent reports a different selection, the response uses it and labels its source `live`. An effort supplied by an adapter follows its current default. When a saved route cannot establish the effort source, the response omits the effort.
+
+Tool names come from the global registry or the live Agent’s scoped registry. The response identifies global tools hidden from that Agent. An inactive Session reports that its tool inventory is unavailable. Plugin rows carry Loader enablement and runtime phase, with the current roster rows for the selected preset. A live Agent may retain an older preset revision. Its `activeModules` come from that specific revision. Reads do not activate Sessions or change permissions.
+
+The status response includes display identifiers and enumerated states. Configuration objects, URLs, credentials, metadata text, disabled expressions and raw diagnostics stay on the Host. Refreshing reads the registries and deployment defaults again.
+
 ### What a snapshot contains
 
 Each row is one non-group Loader entry: its entry id, the exact module specifier, the effective enablement (including disabled ancestor groups), and the current root Fiber phase. `pending` means the entry waits to load, `loading` that it is being read, `active` that it is running, `failed` that its fiber rejected, and `unloading` that it is being torn down; `null` means no live root Fiber exists at all. Structural group rows are skipped.

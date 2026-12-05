@@ -30,6 +30,7 @@ import { foldSubagentDescriptor, snapshotSubagentDescriptor } from './descriptor
 import type { SubagentDescriptorData } from './descriptor.ts'
 import { establishCatalogChild, establishExternalCatalogChild } from './catalog.ts'
 import { SubagentError } from './error.ts'
+import type { SharedBudget } from './shared-budget.ts'
 import { isAdjacentAgentSendMessageTool } from './internal.ts'
 import type { ActivationObserver } from './lifecycle.ts'
 import type {
@@ -162,6 +163,7 @@ export class SubagentManager {
     private readonly ctx: Context,
     private readonly host: SubagentHost,
     private readonly maxActiveSubagents: () => number,
+    private readonly budget?: SharedBudget,
   ) {
     // Ordinary Cordis owner effects unwind in reverse registration order, which
     // cannot express the dynamic child graph. Register the private scope's
@@ -407,32 +409,33 @@ export class SubagentManager {
     // Capture before the first await: a later parent switch belongs to the
     // parent's future, not to this child.
     const delegatedPolicies = captureDelegatedPolicyOverrides(parent)
+    const signal = this.budget?.startupSignal(parent, childId, spec.signal) ?? spec.signal
 
     // An idle continuation-managed parent must not settle while a caller is
     // still creating its child. A turn-scoped delegation does not need this,
     // but the service is also callable outside a turn.
     const releaseHold = this.holdOwnership(parent, childId)
     try {
-      const cwd = await this.resolveDirectory(request, spec.signal)
+      const cwd = await this.resolveDirectory(request, signal)
       const prepared = await this.host.prepareContinuable(spec.provider, {
         sessionId: childId,
         cwd,
         parent,
-        signal: spec.signal,
+        signal,
       })
-      spec.signal.throwIfAborted()
+      signal.throwIfAborted()
       this.assertAdmitting(parent)
 
       const inheritedEventCount = SessionLogOffset(prepared.seed?.length ?? 0)
       const seed = prepared.seed
       let established!: Activation
       const messageId = await this.locks.run(childId, async () => {
-        spec.signal.throwIfAborted()
+        signal.throwIfAborted()
         this.assertAdmitting(parent)
         this.assertChildIdAvailable(childId)
         if (spec.childId !== undefined) {
-          const persisted = await persistence?.stat(childId, { signal: spec.signal })
-          spec.signal.throwIfAborted()
+          const persisted = await persistence?.stat(childId, { signal })
+          signal.throwIfAborted()
           this.assertAdmitting(parent)
           this.assertChildIdAvailable(childId)
           if (persisted !== undefined) {
@@ -454,7 +457,7 @@ export class SubagentManager {
           },
           agentOptions,
           composition: { agentPreset: request.agentPreset },
-          signal: spec.signal,
+          signal,
           delivery: spec.delivery,
           outputSchema: spec.request.outputSchema,
         })
@@ -466,7 +469,7 @@ export class SubagentManager {
           spec.delivery !== 'caller' && isAdjacentAgentSendMessageTool(this.ctx.get('tools')?.get('send_message', child))
             ? withContinuableReturnGuidance(parent.id, request.prompt)
             : request.prompt,
-          { source: { kind: 'user' }, signal: spec.signal, delivery: 'queue' },
+          { source: { kind: 'user' }, signal, delivery: 'queue' },
           parent,
           () => {
             establishCatalogChild(parent.session, childHeader, descriptor)
@@ -635,7 +638,9 @@ export class SubagentManager {
         signal.throwIfAborted()
         this.assertAdmitting(parent)
         const resident = this.resident.get(childId)
-        const activation = resident ?? await this.restoreChild(parent, childId, signal, undefined)
+        const activation = resident ?? await this.restoreChild(
+          parent, childId, this.budget?.startupSignal(parent, childId, signal) ?? signal, undefined,
+        )
         try {
           this.authorizeLineage(parent, childId, activation.parent.id)
           if (activation.parent !== parent) throw new SubagentError('subagent belongs to a different parent activation', 'UNAUTHORIZED')
@@ -789,7 +794,12 @@ export class SubagentManager {
     inputs.signal.throwIfAborted()
     const lineage = this.liveLineage(inputs.parent)
     const pool = this.resident.get(inputs.parent.id)?.pool ?? this.rootPool(inputs.parent)
-    const releaseSlot = pool.reserve(this.maxActiveSubagents())
+    const releaseCapacity = pool.reserve(this.maxActiveSubagents())
+    let releaseBudget: (() => void) | undefined
+    const releaseSlot = (): void => {
+      releaseBudget?.()
+      releaseCapacity()
+    }
     const settled = Promise.withResolvers<void>()
     const controller = new AbortController()
     const materialization: Materialization = {
@@ -798,9 +808,16 @@ export class SubagentManager {
       controller,
     }
     this.materializations.add(materialization)
-    return this.materializeTracked(
-      { ...inputs, signal: AbortSignal.any([inputs.signal, controller.signal]) }, lineage, pool, releaseSlot,
-    ).catch((error: unknown) => {
+    const signal = AbortSignal.any([inputs.signal, controller.signal])
+    const establish = async () => {
+      if (this.budget !== undefined) {
+        const options = inputs.kind === 'local' ? inputs.agentOptions : undefined
+        releaseBudget = await this.budget.reserveChild(inputs.parent, inputs.childId, options, signal)
+      }
+      signal.throwIfAborted()
+      return this.materializeTracked({ ...inputs, signal }, lineage, pool, releaseSlot)
+    }
+    return establish().catch((error: unknown) => {
       releaseSlot()
       if (error instanceof Error && error.name === 'AbortError') this.assertAdmitting(inputs.parent)
       throw error
@@ -1320,8 +1337,9 @@ export class SubagentManager {
       const live = await this.locks.run(childId, async () => {
         const activation = this.resident.get(childId)
         if (activation === undefined) {
-          const restored = await this.restoreChild(parent, childId, options.signal, options.resumeDelivery ?? 'parent')
-          return this.submitMaterialized(restored, content, options, parent)
+          const signal = this.budget?.startupSignal(parent, childId, options.signal) ?? options.signal
+          const restored = await this.restoreChild(parent, childId, signal, options.resumeDelivery ?? 'parent')
+          return this.submitMaterialized(restored, content, { ...options, signal }, parent)
         }
         requireLocalActivation(activation)
         const disposal = activation.closing

@@ -11,6 +11,9 @@ export const BUSY_ENTER_FIELD = 'busyEnter'
 /** Field carrying the owner's default instructions for GUI conversations. */
 export const USER_PROMPT_FIELD = 'userPrompt'
 
+/** Field retaining the prompt replaced by the last confirmed import. */
+export const USER_PROMPT_BACKUP_FIELD = 'userPromptBackup'
+
 /** Busy-Enter behaviors accepted at settings and input boundaries. */
 export const BUSY_ENTER_BEHAVIORS = ['queue', 'steer'] as const
 
@@ -26,12 +29,19 @@ export interface ConversationSettings {
   busyEnter: BusyEnterBehavior
   /** Owner's default instructions. Older sections omit this field. */
   userPrompt?: string
+  /** Previous accepted text, including an empty prompt, until explicitly restored. */
+  userPromptBackup?: {
+    /** Exact text replaced by the import, including whitespace or an empty string. */
+    text: string
+  }
 }
 
 /** Durable conversation schema; also the wire envelope the browser scope validates against. */
 export const ConversationSettingsFields = {
   [BUSY_ENTER_FIELD]: z.union([...BUSY_ENTER_BEHAVIORS]).default(DEFAULT_BUSY_ENTER_BEHAVIOR),
   [USER_PROMPT_FIELD]: z.string().default(''),
+  // An object schema alone defaults to {}; a union preserves omission in older profiles.
+  [USER_PROMPT_BACKUP_FIELD]: z.union([z.object({ text: z.string().required() })]),
 }
 
 /** Schema for shared configuration values. */

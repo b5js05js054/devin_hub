@@ -1,0 +1,36 @@
+- id: inventory
+  name: cordis:inventory
+- id: defaults
+  name: cordis:defaults
+  config:
+    provider: local-engine
+    model: owl-small
+- id: prompts
+  name: cordis:prompts
+- id: tools
+  name: cordis:tools
+- id: notes
+  name: cordis:notes
+  config:
+    apiKey: TEST-ONLY-SECRET-NOTES
+- id: optional-notes
+  name: cordis:extra
+  disabled: true
+- id: private-source
+  name: 'https://notes:TEST-ONLY-SECRET-URL@example.invalid/notes'
+  disabled: true
+- id: projection
+  name: cordis:projection
+- id: presets
+  name: cordis:presets
+  config:
+    default: reviewer
+- id: reviewer
+  name: cordis:preset
+  config:
+    id: reviewer
+    name: TEST-ONLY-SECRET-LABEL
+    plugins:
+      - id: extra-in-preset
+        name: cordis:extra
+        disabled: true

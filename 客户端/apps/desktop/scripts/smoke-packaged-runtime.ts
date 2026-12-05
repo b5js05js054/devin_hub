@@ -1,6 +1,9 @@
 /** Validate the assembled application, including native Office conversion outside ASAR. */
-import { join } from 'node:path'
-import { parseArgs } from 'node:util'
+import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { parseArgs, promisify } from 'node:util'
+import { readPrimaryRuntime, workspaceDependencyPaths } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import { desktopArtifactOutput, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { readDesktopRuntime, verifyDesktopRuntime } from '../src/runtime-tree.ts'
 import { verifyWindowsCode } from './windows-runtime-signature.mjs'
@@ -19,4 +22,11 @@ const executable = windows ? join(application, 'BaiLan.exe') : join(application,
 const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
   resolveDesktopPackageTarget(target))
 if (windows && !values.unsigned) await verifyWindowsCode(application)
+const primaryRuntime = join(resources, 'runtime', 'primary-runtime')
+const { python } = workspaceDependencyPaths(primaryRuntime, await readPrimaryRuntime(primaryRuntime))
+const helper = join(resources, 'runtime', 'prompt-tools', 'read_prompt.py')
+const document = resolve(import.meta.dirname, '../resources/prompt-presets/deepseek.md')
+const { stdout } = await promisify(execFile)(python, ['-I', '-B', helper, document], { encoding: 'buffer', timeout: 10_000, windowsHide: true })
+if (!stdout.equals(await readFile(document))) throw new Error('packaged Desktop prompt preview changed the selected text')
+console.log('packaged Desktop: bundled Python returned the selected Markdown verbatim')
 await smokePreparedRuntime(join(resources, 'app.asar', 'dsh'), executable, join(resources, 'runtime'), descriptor)

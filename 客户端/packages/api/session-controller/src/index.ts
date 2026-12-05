@@ -30,6 +30,8 @@ import { SessionControlController } from './control.ts'
 import { SessionHistoryController } from './history.ts'
 import { SessionFileReferences } from './file-references.ts'
 import { ApiSessionList } from './list.ts'
+import { readWorkspaceMatch } from './message-search.ts'
+import { workspaceUsage } from './workspace-insights.ts'
 import { buildModelCatalog, hasProviderApiKey } from './catalog.ts'
 import { installModelSelectionProjection } from './model-selection-projection.ts'
 import { SessionSkillCatalog } from './skill-catalog.ts'
@@ -60,6 +62,10 @@ import type {
   SessionPromptValue,
   SessionRenameRequest,
   SessionRenameValue,
+  SessionIndexRequest,
+  SessionSearchMatchRequest,
+  SessionUsageRequest,
+  SessionUsageValue,
   SessionSearchRequest,
   SessionSearchValue,
   SessionSelectModelRequest,
@@ -72,6 +78,8 @@ import type {
 } from './types.ts'
 
 export type * from './types.ts'
+export { readWorkspaceMatch, searchWorkspaceMessages } from './message-search.ts'
+export { workspaceUsage } from './workspace-insights.ts'
 export { ApiSessionNotFound } from './agent.ts'
 export { SessionFileReferences } from './file-references.ts'
 export { SessionSkillCatalog } from './skill-catalog.ts'
@@ -291,8 +299,50 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('search')
   async search(request: SessionSearchRequest, signal: AbortSignal): Promise<SessionSearchValue> {
-    const result = await this.listState.search(request.query, signal)
-    return { ...result, items: result.items.filter(item => this.ctx.remoteAccess.allows({ kind: 'session', id: item.sessionId })) }
+    const access = this.ctx.remoteAccess
+    const allows = (id: SessionId): boolean => access.allows({ kind: 'session', id })
+    const result = await this.listState.search(request, signal, allows)
+    return { ...result, items: result.items.filter(item => allows(item.sessionId)) }
+  }
+
+  /** Open the current message at a search result's original position.
+   * @param request - original workspace anchor, target session and message sequence.
+   * @param signal - cancellation of lookup and observation.
+   * @returns current user-visible text.
+   */
+  @Remote('readSearchMatch')
+  readSearchMatch(request: SessionSearchMatchRequest, signal: AbortSignal): Promise<string> {
+    return readWorkspaceMatch(this.ctx, request, signal, process.cwd())
+  }
+
+  /** Read provider-reported usage across authorized sessions.
+   * @param request - workspace anchor, grouping, and project scope.
+   * @param signal - carrier cancellation.
+   * @returns measured subtotals and historical USD estimates.
+   */
+  @Remote('usageReport')
+  usageReport(request: SessionUsageRequest, signal: AbortSignal): Promise<SessionUsageValue> {
+    return workspaceUsage(this.ctx, request, signal)
+  }
+
+  /** Rebuild the enabled derived message index from retained Session logs.
+   * @param request - current Session identity.
+   * @param signal - carrier cancellation.
+   * @returns whether the optional message index was enabled and rebuilt.
+   */
+  @Remote('rebuildSearchIndex')
+  async rebuildSearchIndex(request: SessionIndexRequest, signal: AbortSignal): Promise<boolean> {
+    if (principalOf(this.ctx.invocation) !== undefined) {
+      throw new RemoteError('remote-access/denied', 'Only the Host owner can rebuild the message index', {
+        action: 'session/rebuildSearchIndex', reason: 'owner-required',
+      })
+    }
+    const index = this.ctx.get('sessionMessageIndex')
+    if (!index) return false
+    using anchor = await this.ctx.sessionQuery.observeSession(request.sessionId, { signal, projectionMode: 'none' })
+    if (anchor.header.cwd === undefined) throw new RemoteError('gateway/bad-request', 'Workspace anchor is unavailable', {})
+    await index.rebuild(signal)
+    return true
   }
 
   /**

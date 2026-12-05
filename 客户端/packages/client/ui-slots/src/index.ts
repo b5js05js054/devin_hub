@@ -9,10 +9,8 @@
  * the augmented module, not with re-exports.
  */
 /* oxlint-disable typescript/no-redundant-type-constituents --
- * `keyof SlotMap & string` is the declare-merge key pattern: SlotMap is empty
- * in THIS compilation unit (so the intersection reads as `never`), but every
- * consumer merges keys in and the intersection is what keeps them string-typed.
- * The rule fires on the empty-map view, not on real redundancy. */
+ * `keyof SlotMap & string` restricts declaration-merged keys to the string
+ * names the runtime registry supports. */
 import type { ReactNode } from 'react'
 import type {
   BoundActions, HandleOf, PropsStore, SnapshotSelectorHook, StoreDecl,
@@ -23,7 +21,17 @@ export * from './store.ts'
 export * from './renderer.ts'
 
 /** Slot contract table. Owners extend via declaration merging; entries are {@link SlotEntryDef}. */
-export interface SlotMap {}
+export interface SlotMap {
+  /** Optional sections of the current Session’s recovery page, declared at runtime by ui-schedule. */
+  'activity.recovery.section': {
+    kind: 'keyed'
+    scope: 'session'
+    owner: {
+      /** Check the sidebar selection before applying a gesture from this page. */
+      readonly isCurrentSession: () => boolean
+    }
+  }
+}
 
 /** Reusable Component Factory contract table, extended through declaration merging. */
 export interface SlotFactoryMap {}

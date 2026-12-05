@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-mcp-client` lets the model use tools and resources from external Model Context Protocol (MCP) servers. Configure one server per entry; its tools use names such as `mcp__github__create_issue`. No server is enabled by default. Shipped profiles already provide [shared resource discovery and reading](../mcp-resources/README.md). An empty caller scope adds no MCP tools or prompt text. Server instructions join the logged system prompt as literal text; MCP prompt templates are unsupported. Slow or crashed servers can delay startup or fail calls until recovery.
+`dsh-mcp-client` lets the model use tools and resources from external Model Context Protocol (MCP) servers. Configure one server per entry; its tools use names such as `mcp__github__create_issue`. No server is enabled by default. Shipped profiles already provide [shared resource discovery and reading](../mcp-resources/README.md). An empty caller scope adds no MCP tools or prompt text. Server instructions join the logged system prompt as literal text. Web users can review MCP prompt templates under [MCP connections](../../client/ui-settings-mcp/README.md). Slow or crashed servers can delay startup or fail calls until recovery.
 
 ## Table of Contents
 
@@ -27,9 +27,14 @@ English | [中文](README.zh.md)
 
 Add `dsh-mcp-client` when the model should call tools from an external MCP server as if they were native. Give each server a unique name and transport. The official SDK selects the 2026-07-28 protocol when available and falls back to supported legacy revisions. Choose stdio for a local program and Streamable HTTP for a service; stdio negotiation starts a temporary probe process before the serving process.
 
+<a id="operator-connections"></a>
+### Operator connections
+
+The operator entry (`@deepseek-ai/dsh-mcp-client/connections`) serves one user-selected Streamable HTTP endpoint. The Host restores the public URL and client ID from its storage domain and waits for Connect. The SDK handles OAuth discovery, S256 PKCE, token exchange and refresh. Tokens stay in the Host credential provider. Disconnect closes the callback and discards pending questions, subscriptions, selected roots and previews. Revocation removes the grant locally and reports whether the issuer confirmed it. A dropped transport can redial once. Operations require the current connection generation and the Host owner.
+
 ### Minimal configuration
 
-Add one entry per server; nothing else is required. After the harness starts, the server's tools appear in the model's tool list.
+Add one entry per server. The bridge registers each server tool with `deferLoading: true`. By default the model receives all visible schemas. When the `tools` plugin enables `discovery: true`, each Agent can search `tool_discovery`, activate matching names and revoke them. A new server registration requires fresh activation.
 
 ```yaml
 - id: mcp-github
@@ -88,7 +93,7 @@ Images are supported when the current model accepts image input and the harness 
 
 ### Startup, updates, and reconnection
 
-The server's tools appear before the harness starts its first turn. When the server changes its tool list, the model's tool set updates automatically; if the update fails, the previous tool set keeps working.
+The server's tools appear before the harness starts its first turn. If the server announces a list change before replying to a tool call, the bridge waits for the refresh before returning the result. The next model request can use the updated tools. A failed fetch preserves the previous list.
 
 When a server connection drops — for example a local server process crashes — the plugin reconnects automatically with delays that double from 500 ms up to 30 s and then refreshes the tool set; reconnect progress is visible in the logs. During an outage the last known tools stay listed but calls to them fail until the server recovers. After ten consecutive failed attempts the server's tools are removed and reconnection stops until you reload the configuration or restart the harness; a server that stays connected for a while resets that counter. Set `reconnect.enabled: false` to disable automatic reconnection — tools then stay listed but fail until you reload. Editing the configuration entry reloads the server connection in place, and unchanged names stay unchanged.
 
@@ -205,12 +210,12 @@ Unchanged instructions retain identical prompt text. Updated or removed instruct
 
 These limits describe what you cannot do with this plugin and when it needs operational attention. They are current package constraints, not a comparison with other MCP clients or a task backlog.
 
-- **Resources are read on demand** — shipped profiles provide the [shared resource service](../mcp-resources/README.md); resource subscriptions and MCP prompt templates are unsupported.
+- **Resources are read on demand** — shipped profiles provide the [shared resource service](../mcp-resources/README.md). The operator connection owns subscriptions and template review.
 - **Startup and discovery timeouts are inherited from the MCP SDK** — the plugin exposes no separate connection or discovery timeout. Negotiation and discovery use the SDK's 60-second request default; discovery also uses its page limit. Plugin unload closes the transport to interrupt pending startup requests before awaiting teardown.
 - **Reconnect handles failed negotiation and transport close** — a failed initial probe or crashed stdio child uses the configured reconnect budget. Once HTTP is connected, request failures use the SDK transport's recovery rather than respawning the connection.
 - **Image is the only durable rich-result bridge** — PNG, JPEG, WebP, and GIF enter Native context after exact capability proof. Audio and embedded-resource payloads remain execution-local with explicit diagnostics, while resource links preserve only their name and URI as text.
 - **Invalid protocol results or output schemas fail through the SDK** — the bridge does not accept legacy `toolResult` substitutes or bypass advertised schema validation.
-- **Task-required MCP tools are rejected at call time** — a tool that requires the task-based execution extension throws instead of bridging; the extension is not implemented.
+- **Task-required MCP tools are rejected at call time** — a tool that requires the task-based execution extension throws instead of bridging. The operator connection can list and cancel advertised tasks on protocol revision `2025-11-25`.
 
 <a id="dev-note"></a>
 ### Dev Note
@@ -223,7 +228,6 @@ This Dev Note is working context for maintainers: open design questions and dire
 - The public-name algorithm is a v1 contract pinned by tests; changing it after release would break session history and permission rules.
 - An explicit DSH-owned connection and discovery timeout is an open direction; the SDK's 60-second default bounds startup requests.
 - Reconnect ownership for Streamable HTTP is open: per-request retry is SDK behavior, and the supervisor could also own the HTTP generation.
-- MCP prompt templates need a separate user-selection and invocation mechanism.
 - The pinned MCP SDK is still evolving; a breaking upstream change requires updating the bridge.
 
 </details>

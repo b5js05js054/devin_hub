@@ -1,54 +1,10 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { expect, it, onTestFinished, vi } from 'vitest'
-import { SlotTestRuntime, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
-import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import { apply as applySettings, inject as settingsInject } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { apply, inject } from '../src/client/apply.ts'
-import { ConversationSettingsSchema } from '../src/submission-settings.ts'
+import { expect, it } from 'vitest'
+import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
+import { button as save, documentWith, mount, prompt, section } from './user-prompt-runtime.client.ts'
 
 usePinnedBrowserLanguages('en-US')
-
-function section(userPrompt: string, revision = 1) {
-  return {
-    ns: 'ui-conversation', schema: ConversationSettingsSchema.toJSON(),
-    value: { busyEnter: 'steer', userPrompt }, revision,
-    secrets: [], autoGenerate: true, applies: 'live',
-  }
-}
-
-function documentWith(userPrompt: string, revision = 1, writable = true) {
-  return { ok: true, value: { writable, hasDocument: true, namespaces: [section(userPrompt, revision)] } }
-}
-
-async function mount(initial: Promise<ReturnType<typeof documentWith>> = Promise.resolve(documentWith('From the Host'))) {
-  const runtime = await SlotTestRuntime.create()
-  onTestFinished(() => runtime.dispose())
-  const describe = vi.fn().mockReturnValue(initial)
-  const mutate = vi.fn()
-  runtime.remote.provideNamespaces({ settings: { describe, mutate } })
-  await runtime.mount({ inject: [...settingsInject], apply: applySettings })
-  runtime.ctx.provide('uiWorkspace', { openWorkspace: vi.fn(), openSession: vi.fn() } as never)
-  const locale = new LocaleRuntime(runtime.ctx)
-  runtime.ctx.provide('locale', locale)
-  runtime.slots.installLocale(locale)
-  await runtime.declare({
-    'settings.general.item': { kind: 'list', scope: 'root' },
-    'shell.overlay': { kind: 'list', scope: 'root' },
-  })
-  await runtime.mount({ inject: [...inject], apply })
-  runtime.renderSlot('shell.overlay', {})
-  const row = runtime.renderSlot('settings.general.item', {})
-  return { runtime, describe, mutate, row }
-}
-
-function prompt(label = 'User prompt'): HTMLTextAreaElement {
-  return screen.getByRole<HTMLTextAreaElement>('textbox', { name: label })
-}
-
-function save(label = 'Save'): HTMLButtonElement {
-  return screen.getByRole<HTMLButtonElement>('button', { name: label })
-}
 
 it('waits for Host settings before editing and reads the accepted prompt on reopen and reconnect', async () => {
   const initial = Promise.withResolvers<ReturnType<typeof documentWith>>()

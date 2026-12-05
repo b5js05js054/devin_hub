@@ -39,12 +39,14 @@ export class ModelDirectoryResolver extends Service {
 
   private readonly live: LiveState = { directories: new WeakMapWithValues() }
   private readonly catalog: ModelCatalogDirectory
+  private readonly ownerCtx: Context
 
   /**
-   * @param ctx - owning root context (the service registers itself as `models`).
+   * @param ctx - providing plugin context with the Session directory and Remote namespace.
    */
   constructor(ctx: Context) {
     super(ctx, 'modelDirectories')
+    this.ownerCtx = ctx
     this.catalog = new ModelCatalogDirectory(ctx)
     void this.catalog.load().catch(() => { /* selectors expose the shared error */ })
     ctx.on('connection/reset', () => {
@@ -65,7 +67,7 @@ export class ModelDirectoryResolver extends Service {
    */
   directoryFor(sessionId: SessionId): ModelDirectory {
     const { live } = this
-    const sessions = this.ctx.sessions
+    const sessions = this.ownerCtx.sessions
     const actx = sessions.scope(sessionId)
     if (actx === undefined) throw new Error(`ui-model-selection: session "${String(sessionId)}" resolved no scope`)
     const binding = sessions.binding(sessionId)
@@ -73,13 +75,13 @@ export class ModelDirectoryResolver extends Service {
     const existing = live.directories.get(binding)
     if (existing !== undefined) return existing
     const directory = new ModelDirectory(
-      this.ctx.remote.session,
+      this.ownerCtx.remote.session,
       sessionId,
       () => sessions.subagentAddress(sessionId) === undefined,
       this.catalog,
       binding.session.projections.faceOf('modelSelection'),
       () => binding.session.getSnapshot().blank,
-      (name, attributes) => this.ctx.get('productAnalytics')?.track(name, attributes),
+      (name, attributes) => this.ownerCtx.get('productAnalytics')?.track(name, attributes),
     )
     live.directories.set(binding, directory)
     actx.effect(() => () => {

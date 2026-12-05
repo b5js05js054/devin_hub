@@ -185,11 +185,24 @@ function ordered(jobs: readonly JobView[]): JobView[] {
  */
 type KillState = 'idle' | 'armed' | 'pending' | 'failed'
 
-/** One job row plus, when observable and expanded, its live output panel. */
-function JobItem({ job, view, expanded, now, onToggle, kill, t }: {
+/** Refresh elapsed durations only while the surface shows live work. */
+function useJobClock(ticking: boolean) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!ticking) return
+    setNow(Date.now())
+    const timer = setInterval(() => { setNow(Date.now()) }, 1_000)
+    return () => { clearInterval(timer) }
+  }, [ticking])
+  return [now, setNow] as const
+}
+
+/** Read-only producer kind, owning Session, lifecycle and detail; output and stop controls stay explicit. */
+function JobItem({ job, view, expanded, now, onToggle, allowObserve = true, kill, t }: {
   job: JobView
   view: ObservedJob | undefined
   expanded: boolean
+  allowObserve?: boolean
   /** Clock sample live rows derive their running duration from. */
   now: number
   onToggle: () => void
@@ -200,7 +213,8 @@ function JobItem({ job, view, expanded, now, onToggle, kill, t }: {
   const live = isLive(job)
   const status = statusLabel(job.status, t)
   const detail = jobDetail(job)
-  const observable = isObservable(job)
+  const owner = t('row.owner', { owner: job.owner ?? t('row.unowned') })
+  const observable = allowObserve && isObservable(job)
   const labels = useMemo(() => terminalLabels(t), [t])
   const elapsed = live ? now - job.startedAt : (job.finishedAt ?? job.startedAt) - job.startedAt
   const duration = formatDuration(elapsed, t)
@@ -222,14 +236,14 @@ function JobItem({ job, view, expanded, now, onToggle, kill, t }: {
           </span>
           <span className={css.secondary} title={detail ?? status}>
             <span className={css.kind}>{job.kind}</span>
+            <span className={css.lifecycle}>{status}</span>
             {detail !== undefined ? <span className={css.status}>{detail}</span> : null}
             {durationCell}
           </span>
         </span>
-        {/* A live row is always observable: its output may still arrive. */}
-        <span className={css.chevronBox}>
+        {observable && <span className={css.chevronBox}>
           <IconChevronDownOutlineRegular size={12} className={expanded ? `${css.chevron} ${css.chevronOpen}` : css.chevron} />
-        </span>
+        </span>}
       </>
     )
     : (
@@ -237,7 +251,8 @@ function JobItem({ job, view, expanded, now, onToggle, kill, t }: {
         <StateDot state={dotState(job.status)} className={css.rowDot} />
         <span className={css.kind}>{job.kind}</span>
         <span className={css.label} title={job.label}>{job.label}</span>
-        <span className={css.status} title={detail ?? status}>{detail ?? status}</span>
+        <span className={css.lifecycle}>{status}</span>
+        {detail !== undefined ? <span className={css.status} title={detail}>{detail}</span> : null}
         {durationCell}
         {observable
           ? (
@@ -296,6 +311,7 @@ function JobItem({ job, view, expanded, now, onToggle, kill, t }: {
           )
           : null}
       </div>
+      <span className={`${css.notice} ${css.owner}`} title={owner}>{owner}</span>
       {expanded && view !== undefined
         ? (
           <div className={css.panel}>
@@ -340,7 +356,6 @@ export function JobListAction({ sessionId, useJobs, watchRows, observe, killJob,
   const observedViews = useJobs(state => state.observed)
   const [open, setOpen] = useState(false)
   const [expandedKey, setExpandedKey] = useState<string | undefined>(undefined)
-  const [now, setNow] = useState(() => Date.now())
   // Settled-section fold: an explicit user toggle wins; before one, the tail
   // folds only while live work exists (a settled-only list opens expanded).
   const [settledOpen, setSettledOpen] = useState<boolean | undefined>(undefined)
@@ -355,6 +370,7 @@ export function JobListAction({ sessionId, useJobs, watchRows, observe, killJob,
 
   const rows = useMemo(() => ordered(jobs), [jobs])
   const liveRows = useMemo(() => rows.filter(isLive), [rows])
+  const [now, setNow] = useJobClock(open && liveRows.length > 0)
   const settledRows = useMemo(
     () => rows.filter(job => !isLive(job) && !clearedKeys.has(String(job.id))),
     [rows, clearedKeys],
@@ -373,14 +389,6 @@ export function JobListAction({ sessionId, useJobs, watchRows, observe, killJob,
   // The roster follows the mounted session: one stream while this control
   // lives, released with it.
   useEffect(() => watchRows(sessionId), [sessionId, watchRows])
-
-  // The clock only runs while an open list is showing something that moves.
-  useEffect(() => {
-    if (!open || liveRows.length === 0) return
-    setNow(Date.now())
-    const timer = setInterval(() => { setNow(Date.now()) }, 1_000)
-    return () => { clearInterval(timer) }
-  }, [open, liveRows.length])
 
   // Observation follows visibility: the stream opens when an observable panel
   // expands and closes when it collapses, unmounts, or the popover closes.
@@ -571,4 +579,37 @@ export function JobListAction({ sessionId, useJobs, watchRows, observe, killJob,
         : null}
     </div>
   )
+}
+
+type RecoveryJobsProps = PropsRuntime<'activity.recovery.section'> & PropsLocale<typeof NS>
+  & InjectFace<Omit<JobListInjected, 'killJob'>>
+
+function OwnedJobs({ useJobs, sessionId, watchRows, observe, useRemoteAccess, isCurrentSession, t }: RecoveryJobsProps) {
+  const jobs = useJobs(state => state.rows[sessionId]) ?? NO_JOBS
+  const rows = useMemo(() => ordered(jobs.filter(row => row.owner === sessionId)), [jobs, sessionId])
+  const [now] = useJobClock(rows.some(isLive))
+  const canObserve = useRemoteAccess('job/follow')
+  const [selected, setSelected] = useState<JobView['id']>()
+  const row = rows.find(job => job.id === selected)
+  const active = row && canObserve && isObservable(row) ? row.id : undefined
+  const view = useJobs(state => active === undefined ? undefined : state.observed[active])
+  useEffect(() => watchRows(sessionId), [watchRows, sessionId])
+  useEffect(() => active === undefined ? undefined : observe(sessionId, active), [observe, sessionId, active])
+  return <>
+    {rows.length === 0 ? <p>{t('recovery.empty')}</p> : <ul>{rows.map(job =>
+      <JobItem key={job.id} job={job} now={now} expanded={active === job.id} view={active === job.id ? view : undefined}
+        allowObserve={canObserve} onToggle={() => {
+          if (isCurrentSession()) setSelected(active === job.id ? undefined : job.id)
+        }} t={t} />)}</ul>}
+    <p>{t('recovery.restart')}</p>
+  </>
+}
+
+/**
+ * Display jobs owned by the selected Session. Only an explicit expansion follows output.
+ * @param props - bound roster, permission hooks, observations and localized text.
+ * @returns job rows or the caller's empty or denied state.
+ */
+export function RecoveryJobs(props: RecoveryJobsProps) {
+  return props.useRemoteAccess('job/list') ? <OwnedJobs key={props.sessionId} {...props} /> : <p>{props.t('recovery.denied')}</p>
 }

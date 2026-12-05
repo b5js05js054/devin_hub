@@ -1,0 +1,13 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write examples/acp-session/README.md
+/local-acp-text-assistant:
+  en: d55444f337ccd4df
+  zh: 202b345380caf07f
+/local-acp-text-assistant/start-the-profile:
+  en: 30244cf76494c227
+  zh: 624d3eb39fd210cd
+/local-acp-text-assistant/exchange-text-and-review-a-request:
+  en: 55f014fd370c5228
+  zh: 9c89dd30a0c0aa89

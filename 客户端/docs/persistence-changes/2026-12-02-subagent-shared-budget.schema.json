@@ -1,0 +1,168 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {
+      "key": "event:subagent/budget",
+      "kind": "event",
+      "event": "subagent/budget",
+      "surface": false,
+      "digest": "36047d857c0dedb8bd8bc44a89f9424ee8bf7c0999d1c663e7f97bb6870e1106",
+      "schema": {
+        "root": 0,
+        "nodes": [
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "data",
+                "type": 1,
+                "optional": false
+              },
+              {
+                "name": "ignorable",
+                "type": 12,
+                "optional": true
+              },
+              {
+                "name": "seq",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "time",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 13,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "account",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "action",
+                "type": 4,
+                "optional": false
+              },
+              {
+                "name": "actor",
+                "type": 9,
+                "optional": false
+              },
+              {
+                "name": "reason",
+                "type": 9,
+                "optional": true
+              },
+              {
+                "name": "totalTokens",
+                "type": 10,
+                "optional": true
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "knownTokens",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "pendingRequests",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "requests",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "reservedTokens",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "startedAt",
+                "type": 3,
+                "optional": false
+              },
+              {
+                "name": "unknownRequests",
+                "type": 3,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "primitive",
+            "type": "number"
+          },
+          {
+            "kind": "union",
+            "types": [
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          {
+            "kind": "literal",
+            "value": "denied"
+          },
+          {
+            "kind": "literal",
+            "value": "opened"
+          },
+          {
+            "kind": "literal",
+            "value": "request"
+          },
+          {
+            "kind": "literal",
+            "value": "settled"
+          },
+          {
+            "kind": "primitive",
+            "type": "string"
+          },
+          {
+            "kind": "union",
+            "types": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "primitive",
+            "type": "null"
+          },
+          {
+            "kind": "literal",
+            "value": true
+          },
+          {
+            "kind": "literal",
+            "value": "subagent/budget"
+          }
+        ]
+      }
+    }
+  ],
+  "types": []
+}

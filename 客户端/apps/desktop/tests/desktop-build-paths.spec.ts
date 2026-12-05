@@ -1,10 +1,11 @@
-import { join, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   desktopTargetBuildPaths,
   desktopTargetPlatform,
   developmentRuntimeDirectory,
   resolveDesktopBuildTarget,
+  resolveDesktopTargetBuildPaths,
 } from '../scripts/desktop-build-paths.mjs'
 
 describe('desktop build paths', () => {
@@ -33,6 +34,16 @@ describe('desktop build paths', () => {
     expect(arm64.artifacts).toContain(join('targets', 'mac-arm64', 'artifacts'))
     expect(x64.dsh).toContain(join('targets', 'mac-x64', 'dsh'))
     expect(windows.runtime).toContain(join('targets', 'win-x64', 'runtime'))
+  })
+
+  it('keeps acceptance builds in their own absolute directory and reuses downloaded inputs', () => {
+    const isolated = resolve('acceptance', 'desktop')
+    const current = resolveDesktopTargetBuildPaths({}, 'win32', 'x64')
+    const paths = resolveDesktopTargetBuildPaths({ DSH_DESKTOP_BUILD_ROOT: isolated }, 'win32', 'x64')
+    expect(paths.root).toBe(join(isolated, 'targets', 'win-x64'))
+    expect(paths.unsignedArtifacts).toBe(join(paths.root, 'unsigned-artifacts'))
+    expect(paths.downloads).toBe(current.downloads)
+    expect(() => resolveDesktopTargetBuildPaths({ DSH_DESKTOP_BUILD_ROOT: 'relative' }, 'win32', 'x64')).toThrow(/absolute/)
   })
 
   it('shares only the immutable upstream download cache', () => {

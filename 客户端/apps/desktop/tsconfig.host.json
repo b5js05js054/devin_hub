@@ -9,10 +9,16 @@
   ],
   "references": [
     {
+      "path": "../../packages/browser-use/browser-use"
+    },
+    {
       "path": "../../packages/boot/app-boot"
     },
     {
       "path": "../../packages/util/home-paths"
+    },
+    {
+      "path": "../../packages/skill/tool-workspace-dependencies"
     },
     {
       "path": "../../packages/credentials/deepseek-account"

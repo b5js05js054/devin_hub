@@ -108,35 +108,36 @@ export async function prepareSummonResult(value, options = {}) {
     }
     ref = { ...ref, readable, retrievalHint: `${ref.retrievalHint} Long JSON lines may be truncated by read. Read all lines of ${JSON.stringify(readable.locator)} using offset/limit; JSON.parse each line, join the strings without separators, then JSON.parse the joined text to recover the complete result.` }
   }
-  if (value && Array.isArray(value.results)) {
-    const shared = Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'results' && key !== 'answer' && key !== 'error' && key !== 'delivery'))
-    const batchAt = errorBudget => withStableBytes({
-      ...shared,
-      results: value.results.map(item => {
-        const ok = item?.ok === true
-        const error = !ok && typeof item?.error === 'string' ? utf8Prefix(item.error, errorBudget) : ''
-        return { expert: item?.expert, ok, ...(error ? { error } : {}) }
-      }),
-    }, maxBytes, true, ref)
-    let low = 0
-    let high = 512
-    let result = batchAt(high)
-    if (result.delivery.bytes <= maxBytes) return result
-    result = batchAt(0)
-    if (result.delivery.bytes > maxBytes) throw new Error(`专家结果引用仍超过 ${maxBytes} 字节；未返回截断结果`)
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2)
-      const candidate = batchAt(middle)
-      if (candidate.delivery.bytes <= maxBytes) {
-        low = middle
-        result = candidate
-      } else high = middle - 1
-    }
-    return result
-  }
+  return fitSpillSummary(value, maxBytes, ref)
+}
 
-  const bounded = { expert: value.expert, ...(value.ok === undefined ? {} : { ok: value.ok }), execution: value.execution, delivery: null }
-  const result = withStableBytes(bounded, maxBytes, true, ref)
-  if (bytesOf(result) > maxBytes) throw new Error(`专家结果引用仍超过 ${maxBytes} 字节；未返回截断结果`)
+/** Keep the largest error previews that fit alongside the recovery reference. */
+function fitSpillSummary(value, maxBytes, ref) {
+  const preview = (item, budget) => {
+    const text = item?.ok !== true && typeof item?.error === 'string' ? utf8Prefix(item.error, budget) : ''
+    return text ? { error: text } : {}
+  }
+  let summary
+  if (Array.isArray(value.results)) {
+    const shared = Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'results' && key !== 'answer' && key !== 'error' && key !== 'delivery'))
+    summary = budget => ({ ...shared, results: value.results.map(item => ({ expert: item?.expert, ok: item?.ok === true, ...preview(item, budget) })) })
+  } else {
+    summary = budget => ({ expert: value.expert, ...(value.ok === undefined ? {} : { ok: value.ok }), execution: value.execution, ...preview(value, budget) })
+  }
+  const at = budget => withStableBytes(summary(budget), maxBytes, true, ref)
+  let low = 0
+  let high = 512
+  let result = at(high)
+  if (result.delivery.bytes <= maxBytes) return result
+  result = at(0)
+  if (result.delivery.bytes > maxBytes) throw new Error(`专家结果引用仍超过 ${maxBytes} 字节；未返回截断结果`)
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    const candidate = at(middle)
+    if (candidate.delivery.bytes <= maxBytes) {
+      low = middle
+      result = candidate
+    } else high = middle - 1
+  }
   return result
 }

@@ -65,7 +65,13 @@ Use **Previous change** and **Next change** to move between review blocks withou
 
 ### Git and language tools
 
-The collapsible workspace tools show read-only Git branch/status grouped into staged, unstaged and untracked files, with staged or unstaged text diffs for tracked files, plus saved-file definitions, references and diagnostics through the existing LSP. Results open locations in this workspace. Unsaved editor text is not sent to the language server; unavailable providers, partial results and failures are displayed explicitly.
+The collapsible workspace tools show read-only Git branch/status grouped into staged, unstaged and untracked files, with staged or unstaged text diffs for tracked files, plus saved-file definitions, references and diagnostics through the existing LSP. Results open locations in this workspace. The Language tools tab sends the current working text and cursor or selection to the configured server for completion, rename and code actions. Choose a suggestion, review its replacements per file, then apply them together to editor drafts. Save each file through the regular version-checked Save command.
+
+### Review local Git operations
+
+Refresh Git status, choose an operation in **Git changes**, and select individual files. Staging uses the saved worktree patch. A commit uses only the selected files’ staged content, including when the same files have further unstaged edits. Enter the commit message and review the workspace, branch, commit identity, file list and patch before confirming. Creating a local branch leaves it available for a separate switch. Switching requires a clean index and worktree and preserves ignored files at target paths.
+
+A review belongs to its writable Session and owner connection. A newer review replaces the previous one. Cancelling, confirming or reaching `gitReviewTtlMs` (five minutes by default) invalidates its confirmation. The Host checks the current branch, HEAD, index, target commit and relevant saved-file versions again before applying. Each preview or confirmation has its own `gitReviewTimeoutMs` deadline (90 seconds by default). Commits and branch targets respect `gitProtectedBranches`, which defaults to `main`, `master`, `production` and `release`, including their slash descendants. Commit identity comes from local Git configuration.
 
 ### Layout and conversation
 
@@ -93,7 +99,7 @@ The plugin registers a root-scoped `main` panel with a sidebar entry, and one se
 
 The page reads and writes only through its store actions and an injected face. The face calls the `workspaceFiles` Remote: `list` for the tree, `read` for file text, `write` with the version of the text the draft derives from for saves, and `changes` to learn that the Agent edited a file. Every disk observation updates the store's `disk` text and `diskVersion`; the save `version` follows only while the draft has no unsaved edits, which is what makes the Host refuse a save over a newer change. The `baseline` text is the last text the user accepted.
 
-The Host entry registers separate `ideGit` and `ideLanguage` TypertRemote providers when included in composition. Both derive filesystem scope from the Session's workspace, reject traversal and symlink escapes, and inherit Session sandbox/subprocess ownership, cancellation and bounded results. Git operations are read-only; diffs address one literal path and disable external diff/text conversion. Language operations use saved files through the existing LSP; a missing provider returns unavailable. The `ide.workspace.auxiliary` list slot receives plain path/cursor/dirty data and an injected navigation callback.
+The Host entry registers separate `ideGit` and `ideLanguage` TypertRemote providers when included in composition. Both derive filesystem scope from the Session's workspace, reject traversal and symlink escapes, and inherit Session sandbox/subprocess ownership, cancellation and bounded results. Git status and diff are read-only. Confirmed operations use the same confined Git subprocess. Git diffs disable external diff and text conversion. Navigation reads saved files. Editing synchronizes the open source and unsaved buffers, captures versions of additional targets and rejects conflicting edits as a group. The `ide.workspace.auxiliary` list slot receives plain path/cursor/dirty data and an injected navigation callback.
 
 ### Review
 
@@ -145,7 +151,8 @@ The cached system prefix remains reusable. Sending a selection appends user-mess
 
 - Supported images have a preview; other binary files do not open as editable text.
 - Dirty editor drafts and review baselines are not persisted across a released Session store or application restart.
-- Language tools read saved files only; no completion, index/buffer synchronization or cross-workspace navigation is provided. Git tools are read-only and do not fetch or run hooks.
+- Language edits support workspace text files and a server with UTF-16 synchronization. Only code actions that supply complete text edits can be applied.
+- Git writes support a workspace rooted at an ordinary local repository. Linked worktrees, detached HEAD, ongoing merge/rebase, custom content filters, special index entries and linked Git metadata are refused. Operations that change files require a complete, bounded text diff. Local branch operations require direct references. Metadata checks inspect at most `gitReviewMaxMetadataEntries` entries (20,000 by default). Operations are local and skip hooks and signing. A Host serializes its confirmations and Git checks index/ref locks. Other Git clients can still race a branch checkout. If a connection drops during a write, refresh Git status before retrying.
 - Editing a file the Agent is changing can end in a conflict notice, because a save is refused when the disk version moved.
 - Monaco runs without language workers; optional saved-file diagnostics come from the separate Host LSP provider.
 

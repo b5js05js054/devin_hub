@@ -1,5 +1,7 @@
 /** Real workspace Git status and safe text diff preview. */
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { ReviewPanel } from './GitTools/ReviewPanel.tsx'
+import type { GitReviewReceipt } from '../../host/types.ts'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { IdeGitDiff, IdeGitStatus } from '../../host/types.ts'
 import { useReadOnlyQuery } from './query.ts'
@@ -15,6 +17,7 @@ export function GitTools(props: AuxiliaryProps): ReactNode {
   const identity = JSON.stringify([props.sessionId, props.path])
   const status = useReadOnlyQuery<IdeGitStatus>(identity)
   const diff = useReadOnlyQuery<IdeGitDiff>(identity)
+  const [receipt, setReceipt] = useState<{ session: AuxiliaryProps['sessionId']; result: GitReviewReceipt }>()
   const refresh = (): void => {
     diff.cancel()
     void status.run(readGitStatus)
@@ -49,7 +52,10 @@ export function GitTools(props: AuxiliaryProps): ReactNode {
           </section>
         })}
         {status.state.value.truncated ? <p className={css.note}>{t('gitTruncated')}</p> : null}
+        <ReviewPanel key={identity} t={t} status={status.state.value} previewGit={props.previewGit} confirmGit={props.confirmGit}
+          cancelGit={props.cancelGit} completed={value => { setReceipt({ session: props.sessionId, result: value }); refresh() }} />
       </> : null}
+      {receipt && receipt.session === props.sessionId && <p role="status" className={css.note}>{t('gitCompleted')} {receipt.result.commit}</p>}
       {diff.state.kind === 'loading' ? <div className={css.toolbar} role="status"><span>{t('loading')}</span><Button size="sm" onClick={diff.cancel}>{t('cancel')}</Button></div> : null}
       {diff.state.kind === 'failed' ? <p role="alert" className={css.failure}>{t(diff.state.error)}</p> : null}
       {diff.state.kind === 'ready' ? <section className={css.group} aria-label={t(diff.state.value.staged ? 'stagedDiff' : 'unstagedDiff', { path: diff.state.value.path })}>

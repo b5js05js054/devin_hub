@@ -7,7 +7,7 @@ import type {
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { LlmAttemptId, MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { TextBlock } from '@deepseek-ai/dsh-llm'
-import type { SessionId, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
+import type { SessionId, SessionSeq, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -194,6 +194,9 @@ export interface SessionSummary {
 export interface SessionSearchItem {
   readonly sessionId: SessionId
   readonly snippet: string
+  /** Exact durable event selected by the index. */
+  readonly seq?: SessionSeq
+  readonly role?: 'user' | 'assistant'
 }
 
 /** Maximum number of Sessions returned by one search. */
@@ -276,12 +279,62 @@ export interface SessionListValue {
 /** Session search request. */
 export interface SessionSearchRequest {
   readonly query: string
+  /** Anchor for current Workspace membership. Without an anchor, use the Host launch directory. */
+  readonly sessionId?: SessionId
+  readonly role?: 'user' | 'assistant'
+  /** Inclusive Unix millisecond bounds. */
+  readonly from?: number
+  readonly to?: number
 }
+
+/** Authorized usage grouped across the selected sessions. */
+export interface SessionUsageRequest {
+  readonly sessionId: SessionId
+  readonly groupBy: 'project' | 'model' | 'expert' | 'day'
+  readonly scope?: 'workspace' | 'all-projects'
+}
+
+/** One group of complete provider-reported turns and turns with unavailable usage. */
+export interface SessionUsageRow {
+  readonly label: string | null
+  readonly knownTokens: number | null
+  readonly reportedTurns: number
+  readonly unknownTurns: number
+  readonly estimatedUsd: number | null
+  readonly unpricedTurns: number
+  readonly priceVersions: readonly string[]
+  readonly estimatesByVersion: readonly {
+    readonly provider: string
+    readonly model: string
+    readonly version: string
+    readonly effectiveFrom: number
+    readonly estimatedUsd: number
+  }[]
+}
+
+/** Only the local estimate can be attributed to sessions. Account invoices have no session id. */
+export interface SessionUsageValue {
+  readonly rows: readonly SessionUsageRow[]
+  readonly sessionCount: number
+  readonly providerBilledUsd: null
+}
+
+/** A located message inside the workspace selected by the original search. */
+export interface SessionSearchMatchRequest {
+  readonly sessionId?: SessionId
+  readonly targetId: SessionId
+  readonly seq: SessionSeq
+}
+
+/** Workspace anchor for a Host-owner index rebuild. */
+export interface SessionIndexRequest { readonly sessionId: SessionId }
 
 /** Session search response value. */
 export interface SessionSearchValue {
   readonly items: readonly SessionSearchItem[]
   readonly hasMore: boolean
+  /** True when the optional visible-message index is disabled. */
+  readonly disabled?: boolean
 }
 
 /** Request for a Session for a new conversation. */

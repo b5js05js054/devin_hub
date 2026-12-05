@@ -11,8 +11,9 @@
  */
 import { Context, Service } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach } from 'vitest'
+import { GoalRecovery } from '../src/client/GoalRecovery.tsx'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { UiConversation } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -136,6 +137,7 @@ async function bench(options: {
   await ctx.plugin(SlotRegistry).await()
   ctx.slots.register({
     name: 'root', children: {
+      'activity.recovery.section': { kind: 'keyed', scope: 'session' },
       'conversation.input.dock': { kind: 'list', scope: 'session' },
       'conversation.chat.node': { kind: 'keyed', scope: 'session' },
     },
@@ -166,6 +168,20 @@ async function bench(options: {
 }
 
 describe('ui-goal browser plugin', () => {
+  it('authorizes the revision the person reviewed even if the projection has moved', async () => {
+    const b = await bench({ projection: makeProjection(), activation: 'disarmed' })
+    await b.fiber.await()
+    const entry = b.ctx.slots.entries('activity.recovery.section').find(row => row.options.key === 'goal')
+    expect(entry).toBeDefined()
+    const face = entry!.inject!(sid('s1') as never) as { authorize: (ref: { id: GoalId; revision: number }) => Promise<unknown> }
+    await b.sessions.setProjection('s1', 'goal', makeProjection(4))
+    expect(b.calls).toEqual([])
+    await face.authorize({ id: GOAL_ID, revision: 3 })
+    expect(b.calls).toEqual([{ method: 'goals/resume', args: [sid('s1'), { id: GOAL_ID, revision: 3 }] }])
+    await b.fiber.dispose()
+    expect(b.ctx.slots.entries('activity.recovery.section')).toHaveLength(0)
+  })
+
   it('waits for initial history before reading activation and releases the read reference', async () => {
     const opened = Promise.withResolvers<undefined>()
     const b = await bench({ projection: makeProjection(), activation: 'disarmed', initialOpen: () => opened.promise })
@@ -333,6 +349,77 @@ describe('ui-goal browser plugin', () => {
     expect(b.entry()).toBeUndefined()
     expect(b.chatEntry()).toBeUndefined()
     expect(b.definitions()).toHaveLength(0)
+  })
+})
+
+describe('goal recovery review', () => {
+  const t = makeTranslate(zh)
+  type Props = Parameters<typeof GoalRecovery>[0]
+  function review(phase: 'active' | 'complete' | 'blocked' | 'paused' = 'active', rounds = 1,
+    readState: 'ready' | 'loading' | 'error' | 'migration-required' = 'ready') {
+    const goal = makeProjection()
+    const projected: GoalProjection = { ...goal, roundsStarted: rounds, goal: { ...goal.goal, phase } }
+    return {
+      sessionId: sid('s1'), t,
+      useProjection: () => projected,
+      useSessions: (select: (value: object) => string) => select({ projectionsBySession: { s1: { state: readState } } }),
+      useSession: (select: (value: { openState: string }) => string) => select({ openState: 'open' }),
+      useGoalActivation: (select: (value: GoalActivationSnapshot) => string) => select({ ...goal.goal, activation: 'disarmed' }),
+      useAccess: () => true, isCurrentSession: () => true,
+      authorize: vi.fn(async () => ({ ok: true, value: undefined })),
+    } as Props
+  }
+
+  it('keeps completed, exhausted, denied, and unconfirmed goals read-only', () => {
+    const completed = review('complete')
+    const view = render(<GoalRecovery {...completed} />)
+    expect(screen.getByText(zh['recovery.complete'])).toBeDefined()
+    expect(screen.queryByRole('button')).toBeNull()
+    view.rerender(<GoalRecovery {...review('paused', 8)} />)
+    expect(screen.getByText(zh['recovery.exhausted'])).toBeDefined()
+    view.rerender(<GoalRecovery {...review('blocked')} useAccess={action => action === 'goals/get'} />)
+    expect(screen.getByText(zh['recovery.readOnly'])).toBeDefined()
+    view.rerender(<GoalRecovery {...review()} useGoalActivation={select => select({})} />)
+    expect(screen.getByText(zh['recovery.unknown'])).toBeDefined()
+    view.rerender(<GoalRecovery {...completed} useAccess={() => false} />)
+    expect(screen.getByText(zh['recovery.denied'])).toBeDefined()
+    expect(screen.queryByText('Ship it')).toBeNull()
+    expect(completed.authorize).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes an in-flight goal read from failure or required migration', () => {
+    const view = render(<GoalRecovery {...review('active', 1, 'loading')} useProjection={() => undefined} />)
+    expect(screen.getByRole('status').textContent).toBe(zh['recovery.loading'])
+    for (const state of ['error', 'migration-required'] as const) {
+      view.rerender(<GoalRecovery {...review('active', 1, state)} />)
+      expect(screen.getByRole('alert').textContent).toBe(zh['recovery.unavailable'])
+      expect(screen.queryByRole('button')).toBeNull()
+    }
+  })
+
+  it('shows the pending authorization and waits for the host to publish the new revision', async () => {
+    const reply = Promise.withResolvers<{ ok: true; value: undefined }>()
+    const authorize = vi.fn(() => reply.promise)
+    render(<GoalRecovery {...review()} authorize={authorize} />)
+    fireEvent.click(screen.getByRole('button', { name: zh['recovery.authorize'] }))
+    const pending = screen.getByRole('button', { name: '正在授权…' })
+    fireEvent.click(pending)
+    expect(authorize).toHaveBeenCalledOnce()
+    reply.resolve({ ok: true, value: undefined })
+    expect((await screen.findByRole('button', { name: '已提交授权' })).getAttribute('disabled')).not.toBeNull()
+  })
+
+  it('refuses a stale session click and reports a rejected authorization on the visible revision', async () => {
+    const props = review('paused')
+    const authorize = vi.fn(async () => ({ ok: false as const, error: { code: 'no-current-goal' as const, message: 'scope changed' } }))
+    const view = render(<GoalRecovery {...props} isCurrentSession={() => false} authorize={authorize} />)
+    const button = screen.getByRole('button', { name: zh['recovery.authorize'] })
+    fireEvent.click(button)
+    expect(authorize).not.toHaveBeenCalled()
+    view.rerender(<GoalRecovery {...props} authorize={authorize} />)
+    fireEvent.click(button)
+    expect((await screen.findByRole('alert')).textContent).toBe(zh['recovery.failed'])
+    expect(authorize).toHaveBeenCalledExactlyOnceWith({ id: GOAL_ID, revision: 3 })
   })
 })
 

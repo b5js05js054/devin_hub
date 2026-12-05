@@ -1,6 +1,6 @@
 import { mountWorkingDirectoryFixture } from '../../subagent/tests/working-directory-fixture.ts'
 import { startExternalActivation } from '../../subagent/tests/external-activation-helpers.ts'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -88,39 +88,5 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY)('ACP backend with-key e2e (drive 
     const text = result.output.filter(b => b.type === 'text').map(b => (b as { text: string }).text).join('')
     expect(text.length).toBeGreaterThan(0)
     expect(text.toUpperCase()).toContain('PONG')
-  }, 180_000)
-
-  it('drives the child to do real file work via its own bash tool', async () => {
-    workdir = await mkdtemp(join(tmpdir(), 'dsh-subagent-acp-e2e-'))
-    const childLaunch = resolveChildLaunch(join(workdir, '.dsh-child'))
-    ctx = new Context()
-    await ctx.plugin(SessionProjectionRegistry)
-    await mountWorkingDirectoryFixture(ctx)
-    await ctx.plugin(SubagentRuntime)
-    await ctx.plugin(LocalSubprocessRuntime)
-    await ctx.plugin(acp, {
-      providerName: 'acp',
-      command: childLaunch.command,
-      args: childLaunch.args,
-      // The child needs to act (run bash), so approve its permission prompts.
-      permission: 'allow',
-      env: childLaunch.env as Record<string, string>,
-    })
-
-    const run = await startExternalActivation(ctx, 'acp', {
-      cwd: workdir,
-      prompt: [{ type: 'text', text:
-        'Use the bash tool to write the text ACP_CHILD_WAS_HERE into a file named proof.txt '
-        + 'in the current directory. Then reply DONE.' }],
-      parent: fakeParent,
-      signal: new AbortController().signal,
-    })
-    const result = await run.result
-    await run.dispose()
-
-    expect(result.stopReason).toBe('completed')
-    // Assert the filesystem effect independently of the model response.
-    const proof = await readFile(join(workdir, 'proof.txt'), 'utf8')
-    expect(proof).toContain('ACP_CHILD_WAS_HERE')
   }, 180_000)
 })

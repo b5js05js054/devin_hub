@@ -10,10 +10,10 @@ import type {
 import type {
   SessionPendingInteraction, SessionStatus, SessionStatusSnapshot,
 } from '@deepseek-ai/dsh-client-ui-session/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
-import type { DirectoryFlowOwnerProps, WorkspaceBrowserProps } from '../src/client/contract/slots.ts'
+import type { DirectoryFlowOwnerProps, WorkspaceBrowserProps } from '../src/client/index.ts'
 import { createWorkspaceShortcutControls } from '../src/client/shortcuts.ts'
 import { createWorkspaceViewStore, FLAT_SESSION_ORDER_KEY } from '../src/client/stores.ts'
 import { UNGROUPED_KEY } from '../src/client/tree.ts'
@@ -107,6 +107,11 @@ const renderDirectoryFlowOnly: WorkspaceBrowserProps['renderSlot'] = (name: stri
 function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
   const controls = createWorkspaceShortcutControls()
   const store = createWorkspaceViewStore().create()
+  const insights = {
+    readMatch: vi.fn(async () => '可见消息全文'),
+    usageReport: vi.fn(async () => ({ sessionCount: 1, providerBilledUsd: null, rows: [] })),
+    rebuildSearchIndex: vi.fn(async () => true),
+  }
   const props: WorkspaceBrowserProps = {
     useShortcuts: select => select([]),
     useWorkspaceShortcuts: bindSnapshotSelector(controls.state),
@@ -128,6 +133,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     startSession: vi.fn(),
     open: vi.fn(),
     searchSessions: vi.fn(async () => ({ items: [], hasMore: false })),
+    useSessionInsights: hook(insights),
     searchResultLimit: 20,
     notifyArchivedNotOpenable: vi.fn(),
     renameWorkspace: vi.fn(async () => {}),
@@ -142,7 +148,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     ...overrides,
   }
   const view = render(<WorkspaceBrowser {...props} />)
-  return { view, props, store, controls }
+  return { view, props, store, controls, insights }
 }
 
 /** Re-render with (possibly) changed props — WorkspaceBrowser has no side channel. */
@@ -152,6 +158,127 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
 }
 
 describe('WorkspaceBrowser', () => {
+  it('opens a message preview separately from its Session and reports unavailable billing', async () => {
+    const main = sid('earlier')
+    const seq = SessionSeq(12)
+    const { props, insights } = mount({
+      useSessions: hook(sessionState([summary('earlier', 9)], { main })),
+      searchSessions: vi.fn(async () => ({ items: [{ sessionId: main, seq, role: 'user' as const, snippet: '片段' }], hasMore: false })),
+    })
+    fireEvent.click(screen.getByRole('button', { name: '会话用量' }))
+    expect(await screen.findByText('供应商实付金额未知')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: t('close') }))
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: '片段' } })
+    const snippet = await screen.findByText('片段')
+    const hit = snippet.closest('[role="treeitem"]')!
+    const preview = screen.getByRole('button', { name: '查看命中消息原文' })
+    preview.focus()
+    expect(document.activeElement).toBe(preview)
+    fireEvent.click(preview)
+    expect(await screen.findByText('可见消息全文')).toBeTruthy()
+    expect(insights.readMatch).toHaveBeenCalledWith({ sessionId: main, targetId: main, seq }, expect.any(AbortSignal))
+    expect(props.open).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: t('close') }))
+    fireEvent.keyDown(hit, { key: 'Enter' })
+    expect(props.open).toHaveBeenCalledExactlyOnceWith(main)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(insights.readMatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps navigation to a located history hit when the optional Session Remote is absent', async () => {
+    const target = sid('notes')
+    const { props } = mount({
+      useSessions: hook(sessionState([summary('notes', 1)], { main: target })),
+      useSessionInsights: hook(undefined),
+      searchSessions: async () => ({ items: [{ sessionId: target, seq: SessionSeq(8), role: 'user', snippet: 'history excerpt' }], hasMore: false }),
+    })
+    expect(screen.queryByRole('button', { name: t('usage.title') })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('search.sessions.aria') }))
+    const input = screen.getByPlaceholderText<HTMLInputElement>(t('search.placeholder'))
+    fireEvent.change(input, { target: { value: 'excerpt' } })
+    const hit = (await screen.findByText('history excerpt')).closest('[role="treeitem"]')!
+    expect(screen.queryByRole('button', { name: t('search.previewMatch') })).toBeNull()
+    fireEvent.click(screen.getByText(t('search.filters')))
+    expect(screen.queryByRole('button', { name: t('search.rebuild') })).toBeNull()
+    fireEvent.click(hit)
+    expect(props.open).toHaveBeenCalledExactlyOnceWith(target)
+    expect(input.value).toBe('')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(scrollIntoView.mock.instances.at(-1)).toBe(screen.getByText('notes').closest('[role="treeitem"]'))
+  })
+
+  it('keeps report, rebuild and exact text behind separate Session grants', async () => {
+    const anchor = sid('anchor')
+    const target = sid('other')
+    const access: WorkspaceBrowserProps['useSessionAccess'] = (id, action) =>
+      action === 'session/readSearchMatch' ? id === anchor : action === 'session/search'
+    const { props, insights } = mount({
+      useSessions: hook(sessionState([summary('anchor', 2), summary('other', 1)], { main: anchor })),
+      useSessionAccess: access,
+      searchSessions: async () => ({ items: [{ sessionId: target, seq: SessionSeq(12), role: 'user', snippet: 'matched words' }], hasMore: false }),
+    })
+    expect(screen.queryByRole('button', { name: t('usage.title') })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('search.sessions.aria') }))
+    fireEvent.change(screen.getByPlaceholderText(t('search.placeholder')), { target: { value: 'words' } })
+    const hit = (await screen.findByText('matched words')).closest('[role="treeitem"]')!
+    expect(screen.queryByRole('button', { name: '查看命中消息原文' })).toBeNull()
+    fireEvent.click(screen.getByText(t('search.filters')))
+    expect(screen.queryByRole('button', { name: t('search.rebuild') })).toBeNull()
+    fireEvent.keyDown(hit, { key: ' ' })
+    expect(props.open).toHaveBeenCalledExactlyOnceWith(target)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(insights.readMatch).not.toHaveBeenCalled()
+  })
+
+  it.each(['anchor', 'target', 'global'] as const)('dismisses a message preview when its %s read grant is revoked', async scope => {
+    const source = sid('source')
+    const target = sid('target')
+    const seq = SessionSeq(12)
+    const main = scope === 'global' ? undefined : source
+    const b = mount({
+      useSessions: hook(sessionState([summary('source', 2), summary('target', 1)], main === undefined ? {} : { main })),
+      searchSessions: async () => ({ items: [{ sessionId: target, seq, role: 'user', snippet: 'review excerpt' }], hasMore: false }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: t('search.sessions.aria') }))
+    fireEvent.change(screen.getByPlaceholderText(t('search.placeholder')), { target: { value: 'excerpt' } })
+    const preview = { name: t('search.previewMatch') }
+    fireEvent.click(await screen.findByRole('button', preview))
+    await screen.findByText('可见消息全文')
+    const request = main === undefined ? { targetId: target, seq } : { sessionId: source, targetId: target, seq }
+    expect(b.insights.readMatch).toHaveBeenCalledWith(request, expect.any(AbortSignal))
+
+    rerender(b, {
+      useSessionAccess: (id, action) => action !== 'session/readSearchMatch' || scope === 'global' || id !== (scope === 'target' ? target : source),
+      useRemoteAccess: action => action !== 'session/readSearchMatch' || scope !== 'global',
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', preview)).toBeNull()
+    rerender(b, allowAllAccess)
+    expect(screen.getByRole('button', preview)).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(b.insights.readMatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('rebuilds on request, refreshes the query, and dismisses a report when its grant is withdrawn', async () => {
+    const main = sid('anchor')
+    const b = mount({ useSessions: hook(sessionState([summary('anchor', 1)], { main })) })
+    fireEvent.click(screen.getByRole('button', { name: t('usage.title') }))
+    await screen.findByText(t('usage.bill'))
+    rerender(b, { useSessionAccess: (_id, action) => action !== 'session/usageReport' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: t('usage.title') })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('search.sessions.aria') }))
+    fireEvent.change(screen.getByPlaceholderText(t('search.placeholder')), { target: { value: 'words' } })
+    fireEvent.click(screen.getByText(t('search.filters')))
+    await screen.findByText(t('search.noMatches'))
+    expect(b.insights.rebuildSearchIndex).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: t('search.rebuild') }))
+    await screen.findByText(t('search.rebuilt'))
+    expect(b.insights.rebuildSearchIndex).toHaveBeenCalledExactlyOnceWith(main, expect.any(AbortSignal))
+    await waitFor(() => expect(b.props.searchSessions).toHaveBeenCalledTimes(2))
+  })
+
   it.each(['workspace', 'flat', 'ungrouped'] as const)('keeps %s recency independent of arrival order and saved manual positions', (mode) => {
     localStorage.clear()
     const preferences = createWorkspaceViewStore().create()
@@ -1508,7 +1635,7 @@ describe('WorkspaceBrowser', () => {
 
       await act(async () => { await vi.advanceTimersByTimeAsync(250) })
 
-      expect(searchSessions).toHaveBeenCalledWith('waterfall token', expect.any(AbortSignal))
+      expect(searchSessions).toHaveBeenCalledWith('waterfall token', expect.any(AbortSignal), expect.any(Object))
       expect(screen.getByText('Research notes')).toBeTruthy()
       expect(screen.getByText('Research Workspace')).toBeTruthy()
       expect(screen.getByText('…the waterfall token appears here…')).toBeTruthy()
@@ -1714,7 +1841,7 @@ describe('WorkspaceBrowser', () => {
       expect(input.value).not.toContain('\0')
       await act(async () => { await vi.advanceTimersByTimeAsync(250) })
       expect(searchSessions).toHaveBeenCalledOnce()
-      expect(searchSessions).toHaveBeenCalledWith(expected, expect.any(AbortSignal))
+      expect(searchSessions).toHaveBeenCalledWith(expected, expect.any(AbortSignal), expect.any(Object))
     } finally {
       vi.useRealTimers()
     }

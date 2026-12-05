@@ -71,6 +71,8 @@ On the first query for a workspace, the provider launches one server process for
 
 `workspace/symbol` searches the project containing the open source file. For TypeScript, `useSyntaxServer: never` routes the first search through the semantic server that loads the whole project. For a call query, the provider sends `textDocument/prepareCallHierarchy` at the cursor, then passes each returned item to `callHierarchy/incomingCalls` or `callHierarchy/outgoingCalls` before closing the source. Cancellation applies to each request.
 
+Editor requests share the same queue and pooled process. Each request opens the current buffers with their editor revisions, asks the server for text edits, then closes every buffer. Server capabilities determine which gestures are available. The IDE accepts plain-text completions and code actions with a complete direct edit. Snippets, commands, resource operations and actions requiring a resolve step are omitted.
+
 ### Observable success and failures
 
 A successful navigation returns normalized locations, and hover returns normalized text or a no-hover notice; empty results are successful no-result responses. The query fails when the server does not support the operation or the transient open/close synchronization (`LSP_UNSUPPORTED_OPERATION`), when the source is missing, non-regular, non-UTF-8, oversized, or outside the canonical workspace (rejected before the server starts), or when the server returns a malformed payload (`LSP_MALFORMED_RESPONSE`). A rejected protocol request reports the method and the server's error code when supplied. A hard-killed harness leaves servers running until they exit on their own — graceful shutdown happens only through service disposal.

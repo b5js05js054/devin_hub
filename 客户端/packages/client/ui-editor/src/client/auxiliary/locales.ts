@@ -1,6 +1,11 @@
 /** Copy owned by the read-only IDE auxiliary tools. */
+import { gitReviewEn, gitReviewZh } from './GitTools/locales.ts'
+import { languageEditEn, languageEditZh } from './LanguageTools/locales.ts'
+
 export const zh = {
-  title: '只读工具', git: 'Git', language: '语言工具',
+  ...languageEditZh,
+  ...gitReviewZh,
+  title: '工作区工具', git: 'Git', language: '语言工具',
   refreshGit: '刷新 Git 状态', gitIdle: '刷新以查看磁盘上的 Git 状态',
   staged: '已暂存（{count}）', unstaged: '未暂存（{count}）', untracked: '未跟踪（{count}）',
   openFile: '打开 {path}', clean: '工作区没有 Git 改动', detached: '分离的 HEAD', unborn: '尚无提交',
@@ -9,8 +14,8 @@ export const zh = {
   viewDiff: '查看 {path} 的差异', diff: '差异', stagedDiff: '已暂存差异：{path}', unstagedDiff: '未暂存差异：{path}',
   emptyPatch: '没有可显示的文本差异', binaryPatch: '二进制文件，无法预览文本差异',
   loading: '正在查询…', cancel: '取消查询',
-  savedOnly: '仅查询磁盘上已保存的文件，不包含未保存的编辑',
-  dirty: '请先保存文件，再使用语言工具', noFile: '先打开一个文件以使用语言工具',
+  savedOnly: '定义、引用和诊断查询使用磁盘上已保存的文件',
+  dirty: '请先保存文件，再查询定义、引用或诊断', noFile: '先打开一个文件以使用语言工具',
   noCursor: '移动光标以查询定义或引用', languageIdle: '选择一项语言查询',
   definition: '转到定义', references: '查找引用', diagnostics: '检查诊断',
   noDefinition: '没有找到定义', noReferences: '没有找到引用', noDiagnostics: '没有诊断问题',
@@ -29,7 +34,9 @@ export type AuxiliaryLocaleKey = keyof typeof zh
 
 /** English auxiliary tool copy. */
 export const en: Record<AuxiliaryLocaleKey, string> = {
-  title: 'Read-only tools', git: 'Git', language: 'Language tools',
+  ...languageEditEn,
+  ...gitReviewEn,
+  title: 'Workspace tools', git: 'Git', language: 'Language tools',
   refreshGit: 'Refresh Git status', gitIdle: 'Refresh to inspect Git status on disk.',
   staged: 'Staged ({count})', unstaged: 'Unstaged ({count})', untracked: 'Untracked ({count})',
   openFile: 'Open {path}', clean: 'No Git changes in the workspace.', detached: 'Detached HEAD', unborn: 'No commits yet',
@@ -38,8 +45,8 @@ export const en: Record<AuxiliaryLocaleKey, string> = {
   viewDiff: 'View diff for {path}', diff: 'Diff', stagedDiff: 'Staged diff: {path}', unstagedDiff: 'Unstaged diff: {path}',
   emptyPatch: 'No text diff to display.', binaryPatch: 'Binary file; no text diff preview is available.',
   loading: 'Querying…', cancel: 'Cancel query',
-  savedOnly: 'Queries use saved files on disk, not unsaved editor changes.',
-  dirty: 'Save the file before using language tools.', noFile: 'Open a file to use language tools.',
+  savedOnly: 'Definition, reference and diagnostic queries use saved files on disk.',
+  dirty: 'Save the file before querying definitions, references or diagnostics.', noFile: 'Open a file to use language tools.',
   noCursor: 'Move the cursor to query definitions or references.', languageIdle: 'Choose a language query.',
   definition: 'Go to definition', references: 'Find references', diagnostics: 'Check diagnostics',
   noDefinition: 'No definitions found.', noReferences: 'No references found.', noDiagnostics: 'No diagnostics.',

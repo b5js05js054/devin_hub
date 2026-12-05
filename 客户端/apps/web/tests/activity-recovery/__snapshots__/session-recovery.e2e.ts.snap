@@ -1,0 +1,15 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`presents the empty recovery page in Chinese through the keyboard 1`] = `
+"- region "活动与恢复":
+  - heading "活动与恢复" [level=2]
+  - paragraph: 宿主关闭期间，目标续跑、提醒投递和后台作业均会停止。打开此页只查看状态。
+  - heading "目标" [level=3]
+  - paragraph: 此会话没有目标。
+  - heading "提醒" [level=3]
+  - paragraph: 此会话没有保留的提醒。
+  - paragraph: 宿主重新启动后可能投递到期提醒。投递记录仅确认消息已进入收件箱，执行结果请在会话中查看。
+  - heading "后台作业" [level=3]
+  - paragraph: 宿主当前未报告属于此会话的作业。
+  - paragraph: 宿主重启后，旧作业不会自动重跑。需要再次运行时，请在会话中明确发起新作业。"
+`;

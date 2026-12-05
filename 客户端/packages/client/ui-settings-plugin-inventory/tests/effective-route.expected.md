@@ -1,0 +1,8 @@
+- heading "Model route" [level=3]
+- term: Provider
+- definition: offline-catalog Deployment default
+- term: Model
+- definition: refreshed-route Deployment default
+- term: Reasoning effort
+- definition: high Deployment default
+- paragraph: No route for this provider in the current catalog

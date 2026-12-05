@@ -1,0 +1,3 @@
+- insert:
+    - id: project-memory
+      name: '@deepseek-ai/dsh-experimental-project-memory'

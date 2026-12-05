@@ -92,6 +92,7 @@ window.__ModuleLoader__.load({
 		var PLUGIN_ID = "bailan-expert-orchestrator";
 		var NS = "expertSources";
 		var SLOT_ID = "expert-sources";
+		var DEPLOY_ROW = "dsh-expert-orchestrator";
 		var REMOTE_NS = "expertSources";
 		/** 宿主内置来源 id：不可停用、不可删除。 */
 		var BUILTIN_SOURCE_ID = "bundled-core";
@@ -398,11 +399,11 @@ window.__ModuleLoader__.load({
 		function jsonParameter(name, typeSymbol, schema) {
 			return { name: name, wire: name, source: "json", codec: strictCodec(typeSymbol, schema) };
 		}
-		function sourceMethod(method, parameters, resultSchema) {
+		function sourceMethod(method, parameters, resultSchema, namespace = REMOTE_NS) {
 			return {
-				id: PLUGIN_ID + "#" + REMOTE_NS + "/" + method,
-				service: REMOTE_NS,
-				namespace: REMOTE_NS,
+				id: PLUGIN_ID + "#" + namespace + "/" + method,
+				service: namespace,
+				namespace: namespace,
 				method: method,
 				invocation: { kind: "direct" },
 				parameters: parameters,
@@ -442,11 +443,81 @@ window.__ModuleLoader__.load({
 			sourceMethod("saveTeam", [jsonParameter("input", "ExpertTeamInput", teamInputSchema), jsonParameter("expectedRevision", "number", revisionParameter), jsonParameter("sessionId", "string", sessionIdParameter)], composerStateSchema),
 			sourceMethod("deleteTeam", [jsonParameter("teamId", "string", vString(1, 64)), jsonParameter("expectedRevision", "number", revisionParameter), jsonParameter("sessionId", "string", sessionIdParameter)], composerStateSchema),
 		];
-		var TYPERT_REMOTE = { package: PLUGIN_ID, descriptors: EXPERT_SOURCES_DESCRIPTORS };
+		var importKindSchema = vEnum(["expert", "skill"]);
+		var importName = vString(1, 64);
+		var importInput = vObject({ kind: importKindSchema, source: vString(1, 160), text: vString(1, 65536) });
+		var importPreview = vObject({ kind: importKindSchema, name: importName, description: vString(1, 512), version: vString(1, 64), source: vString(1, 160),
+			path: vString(1, 128), body: vString(1, 65536), requiresSkills: vArray(importName), missing: vArray(importName),
+			directory: vString(1, 32768), conflict: vBoolean(), token: vString(64, 64) });
+		var importParameters = [jsonParameter("sessionId", "string", sessionIdParameter), jsonParameter("input", "ProjectMarkdown", importInput)];
+		var IMPORT_DESCRIPTORS = [sourceMethod("preview", importParameters, importPreview, "expertImports"),
+			sourceMethod("confirm", importParameters.concat([jsonParameter("token", "string", vString(64, 64))]), vObject({ path: vString(1, 128) }), "expertImports")];
+		var boardId = vString(1, 272);
+		var boardSession = jsonParameter("sessionId", "string", sessionIdParameter);
+		var boardRow = vObject({ id: vString(1, 64), title: vString(0, 512), status: vString(0, 128), owner: vString(0, 256) });
+		var BOARD_DESCRIPTORS = [
+			sourceMethod("list", [boardSession], vObject({ boards: vArray(boardId), total: vInt(0) }), "expertBoards"),
+			sourceMethod("snapshot", [boardSession, jsonParameter("board", "string", boardId)],
+				vObject({ board: boardId, revision: vInt(0), total: vInt(0), tasks: vArray(boardRow) }), "expertBoards"),
+		];
+		var TYPERT_REMOTE = { package: PLUGIN_ID, descriptors: EXPERT_SOURCES_DESCRIPTORS.concat(IMPORT_DESCRIPTORS, BOARD_DESCRIPTORS) };
 		//#endregion
 
 		//#region 双语词条（zh 为 key 集真相源，en 逐 key 对齐；占位符用平台 {word} 形式）
 		var zh = {
+			"board.title": "专家项目板",
+			"board.choose": "选择项目板",
+			"board.none": "此工作区没有项目板。",
+			"board.refresh": "刷新项目板",
+			"board.loading": "正在读取项目板…",
+			"board.error": "无法读取项目板。请检查文件或 Python 环境后刷新。",
+			"board.rev": "版本 {revision} · 显示 {shown}/{total} 项任务",
+			"board.limit": "显示 {shown}/{total} 块板",
+			"board.draft": "草案",
+			"board.pending": "等待依赖",
+			"board.ready": "待认领",
+			"board.running": "执行中",
+			"board.done": "已完成",
+			"board.failed": "失败",
+			"board.rejected": "已否决",
+			"board.escalated": "待人工处理",
+			"import.title": "导入项目专家或技能",
+			"import.hint": "选择本地 Markdown。支持 name、description、title、version、requiresSkills。导入使用当前预设的权限。",
+			"import.session": "目标会话",
+			"import.choose": "选择已打开的会话",
+			"import.kind": "定义类型",
+			"import.expert": "专家",
+			"import.skill": "技能",
+			"import.file": "Markdown 文件",
+			"import.preview": "预览导入",
+			"import.confirm": "确认写入项目",
+			"import.cancel": "取消预览",
+			"import.source": "来源文件",
+			"import.version": "版本",
+			"import.target": "目标路径",
+			"import.dependencies": "依赖技能",
+			"import.missing": "缺少技能：{names}",
+			"import.duplicate": "项目已有同名定义，请更改名称后重新预览。",
+			"import.done": "已写入 {path}",
+			"import.fail": "无法导入。请检查所选会话、文件和项目的写入权限。",
+			"import.invalid": "请检查 Markdown 的 frontmatter，仅使用列出的字段，并将名称写成小写连字符格式。",
+			"import.size": "文件须为 UTF-8 Markdown，最多 64 KiB。",
+			"import.stale": "工作区或定义已改变，请重新预览。",
+			"import.readOnly": "当前会话为只读，无法写入项目。",
+			"import.unavailable": "请打开本地项目会话，并确认技能目录可用。",
+			"deploy.summary": "设置任务认领方式与专家回执大小。",
+			"deploy.claim": "提示级自动认领",
+			"deploy.claimHint": "只读派工或明确交给项目经理的纯规划任务遇到任务编号时尝试认领。带任务编号的实施派工始终要求先认领成功。",
+			"deploy.size": "回执大小上限（字节）",
+			"deploy.sizeHint": "按 UTF-8 字节计算。超限时保存完整回执并返回读取方式。",
+			"deploy.invalid": "请输入至少 4096 的整数，或留空以恢复默认值。",
+			"deploy.overridden": "已覆盖",
+			"deploy.reset": "恢复默认",
+			"deploy.unavailable": "宿主暂未提供专家设置。",
+			"deploy.readOnly": "当前配置为只读。",
+			"deploy.failed": "保存失败。请检查当前值，重新打开页面后再试。",
+			"deploy.save": "保存",
+			"deploy.saving": "正在保存…",
 			"settings.nav": "白岚专家提供 · 专家来源",
 			"settings.title": "白岚专家提供 · 专家来源",
 			"settings.subtitle": "专家来源管理",
@@ -628,6 +699,59 @@ window.__ModuleLoader__.load({
 			"composer.err.missing": "团队不存在或已被删除。",
 		};
 		var en = {
+			"board.title": "Expert project boards",
+			"board.choose": "Select a project board",
+			"board.none": "This workspace has no project boards.",
+			"board.refresh": "Refresh project boards",
+			"board.loading": "Reading project boards…",
+			"board.error": "Could not read the project board. Check the files and Python installation, then refresh.",
+			"board.rev": "Revision {revision} · Showing {shown} of {total} tasks",
+			"board.limit": "Showing {shown} of {total} boards",
+			"board.draft": "Draft",
+			"board.pending": "Waiting for dependencies",
+			"board.ready": "Ready",
+			"board.running": "Running",
+			"board.done": "Completed",
+			"board.failed": "Failed",
+			"board.rejected": "Rejected",
+			"board.escalated": "Requires attention",
+			"import.title": "Import a project expert or skill",
+			"import.hint": "Choose a local Markdown file with name and description. Optional fields are title, version and requiresSkills. The current preset supplies permissions.",
+			"import.session": "Destination session",
+			"import.choose": "Choose an open session",
+			"import.kind": "Definition type",
+			"import.expert": "Expert",
+			"import.skill": "Skill",
+			"import.file": "Markdown file",
+			"import.preview": "Preview import",
+			"import.confirm": "Import into project",
+			"import.cancel": "Cancel preview",
+			"import.source": "Source file",
+			"import.version": "Version",
+			"import.target": "Destination",
+			"import.dependencies": "Required skills",
+			"import.missing": "Missing skills: {names}",
+			"import.duplicate": "This name is already in use. Choose another name and preview again.",
+			"import.done": "Imported {path}",
+			"import.fail": "Could not import. Check the selected session, file and workspace write access.",
+			"import.invalid": "Check the Markdown frontmatter. Use the supported fields and a lowercase kebab-case name.",
+			"import.size": "Choose a UTF-8 Markdown file of 64 KiB or less.",
+			"import.stale": "The workspace or definition changed. Preview the file again.",
+			"import.readOnly": "This session has read-only workspace access.",
+			"import.unavailable": "Open a local project session with an available skill catalog.",
+			"deploy.summary": "Set task claiming and the maximum size of expert receipts.",
+			"deploy.claim": "Advisory auto-claim",
+			"deploy.claimHint": "Try to claim referenced tasks on read-only dispatches or when a project manager is explicitly asked to plan only. Implementation work with a task ID always requires a successful claim.",
+			"deploy.size": "Receipt size limit (bytes)",
+			"deploy.sizeHint": "Measured in UTF-8 bytes. Larger receipts are saved in full with retrieval instructions.",
+			"deploy.invalid": "Enter a whole number of at least 4096, or leave it blank to restore the default.",
+			"deploy.overridden": "Overridden",
+			"deploy.reset": "Restore default",
+			"deploy.unavailable": "The host is not serving expert settings.",
+			"deploy.readOnly": "This configuration is read-only.",
+			"deploy.failed": "Could not save. Reopen the page to review the current values and try again.",
+			"deploy.save": "Save",
+			"deploy.saving": "Saving…",
 			"settings.nav": "白岚专家提供 · 专家来源",
 			"settings.title": "白岚专家提供 · 专家来源",
 			"settings.subtitle": "Expert source management",
@@ -821,6 +945,11 @@ window.__ModuleLoader__.load({
 
 		//#region 面板样式（一次注入，随插件卸载移除；类名前缀 eso-）
 		var CSS = [
+			".eso-board select{display:block;max-width:100%;margin-block:6px}.eso-board ul{padding-inline-start:1.25em;overflow-wrap:anywhere}",
+			".eso-import{display:grid;gap:8px;justify-items:start}.eso-import input,.eso-section select{max-width:100%}.eso-import-review{max-width:100%;overflow-wrap:anywhere}.eso-import-review pre{max-height:16rem;overflow:auto;white-space:pre-wrap}.eso-import-review dd{margin-inline-start:1em}",
+			".eso-config-claim{display:grid;gap:6px;margin-block-end:22px}",
+			".eso-config-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:14px;font-weight:500}",
+			".eso-config-hint{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}",
 			".eso-panel{display:flex;flex-direction:column;gap:16px;font-size:14px;line-height:1.5}",
 			".eso-title{font-size:16px;font-weight:600;margin:0}",
 			".eso-desc{opacity:.72;margin:4px 0 0}",
@@ -1057,6 +1186,119 @@ window.__ModuleLoader__.load({
 			return String(text).split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "");
 		}
 		//#endregion
+
+		function ProjectBoards({ sessionId, listBoards, readBoard, t }) {
+			var h = React.createElement;
+			var [name, setName] = React.useState("");
+			var [refresh, setRefresh] = React.useState(0);
+			var [list, setList] = React.useState(null);
+			var [result, setResult] = React.useState(null);
+			React.useEffect(() => {
+				var current = true;
+				listBoards(sessionId).then(value => {
+					if (current) setList({ refresh, value });
+				}, () => { if (current) setList({ refresh, error: true }); });
+				return () => { current = false; };
+			}, [sessionId, refresh, listBoards]);
+			var inventory = list?.refresh === refresh ? list : null;
+			var selected = inventory?.value?.boards.includes(name) ? name : "";
+			React.useEffect(() => {
+				if (!selected) return;
+				var current = true;
+				readBoard(sessionId, selected).then(value => {
+					if (current) setResult({ refresh, selected, value });
+				}, () => { if (current) setResult({ refresh, selected, error: true }); });
+				return () => { current = false; };
+			}, [sessionId, selected, refresh, readBoard]);
+			var detail = result?.selected === selected && result.refresh === refresh ? result : null;
+			var snapshot = detail?.value;
+			var boards = inventory?.value?.boards;
+			var statusNames = ["draft", "pending", "ready", "running", "done", "failed", "rejected", "escalated"];
+			return h("section", { className: "eso-board", "aria-label": t("board.title") }, h("h3", null, t("board.title")),
+				h("button", { type: "button", className: "eso-btn", onClick: () => setRefresh(n => n + 1) }, t("board.refresh")),
+				(!inventory || (selected && !detail)) && h("p", { role: "status" }, t("board.loading")),
+				(inventory?.error || detail?.error) && h("p", { role: "alert" }, t("board.error")),
+				boards?.length === 0 && h("p", null, t("board.none")),
+				boards?.length > 0 && h("select", { "aria-label": t("board.choose"), value: selected, onChange: e => { setResult(null); setName(e.target.value); } },
+					h("option", { value: "" }, t("board.choose")), boards.map(id => h("option", { key: id, value: id }, id))),
+				boards && boards.length < inventory.value.total && h("small", null, format(t("board.limit"), { shown: boards.length, total: inventory.value.total })),
+				snapshot && h("div", null, h("p", null, format(t("board.rev"), { revision: snapshot.revision, shown: snapshot.tasks.length, total: snapshot.total })),
+					h("ul", { "aria-label": selected }, snapshot.tasks.map(task => h("li", { key: selected + "/" + task.id },
+						h("code", null, task.id), " · ", h("strong", null, task.title), " · ", statusNames.includes(task.status) ? t("board." + task.status) : task.status,
+						task.owner && " · " + task.owner)))));
+		}
+
+		function importFailure(cause) {
+			var reason = messageOf(cause).split("project-import/").pop();
+			if (["kind", "field", "name", "source", "frontmatter", "unsupported-field", "body"].includes(reason)) return "import.invalid";
+			if (reason === "file") return "import.size";
+			if (reason === "duplicate") return "import.duplicate";
+			if (reason === "stale-preview" || reason === "dependencies") return "import.stale";
+			if (reason === "read-only") return "import.readOnly";
+			if (["workspace-unavailable", "local-workspace-required", "catalog-unavailable", "outside-workspace"].includes(reason)) return "import.unavailable";
+			return "import.fail";
+		}
+
+		function ProjectImportForm({ t, sessionId, kind, previewDefinition, confirmDefinition }) {
+			var h = React.createElement;
+			var [file, setFile] = React.useState(null);
+			var [review, setReview] = React.useState(null);
+			var [busy, setBusy] = React.useState(false);
+			var [error, setError] = React.useState("");
+			var [receipt, setReceipt] = React.useState("");
+			var fileInput = React.useRef(null);
+			async function preview() {
+				if (!file || busy) return;
+				setBusy(true); setError(""); setReceipt(""); setReview(null);
+				try {
+					if (file.size > 65536) throw new Error("project-import/file");
+					var text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+					var input = { kind, source: file.name, text };
+					var details = await previewDefinition(sessionId, input);
+					setReview({ input, details });
+				} catch (cause) { setError(importFailure(cause)); }
+				finally { setBusy(false); }
+			}
+			async function confirm() {
+				if (!review || busy) return;
+				setBusy(true); setError("");
+				try {
+					var saved = await confirmDefinition(sessionId, review.input, review.details.token);
+					setReceipt(saved.path); setFile(null); fileInput.current.value = "";
+				} catch (cause) { setError(importFailure(cause)); }
+				finally { setReview(null); setBusy(false); }
+			}
+			var details = review?.details;
+			function row(label, content) { return h("div", null, h("dt", null, t(label)), h("dd", null, content)); }
+			return h("div", { className: "eso-import" },
+				h("label", null, t("import.file"), h("input", { ref: fileInput, type: "file", accept: ".md,text/markdown", disabled: busy || !sessionId,
+					onChange: event => { setFile(event.target.files[0] ?? null); setReview(null); setError(""); setReceipt(""); } })),
+				h("button", { type: "button", className: "eso-btn", disabled: !file || !sessionId || busy, onClick: preview }, t("import.preview")),
+				details && h("div", { className: "eso-import-review" }, h("h5", null, details.name), h("p", null, details.description),
+					h("dl", null, row("import.source", details.source), row("import.version", details.version), row("import.target", h("code", null, details.directory + "/" + details.path)),
+						details.requiresSkills.length > 0 && row("import.dependencies", details.requiresSkills.join(", "))),
+					h("pre", null, details.body), details.conflict && h("p", { role: "alert" }, t("import.duplicate")),
+					details.missing.length > 0 && h("p", { role: "alert" }, format(t("import.missing"), { names: details.missing.join(", ") })),
+					h("button", { type: "button", className: "eso-btn", disabled: busy, onClick: () => setReview(null) }, t("import.cancel")),
+					h("button", { type: "button", className: "eso-btn", disabled: busy || details.conflict || details.missing.length > 0, onClick: confirm }, t("import.confirm"))),
+				error && h("p", { role: "alert" }, t(error)), receipt && h("p", { role: "status" }, format(t("import.done"), { path: receipt })));
+		}
+
+		function ProjectImportSection({ t, useSessions, previewDefinition, confirmDefinition }) {
+			var h = React.createElement;
+			var sessions = useSessions(state => state.byId);
+			var opened = Object.values(sessions).filter(row => (row.retainedBy.mainView ?? 0) > 0);
+			var [choice, setChoice] = React.useState(undefined);
+			var [kind, setKind] = React.useState("expert");
+			var selected = opened.find(row => row.id === choice) ?? (choice === undefined && opened.length === 1 ? opened[0] : undefined);
+			return h("section", { className: "eso-section", "aria-label": t("import.title") }, h("h4", { className: "eso-section-title" }, t("import.title")),
+				h("p", { className: "eso-hint" }, t("import.hint")),
+				h("label", null, t("import.session"), h("select", { value: selected?.id ?? "", onChange: event => setChoice(event.target.value) },
+					h("option", { value: "" }, t("import.choose")), opened.map(row => h("option", { key: row.id, value: row.id }, row.displayTitle || row.id)))),
+				h("label", null, t("import.kind"), h("select", { value: kind, onChange: event => setKind(event.target.value) },
+					h("option", { value: "expert" }, t("import.expert")), h("option", { value: "skill" }, t("import.skill")))),
+				h(ProjectImportForm, { key: JSON.stringify([selected?.id, kind]), sessionId: selected?.id, kind, t, previewDefinition, confirmDefinition }));
+		}
 
 		//#region 面板组件
 		/**
@@ -1774,6 +2016,7 @@ window.__ModuleLoader__.load({
 						},
 					}, t("settings.reload"))),
 				React.createElement("p", { className: "eso-desc" }, t("settings.desc")),
+				props.previewDefinition && React.createElement(ProjectImportSection, { t, useSessions: props.useSessions, previewDefinition: props.previewDefinition, confirmDefinition: props.confirmDefinition }),
 				React.createElement("section", { className: "eso-section", "aria-label": t("rec.title") },
 					React.createElement("h4", { className: "eso-section-title" }, t("rec.title")),
 					React.createElement("p", { className: "eso-hint" }, t("rec.desc")),
@@ -2720,6 +2963,73 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 
+		/** The shared staged form addresses scalar fields. Map its budget field to the nested Host path on read and write. */
+		function expertSettingsScope(scope) {
+			function fields(layer) {
+				if (layer == null) return undefined;
+				var result = {};
+				if (Object.hasOwn(layer, "autoClaim")) result.autoClaim = layer.autoClaim;
+				if (layer.expertTools && Object.hasOwn(layer.expertTools, "maxResultBytes")) result.maxResultBytes = layer.expertTools.maxResultBytes;
+				return result;
+			}
+			var previous, projected;
+			return {
+				subscribe: function (listener) { return scope.subscribe(listener); },
+				getSnapshot: function () {
+					var state = scope.getSnapshot();
+					if (state !== previous) {
+						previous = state;
+						projected = { ...state, value: fields(state.value), user: fields(state.user), base: fields(state.base) };
+					}
+					return projected;
+				},
+				mutate: function (ops, revision) {
+					return scope.mutate(ops.map(op => op.path[0] === "maxResultBytes" ? { ...op, path: ["expertTools", "maxResultBytes"] } : op), revision);
+				},
+			};
+		}
+
+		function registerExpertSettings(owner) {
+			var forms = owner.configForms;
+			if (typeof forms.whileServed !== "function") return;
+			owner.effect(() => forms.whileServed([DEPLOY_ROW], () => owner.slots.inject("plugins.row.config", function () {
+				var ui = require("@deepseek-ai/dsh-client-ui-primitives");
+				var bytes = ui.settingsNumberField("maxResultBytes");
+				var model = new ui.SettingsFormModel(expertSettingsScope(forms.get(DEPLOY_ROW)), [
+					{ field: "autoClaim", format: String, parse: text => ({ kind: "set", value: text === "true" }) },
+					{ ...bytes, parse: function (text) {
+						var write = bytes.parse(text);
+						if (write?.kind !== "set") return write;
+						return Number.isInteger(write.value) && write.value >= 4096 ? write : undefined;
+					} },
+				]);
+				var snapshot = model.bind(() => ({ ...model.shell(), claim: model.field("autoClaim"), budget: model.field("maxResultBytes") }));
+				var face = { ...model.actions(), hooks: { expertConfig: snapshot } };
+				var off = owner.slots.register({ name: "plugins.row.config", key: PLUGIN_ID + "#" + DEPLOY_ROW, locale: NS,
+					inject: () => face }, function ExpertConfig(props) {
+					var t = props.t;
+					var state = props.useExpertConfig(snapshot => snapshot);
+					if (props.view === "summary") return t("deploy.summary");
+					var disabled = !state.writable || state.saving;
+					return React.createElement(ui.SettingsForm, { state, onSave: props.save, onDiscard: props.discard, labels: {
+						unavailable: t("deploy.unavailable"), readOnly: t("deploy.readOnly"), saveFailed: t("deploy.failed"), save: t("deploy.save"), saving: t("deploy.saving"),
+					} },
+						React.createElement("div", { className: "eso-config-claim" },
+							React.createElement("div", { className: "eso-config-line" },
+								React.createElement(ui.Switch, { label: t("deploy.claim"), title: t("deploy.claimHint"), checked: state.claim.text === "true", disabled,
+									onChange: next => props.edit("autoClaim", String(next)) }),
+								t("deploy.claim"),
+								state.claim.overridden && React.createElement(ui.Tag, { tone: "neutral" }, t("deploy.overridden")),
+								state.claim.overridden && React.createElement(ui.Button, { size: "sm", disabled, onClick: () => props.resetField("autoClaim") }, t("deploy.reset"))),
+							React.createElement("p", { className: "eso-config-hint" }, t("deploy.claimHint"))),
+						React.createElement(ui.SettingsValueField, { ...state.budget, id: "expert-receipt-size", label: t("deploy.size"), hint: t("deploy.sizeHint"), numeric: true,
+							overriddenLabel: t("deploy.overridden"), invalidLabel: t("deploy.invalid"), resetLabel: t("deploy.reset"), disabled,
+							onEdit: text => props.edit("maxResultBytes", text), onReset: () => props.resetField("maxResultBytes") }));
+				});
+				return function () { off(); model.dispose(); };
+			})), "expert deployment settings");
+		}
+
 		//#region 入口
 		/** 宿主客户端服务依赖：slots（面板注册）、locale（双语词条）、remote（Typert 通道）。 */
 		var inject = ["slots", "locale", "remote"];
@@ -2740,17 +3050,28 @@ window.__ModuleLoader__.load({
 
 			ctx.effect(function () { return ctx.locale.register(NS, { zh: zh, en: en }); }, "expert-sources: dictionaries");
 			var t = ctx.locale.bind(NS);
+			ctx.inject(["configForms"], registerExpertSettings);
 
 			// namespace 是独立 Cordis 服务：必须挂载后 ctx.get() 获取，
 			// 直接读 ctx.remote.expertSources 会要求预先注入并死锁（先例同款注释）。
 			var disposeRemote = await ctx.remote.$mount(TYPERT_REMOTE);
 			var remote = ctx.get("remote." + REMOTE_NS);
+			var imports = ctx.get("remote.expertImports");
+			var boards = ctx.get("remote.expertBoards");
+			var listBoards = sessionId => boards.list(sessionId).then(unwrap);
+			var readBoard = (sessionId, name) => boards.snapshot(sessionId, name).then(unwrap);
+			ctx.slots.inject("conversation.agent-team.project-boards", () => ctx.slots.register({
+				name: "conversation.agent-team.project-boards", locale: NS,
+				inject: () => ({ listBoards, readBoard }),
+			}, props => React.createElement(ProjectBoards, { ...props, key: props.sessionId })));
+			var previewDefinition = (sessionId, input) => imports.preview(sessionId, input).then(unwrap);
+			var confirmDefinition = (sessionId, input, token) => imports.confirm(sessionId, input, token).then(unwrap);
 			if (remote === undefined) throw new Error("expert-sources Remote 挂载后不可用");
 
 			ctx.slots.inject("settings.section", function () { return ctx.slots.register(
 				// label 是 thunk：nav 行每次渲染读取，locale 切换后自动跟随。
 				{ name: "settings.section", id: SLOT_ID, order: 17, label: function () { return t("settings.nav"); }, locale: NS, icon: "package" },
-				function (props) { return React.createElement(ExpertSourcesSettings, Object.assign({}, props, { remote: remote })); },
+				function (props) { return React.createElement(ExpertSourcesSettings, Object.assign({}, props, { remote: remote, previewDefinition, confirmDefinition })); },
 			); });
 
 			// 输入框工具行的「专家」芯片。slots.inject 等到会话输入框声明该 slot 后才注册，

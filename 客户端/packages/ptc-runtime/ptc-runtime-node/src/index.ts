@@ -337,7 +337,7 @@ export class NodePtcRuntime extends PtcRuntime {
         setImmediate(() => { processFinished(outcome) })
       }, (error: unknown) => { finish({ kind: confined !== undefined && isRunnerSpawnFailure(error, confined.argv[0], spec.cwd) ? 'sandbox-unavailable' : 'worker-exit', message: messageOf(error) }) })
     } catch (error: unknown) {
-      if (parsing) finish({ kind: 'exception', message: programSyntaxMessage(error) })
+      if (parsing) finish({ kind: 'exception', message: programSyntaxMessage(error, spec.program) })
       else finish({ kind: error instanceof SandboxUnavailableError ? 'sandbox-unavailable' : 'worker-exit', message: messageOf(error) })
     }
     return await result.promise

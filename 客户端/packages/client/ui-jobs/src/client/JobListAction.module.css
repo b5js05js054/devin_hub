@@ -291,7 +291,11 @@
 }
 
 .kind {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   padding: 0 5px;
   border-radius: var(--dsw-radius-xs);
   background: var(--dsw-alias-fill-l2);
@@ -312,7 +316,8 @@
 /* A failed task's detail is the producer's raw text, so it has no bound;
    without this it widens the row past the menu instead of eliding like .label. */
 .status {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 60%;
   overflow: hidden;
   color: var(--dsw-alias-label-tertiary);
@@ -320,6 +325,17 @@
   line-height: 16px;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.owner {
+  overflow-wrap: anywhere;
+}
+
+.lifecycle {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 16px;
 }
 
 .duration {

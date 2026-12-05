@@ -4,7 +4,7 @@
 - 测试由用户自己运行;助手只做快速类型检查,不跑长命令
 - 登录方式:点登录跳浏览器到自己的网站 → OAuth(PKCE)回调 → 卡密激活 → 进工作区;不带原版的拦截功能
 - 欢迎页不要 API Key / 稍后配置 / 官方 DeepSeek OAuth
-- 允许 http;网站 http://devin.ainu.eu.cc,nginx 把 `/api/` 转发到 8002
+- 允许 http;网站 http://devin.tkaw.cloud,nginx 把 `/api/` 转发到 8002
 - 后端与前端 dist 由用户自行部署
 - 临时测试代码验证后必须删除
 - `.cmd` 文件保持纯 ASCII(cmd 按 GBK 解析)

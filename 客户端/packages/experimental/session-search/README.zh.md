@@ -29,7 +29,16 @@ kind: "package-bundle"
 
 启用或关闭组合包会在运行中的 Host 注册或移除其全局工具，因此所有预设（包括 minimal）中的每个智能体都会在下一次请求时看到变化。
 
-此配置包启用智能体的搜索工具。侧边栏搜索保留现有行为。
+打开会话，选择**搜索会话**并输入词语或短语。可按消息角色和 UTC 日期筛选，打开命中项即可读取对应位置的当前正文。索引数据丢失后，选择**重建消息索引**。关闭索引时仍可使用**会话用量**。
+
+安装此包的 base 配置档可通过 [CLI 配置补丁](cli.patch.yml)运行命令。将示例补丁路径改为安装位置，使用自己的会话 ID 和搜索结果中的消息序号。使用 `--json` 获取结构化输出，或用 `--lang zh` 查看中文。
+
+```sh
+dsh --profile insights --patch ./cli.patch.yml usage session-17 --group model
+dsh --profile insights --patch ./cli.patch.yml search session-17 "meeting notes" --role user
+dsh --profile insights --patch ./cli.patch.yml read session-17 session-42 9
+dsh --profile insights --patch ./cli.patch.yml rebuild session-17
+```
 
 -----
 
@@ -41,7 +50,7 @@ kind: "package-bundle"
 
 [`cordis.patch.yml`](cordis.patch.yml) 插入 Host 组 `optional-session-search`，在全局工具层注册这些工具。后续配置补丁可以按 id 覆盖其条目。[配置组合器](../../boot/app-boot/README.zh.md) 负责补丁顺序和错误处理。
 
-该组拥有独立的 `sessionQuery` 提供方和惰性打开的 `:memory:` 索引，关闭组合包时释放。Host 的元数据服务仍使用 `openAt: never`。
+智能体工具使用按需打开的内存语义索引。侧边栏与 CLI 共用当前配置档的 `profiles/<profile>/message-search.sqlite` 数据库，首次使用时打开。它只保留本会话当前可见的用户输入和助手文本。基础配置档不会打开搜索数据库。
 
 </details>
 
@@ -67,7 +76,7 @@ kind: "package-bundle"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- 组合包在首次搜索后持有一个内存索引。应用重启或重新开关组合包后索引会重建。搜索仍仅限获授权的工作区。
+- 关闭组合包会关闭数据库。最近的派生索引保留在磁盘上，供下次启用时使用。删除配置档或清理本地会话数据时应一并考虑该文件。
 
 -----
 

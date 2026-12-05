@@ -1,0 +1,11 @@
+- id: token-meter
+  config:
+    rates:
+      - provider: deepseek-official
+        model: deepseek-v4-flash
+        version: fixture-2026
+        effectiveFrom: 0
+        input: 1
+        output: 2
+        cacheRead: 0
+        cacheWrite: 0

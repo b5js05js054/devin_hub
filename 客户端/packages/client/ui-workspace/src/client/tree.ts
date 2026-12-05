@@ -98,6 +98,8 @@ export interface SearchResultNode {
   /** In the registry-global archive set: shown grayed and not openable. */
   archived: boolean
   snippet?: string
+  seq?: NonNullable<SessionSearchResultItem['seq']>
+  role?: NonNullable<SessionSearchResultItem['role']>
 }
 
 /** Bounded merged search projection plus the refine-query hint bit. */
@@ -613,7 +615,10 @@ export function deriveSearchResults(
           : { pendingInteraction }),
         completed: status?.completionUnread === true,
         archived: archived.has(summary.id),
-        ...match === undefined ? {} : { snippet: match.snippet },
+        ...match === undefined ? {} : { snippet: match.snippet,
+          ...match.seq === undefined ? {} : { seq: match.seq },
+          ...match.role === undefined ? {} : { role: match.role },
+        },
       }
     }),
     hasMore: content.hasMore || ordered.length > limit,

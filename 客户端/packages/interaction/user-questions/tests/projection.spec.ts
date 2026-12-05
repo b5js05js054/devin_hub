@@ -301,6 +301,19 @@ describe('userQuestions projection fold', () => {
     expect(() => viewSchema.parse({ active: [{ ...full, callId: '' }], settled: [] })).toThrow()
   })
 
+  it('reconstructs generated IDs from flat and batched calls, including a pending sub-call', () => {
+    const single = { question: 'Choose?', multi_select: false }
+    const mixed = { questions: [{ question: 'First?' }, { id: 'q1', question: 'Reserved?' }, { question: 'Last?' }] }
+    expect(questionsOf(JSON.stringify(mixed))?.map(q => q.id)).toEqual(['q2', 'q1', 'q3'])
+    const pending = event(1, 'tool/ptc-dispatch', {
+      rootCallId: ToolCallId('root'), parentCallId: ToolCallId('root'), subCallId: callId,
+      name: 'ask_user_question', arguments: single, isError: false,
+      content: [{ type: 'text', text: JSON.stringify({ pending: true, callId }) }],
+    })
+    expect(foldUserQuestions([pending]).active).toMatchObject([{ state: 'continued',
+      questions: [{ id: 'q1', question: 'Choose?', multiSelect: false }] }])
+  })
+
   it('reads only well-formed question batches out of the arguments', () => {
     expect(questionsOf('{"questions":[]}')).toBeNull()
     expect(questionsOf('{"questions":[{"id":"x"}]}')).toBeNull()
@@ -324,6 +337,6 @@ describe('userQuestions projection fold', () => {
     expect(userQuestionProjectionDefinition.wire.view(opened))
       .toEqual({ active: [{ callId, questions, state: 'open' }], settled: [] })
     expect(userQuestionProjectionDefinition.apply(opened, event(5, 'turn/start', { turn: 2 }))).toBe(opened)
-    expect(userQuestionProjectionDefinition.stateVersion).toBe(3)
+    expect(userQuestionProjectionDefinition.stateVersion).toBe(4)
   })
 })

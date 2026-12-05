@@ -147,6 +147,9 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
     expectedFinalResponse: 'CODE_ONE+CODE_TWO',
     expectedTools: { run_code: ['code', 'description'] },
   },
+  'subagent-shared-budget': {
+    patches: [fileURLToPath(new URL('./subagent-shared-budget/runtime.cordis.yml', import.meta.url))],
+  },
   'subagent-spawn-in-process': {
     patches: [fileURLToPath(new URL('./subagent-spawn-in-process/runtime.cordis.yml', import.meta.url))],
   },
@@ -367,12 +370,16 @@ async function fixtureFiles(scenario: CorpusScenario): Promise<string[]> {
   }))
 }
 
+function materializeFixtureCwd(content: string, cwd: string): string {
+  return content.replaceAll('{{cwd}}', () => JSON.stringify(cwd).slice(1, -1))
+}
+
 async function hydrateReplayFixtures(scenario: CorpusScenario, cwd: string): Promise<string[]> {
   const root = join(cwd, '.replay-fixtures')
   await mkdir(root, { recursive: true })
   return Promise.all((await fixtureFiles(scenario)).map(async (source) => {
     const destination = join(root, basename(source))
-    await writeFile(destination, (await readFile(source, 'utf8')).replaceAll('{{cwd}}', cwd))
+    await writeFile(destination, materializeFixtureCwd(await readFile(source, 'utf8'), cwd))
     return destination
   }))
 }
@@ -903,6 +910,12 @@ async function verifyHeaders(
 }
 
 describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
+  it('preserves native paths and dollar signs when materializing a recorded workspace', () => {
+    const cwd = String.raw`C:\Users\local-$&`
+    const recorded = JSON.stringify({ cwd: '{{cwd}}', text: 'Read {{cwd}}/notes' })
+    expect(JSON.parse(materializeFixtureCwd(recorded, cwd))).toEqual({ cwd, text: `Read ${cwd}/notes` })
+  })
+
   it('restores the retained V3 max-tokens recording after an interrupted next-turn restart', async () => {
     const path = join(corpusRoot, 'sdk/max-tokens-continue/session.v3.jsonl')
     const fixture = await readFile(path, 'utf8')
@@ -1055,6 +1068,18 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
           ['tool', 'scheduler-complete', false], ['tool', 'scheduler-fail', true], ['tool', 'scheduler-unstarted', true],
         ])
         expect(events.filter(event => event.type === 'todo/write')).toHaveLength(1)
+      }
+      if (scenario.name === 'subagent-shared-budget') {
+        const events = results.flatMap(result => result.events)
+        expect(ordered).toHaveLength(1)
+        const turnEnds = events.filter(event => event.type === 'turn/end')
+        expect(events.filter(event => event.type === 'tool/result'), JSON.stringify(turnEnds.map(event => event.data))).toMatchObject([
+          { data: { error: { code: 'SHARED_BUDGET_REQUESTS' } } },
+        ])
+        expect(events.filter(event => event.type === 'turn/end')).toMatchObject([{ data: { reason: { kind: 'error', error: { code: 'SHARED_BUDGET_REQUESTS' } } } }])
+        const budget = records(ordered[0]!.content).filter(event => event.type === 'subagent/budget')
+        expect(budget.filter(event => (event.data as JsonObject).action === 'request')).toHaveLength(1)
+        expect(budget.at(-1)).toMatchObject({ data: { action: 'denied', account: { requests: 1, knownTokens: 15, pendingRequests: 0 } } })
       }
       if (scenario.name === 'subagent-activation-limit') {
         expect(ordered).toHaveLength(2)

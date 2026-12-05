@@ -75,7 +75,9 @@ function cwdSpellings(ctx) {
     const macAliases = spellings
         .filter(spelling => spelling.startsWith('/') && !spelling.startsWith('/private/'))
         .map(spelling => `/private${spelling}`);
-    return [...new Set([...spellings, ...macAliases])]
+    // Runtime-context messages include the JSON-quoted workspace path inside their text.
+    const quoted = spellings.filter(path => path.includes('\\')).map(path => JSON.stringify(path).slice(1, -1));
+    return [...new Set([...spellings, ...macAliases, ...quoted])]
         .sort((left, right) => right.length - left.length);
 }
 /** Whether an embedded cwd match starts and ends at a path/text boundary. */
@@ -353,7 +355,7 @@ export function normalizeSessionLog(rawLog, ctx, options = {}) {
             if ('durationMs' in data)
                 data.durationMs = 0;
         }
-        normalizeFeedbackClocks(record);
+        normalizeEventClocks(record);
         if ((record.type === 'job/registered' || record.type === 'job/settled')
             && record.data !== null && typeof record.data === 'object') {
             const data = record.data;
@@ -535,13 +537,21 @@ export function scrubSessionSnapshot(rawLog) {
         if (Object.hasOwn(record, 'sourceEventSeqs')) {
             record.sourceEventSeqs = decodeSeqRanges(record.sourceEventSeqs);
         }
-        normalizeFeedbackClocks(record);
+        normalizeEventClocks(record);
         return JSON.stringify(record);
     }).join('\n');
 }
-/** Normalize service-owned feedback clocks without touching user-authored payloads. */
-function normalizeFeedbackClocks(record) {
-    if (record.type !== 'feedback/message-put' || record.data === null || typeof record.data !== 'object')
+/** Stabilize clocks in service-owned event fields. */
+function normalizeEventClocks(record) {
+    if (record.data === null || typeof record.data !== 'object')
+        return;
+    if (record.type === 'subagent/budget') {
+        const account = record.data.account;
+        if (account !== null && typeof account === 'object' && 'startedAt' in account)
+            account.startedAt = 0;
+        return;
+    }
+    if (record.type !== 'feedback/message-put')
         return;
     const item = record.data.item;
     if (item === null || typeof item !== 'object')

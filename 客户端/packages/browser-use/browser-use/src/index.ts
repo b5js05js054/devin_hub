@@ -45,4 +45,7 @@ export class BrowserUseRegistry extends Service {
   }
 }
 
+export { LocalTabDebugger } from './local-debug.ts'
+export type { DebugEvent, DebugFeature, DebugGrant, LocalDebugCard, LocalDebugReply, LocalDebugRequest } from './local-debug-types.ts'
+
 export default BrowserUseRegistry

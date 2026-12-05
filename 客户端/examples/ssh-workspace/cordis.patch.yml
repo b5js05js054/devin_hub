@@ -1,0 +1,23 @@
+# One row per development workspace that the operator already has permission to use.
+- insert:
+    - id: ssh-workspace
+      name: '@deepseek-ai/dsh-ssh-workspace'
+      config:
+        workspaces:
+          - id: notes
+            label: Notes development
+            ssh:
+              host: configured-notes-alias
+              workspace: /srv/projects/notes
+              launch: { kind: executable }
+              helper: /opt/dsh/ssh-helper
+              # Replace with the installed helper's verified lowercase SHA-256.
+              helperHash: '0000000000000000000000000000000000000000000000000000000000000000'
+            # Optional. Set only for the HTTP service this workspace owner intends to preview.
+            # preview: { port: 5173, timeoutMs: 5000 }
+            language:
+              servers:
+                typescript:
+                  command: typescript-language-server
+                  args: ['--stdio']
+                  extensionToLanguage: { '.ts': typescript, '.js': javascript }

@@ -165,7 +165,7 @@ const harness = await vi.hoisted(async () => {
     whenReady: () => Promise.resolve(),
     getLocale: (): string => 'en-US',
     getPreferredSystemLanguages: () => ['en-US'],
-    getVersion: () => '1.0.0',
+    getVersion: (): string => '1.0.0',
     getAppPath: (): string => 'desktop-test-app',
     setAppLogsPath: vi.fn(),
     getPath: vi.fn<(name: string) => string>(),
@@ -225,7 +225,7 @@ const harness = await vi.hoisted(async () => {
     set prepareUpdate(value: () => Promise<boolean>) { prepareUpdate = value },
     get publishUpdate() { return publishUpdate! },
     set publishUpdate(value: (state: DesktopUpdateState) => DesktopUpdateState) { publishUpdate = value },
-    dialog: { showOpenDialog: vi.fn(), showErrorBox: vi.fn(), showMessageBox: vi.fn() },
+    dialog: { showOpenDialog: vi.fn(), showSaveDialog: vi.fn(), showErrorBox: vi.fn(), showMessageBox: vi.fn() },
     openExternal: vi.fn(async () => {}),
     protocolHandle: vi.fn<(scheme: string, handler: (request: Request) => Response | Promise<Response>) => void>(),
     applyRelease: vi.fn(() => { preparing.resolve(); return prepared.promise }),
@@ -1004,6 +1004,75 @@ describe('desktop main startup', () => {
     expect(harness.menu.setApplicationMenu).toHaveBeenCalledOnce()
   })
 
+  it('exports local diagnostics from the application menu after consent and destination selection', async () => {
+    const directory = harness.app.getPath('userData')
+    const destination = join(directory, 'private-workspace-diagnostics.json')
+    const logs = join(directory, 'logs')
+    mkdirSync(logs)
+    writeFileSync(join(logs, 'crash-2026-12-01T00-00-00-000Z-host.log'), 'Authorization: Bearer fixture-crash-secret')
+    writeFileSync(join(logs, 'private-session.txt'), 'fixture-session-body')
+    harness.app.getPath.mockImplementation(name => name === 'logs' ? logs : directory)
+    harness.dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: destination })
+    vi.stubEnv('DEEPSEEK_API_KEY', 'fixture-env-secret')
+    vi.spyOn(harness.app, 'getVersion').mockReturnValue('0.2.2-rc.7')
+    const host = await readyForUpdate('http://127.0.0.1:3080/?token=fixture-host-secret', true)
+    await Promise.resolve(invoke(DESKTOP_IPC.boot))
+    harness.publishUpdate({ phase: 'available', version: 'private-update', message: 'fixture-update-body' })
+    harness.windows[0]!.webContents.emit('console-message', { level: 'error', message: 'fixture-console-secret' })
+
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected export network access'))
+    const netFetch = vi.spyOn((await import('electron')).net, 'fetch').mockRejectedValue(new Error('unexpected Electron network access'))
+    host.fetch.mockClear()
+    harness.openExternal.mockClear()
+    const command = applicationMenuItems().find(item => item.label === 'Export Local Diagnostics…')
+    expect(command?.click).toBeTypeOf('function')
+    expect(harness.dialog.showSaveDialog).not.toHaveBeenCalled()
+    expect(readdirSync(directory)).not.toContain('private-workspace-diagnostics.json')
+    harness.dialog.showMessageBox.mockResolvedValue({ response: 1 })
+    Reflect.apply(command!.click!, undefined, [])
+
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
+      buttons: [en.cancel, 'Choose File…'], defaultId: 0, cancelId: 0,
+    }))
+    await vi.waitFor(() => { expect(harness.dialog.showSaveDialog).toHaveBeenCalledOnce() })
+    await vi.waitFor(() => { expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
+      message: en.diagnosticExportSaved,
+    })) })
+    const raw = readFileSync(destination, 'utf8')
+    for (const privateValue of [directory, 'fixture-', 'private-workspace', 'private-update', 'private-session']) {
+      expect(raw).not.toContain(privateValue)
+    }
+    expect(JSON.parse(raw)).toEqual({
+      schemaVersion: 1, appVersion: '0.2.2-rc.7', platform: 'win32', architecture: 'x64',
+      electronVersion: null, nodeVersion: process.versions.node, locale: 'en', backendPhase: 'ready', updatePhase: 'available',
+      crashReports: { status: 'complete', counts: { host: 1, 'web-boot': 0, renderer: 0, main: 0 } },
+    })
+    expect(Buffer.byteLength(raw)).toBeLessThanOrEqual(1024)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(netFetch).not.toHaveBeenCalled()
+    expect(host.fetch).not.toHaveBeenCalled()
+    expect(harness.openExternal).not.toHaveBeenCalled()
+    expect(readFileSync(join(logs, 'private-session.txt'), 'utf8')).toBe('fixture-session-body')
+  })
+
+  it('honors a cancelled native save picker even if it returns a file path', async () => {
+    await readyForUpdate(undefined, true)
+    await Promise.resolve(invoke(DESKTOP_IPC.boot))
+    const directory = harness.app.getPath('userData')
+    const destination = join(directory, 'existing.json')
+    writeFileSync(destination, 'keep this document')
+    harness.dialog.showMessageBox.mockResolvedValue({ response: 1 })
+    harness.dialog.showSaveDialog.mockResolvedValue({ canceled: true, filePath: destination })
+    harness.app.getPath.mockClear()
+    const command = applicationMenuItems().find(item => item.label === en.diagnosticExportMenu)
+    Reflect.apply(command!.click!, undefined, [])
+    await vi.waitFor(() => { expect(harness.dialog.showSaveDialog).toHaveBeenCalledOnce() })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.app.getPath).not.toHaveBeenCalledWith('logs')
+    expect(readFileSync(destination, 'utf8')).toBe('keep this document')
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
+  })
+
   it('maps Windows caption menus to localized native commands and rejects foreign popup requests', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
     await import('../src/main.ts')
@@ -1019,7 +1088,7 @@ describe('desktop main startup', () => {
     expect(() => handler(event, 'application', NaN, 34)).toThrow('invalid popup request')
     const application = handler(event, 'application', 48, 34)
     expect(harness.menu.buildFromTemplate.mock.lastCall![0].map(item => item.label ?? item.type)).toEqual([
-      '关于 BaiLan', 'separator', '检查更新…', '管理 dsh 命令…', 'separator', '退出',
+      '关于 BaiLan', 'separator', '检查更新…', '导出本地诊断…', '管理 dsh 命令…', 'separator', '退出',
     ])
     expect(harness.popup.mock.lastCall![0]).toMatchObject({ window, x: 48, y: 34 })
     expect(harness.popup.mock.lastCall![0].callback).toBeTypeOf('function')
@@ -1056,8 +1125,9 @@ describe('desktop main startup', () => {
       : ['Application', 'editMenu'])
     const application = template[0]!.submenu as MenuItemConstructorOptions[]
     expect(application.filter(item => item.visible !== false).map(describeItem)).toEqual(platform === 'darwin'
-      ? ['about', 'separator', en.checkUpdatesMenu, en.cliCommandMenu, 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']
-      : ['about', 'separator', en.checkUpdatesMenu, 'separator', 'quit'])
+      ? ['about', 'separator', en.checkUpdatesMenu, en.diagnosticExportMenu, en.cliCommandMenu,
+        'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']
+      : ['about', 'separator', en.checkUpdatesMenu, en.diagnosticExportMenu, 'separator', 'quit'])
     expect(harness.menu.setApplicationMenu).toHaveBeenCalledOnce()
   })
 
@@ -1073,6 +1143,7 @@ describe('desktop main startup', () => {
       const commands = applicationMenuItems().filter(item =>
         item.role === 'hide' || item.role === 'hideOthers' || item.role === 'unhide' || item.role === 'quit'
         || item.label === en.checkUpdatesMenu || item.label === zh.checkUpdatesMenu
+        || item.label === en.diagnosticExportMenu || item.label === zh.diagnosticExportMenu
         || item.label === en.cliCommandMenu || item.label === zh.cliCommandMenu)
       await expect(JSON.stringify(commands, null, 2) + '\n')
         .toMatchFileSnapshot(`./expected/application-menu-${locale}.json`)
@@ -1154,6 +1225,40 @@ describe('desktop main startup', () => {
     expect(harness.dialog.showOpenDialog).toHaveBeenCalledExactlyOnceWith(window, { properties: ['openDirectory', 'createDirectory'] })
     window.webContents.mainFrame.url = 'https://other.example/'
     await expect(handler(event)).rejects.toThrow('unowned renderer')
+  })
+
+  it('opens the native prompt file picker only for the owned product main frame', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const window = harness.windows[0]!
+    const sender = window.webContents
+    const event = { sender, senderFrame: sender.mainFrame }
+    const pick = harness.handlers.get(DESKTOP_IPC.promptFilesPick)
+    expect(pick).toBeTypeOf('function')
+    harness.dialog.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] })
+    for (const foreign of [{ ...event, sender: {} }, { ...event, senderFrame: { url: sender.mainFrame.url } }]) {
+      await expect(pick!(foreign)).rejects.toThrow('unowned renderer')
+    }
+    for (const url of ['https://example.test/', 'dsh-app://shell/startup.html']) {
+      sender.mainFrame.url = url
+      await expect(pick!(event)).rejects.toThrow('unowned renderer')
+    }
+    sender.mainFrame.url = 'dsh-app://app/'
+    await expect(pick!(event, '/renderer/input.md')).resolves.toEqual({ kind: 'error', code: 'invalid-file' })
+    expect(harness.dialog.showOpenDialog).not.toHaveBeenCalled()
+    await expect(pick!(event)).resolves.toEqual({ kind: 'cancelled' })
+    expect(harness.dialog.showOpenDialog).toHaveBeenCalledExactlyOnceWith(window, {
+      properties: ['openFile'], filters: [{ name: 'Markdown / ZIP', extensions: ['md', 'zip'] }],
+    })
+    const dialog = Promise.withResolvers<Electron.OpenDialogReturnValue>()
+    harness.dialog.showOpenDialog.mockReturnValueOnce(dialog.promise)
+    const pending = pick!(event)
+    await expect(pick!(event)).resolves.toEqual({ kind: 'error', code: 'unavailable' })
+    sender.mainFrame.url = 'dsh-app://shell/startup.html'
+    dialog.resolve({ canceled: false, filePaths: ['wrong-extension.txt'] })
+    await expect(pending).resolves.toEqual({ kind: 'error', code: 'unavailable' })
+    sender.mainFrame.url = 'dsh-app://app/'
+    await expect(pick!(event)).resolves.toEqual({ kind: 'cancelled' })
   })
 
   it('holds boot injections until the Host is ready and rejects foreign boot callers', async () => {

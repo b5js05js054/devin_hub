@@ -36,6 +36,8 @@ import { estimateContent, estimateMessage, estimateToolsTokens, ROLE_OVERHEAD } 
 import { commitSurfaceTokens, planSurfaceTokens } from './surface-fold.ts'
 import type { MeterSurfaceNode } from './surface-fold.ts'
 import { priceSurface } from './route-pricing.ts'
+import { UsageLedger, type UsageDimension, type UsageRate } from './usage-report.ts'
+export type { UsageDimension, UsageRate, UsageReportRow } from './usage-report.ts'
 
 export type * from './types.ts'
 // Module-edge re-export: forces the emitted index.d.ts to import the
@@ -87,7 +89,7 @@ function optionalHeaderEquals(
 /** Reject stale or misspelled keys before defaults can hide them. */
 function validateConfigKeys(config: TokenMeterConfig): void {
   for (const key of Object.keys(config)) {
-    throw new Error(`TokenMeterConfig: unknown key "${key}" (no settings are supported)`)
+    if (key !== 'rates') throw new Error(`TokenMeterConfig: unknown key "${key}"`)
   }
 }
 
@@ -99,9 +101,23 @@ declare module '@deepseek-ai/cordis' {
 
 /** Replay owner for one service-wide estimator and isolated per-session folds. */
 export class TokenMeter extends Service {
-  // Schemastery preserves untrusted loader keys on an empty object schema;
-  // the public type excludes settings while validateConfigKeys rejects them.
-  static Config: z<TokenMeterConfig> = z.object({}) as unknown as z<TokenMeterConfig>
+  static Config: z<TokenMeterConfig> = z.object({
+    rates: z.array(z.object({
+      provider: z.string().required(), model: z.string().required(), version: z.string().required(),
+      effectiveFrom: z.natural().required(), input: z.number().min(0).required(), output: z.number().min(0).required(),
+      cacheRead: z.number().min(0).required(), cacheWrite: z.number().min(0).required(),
+    })),
+  })
+
+  private readonly rates: readonly UsageRate[]
+
+  /** Start an independent report using the configured historical price schedule.
+   * @param dimension - grouping selected by the caller.
+   * @returns an empty report accumulator.
+   */
+  report(dimension: UsageDimension): UsageLedger {
+    return new UsageLedger(dimension, this.rates)
+  }
 
   static inject = ['sessionProjections']
 
@@ -110,6 +126,13 @@ export class TokenMeter extends Service {
   constructor(ctx: Context, config: TokenMeterConfig = {}) {
     super(ctx, 'tokenMeter')
     validateConfigKeys(config)
+    this.rates = [...(TokenMeter.Config(config).rates ?? [])].sort((a, b) => b.effectiveFrom - a.effectiveFrom)
+    const keys = new Set<string>()
+    for (const rate of this.rates) {
+      const key = JSON.stringify([rate.provider, rate.model, rate.effectiveFrom])
+      if (keys.has(key)) throw new Error('TokenMeterConfig: duplicate route and effective date')
+      keys.add(key)
+    }
 
     ctx.sessionProjections.register(tokenUsageProjectionDefinition)
     ctx.sessionProjections.register(contextPressureProjectionDefinition)

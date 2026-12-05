@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { pluginRecordOf, SessionId } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { foldSubagentDescriptor } from '@deepseek-ai/dsh-subagent'
+import { evidenceSchema, foldEvidence } from './review-evidence.ts'
 
 /** Whole lifecycle state of one checkout allocated for a local child. */
 export interface IsolationRecord {
@@ -24,6 +25,7 @@ interface IsolationState {
   readonly provider: string | null
   readonly record: IsolationRecord | null
   readonly invalid: boolean
+  readonly evidence: z.infer<typeof evidenceSchema>
 }
 
 const absolutePath = z.string().refine(isAbsolute)
@@ -36,7 +38,7 @@ const recordSchema: z.ZodType<IsolationRecord> = z.object({
 
 const stateSchema = z.object({
   owner: z.string().transform(SessionId), ownFrom: z.number().int().nonnegative(),
-  provider: z.string().nullable(), record: recordSchema.nullable(), invalid: z.boolean(),
+  provider: z.string().nullable(), record: recordSchema.nullable(), invalid: z.boolean(), evidence: evidenceSchema,
 })
 
 declare module '@deepseek-ai/dsh-session/types' {
@@ -55,8 +57,9 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
 
 /** Reconstruct isolation from validated records, never from an inherited ancestor checkout. */
 export const isolationProjection = {
-  key: 'worktreeIsolation', stateVersion: 1, stateSchema,
-  init: (header, inheritedEventCount) => ({ owner: header.id, ownFrom: inheritedEventCount, provider: null, record: null, invalid: false }),
+  key: 'worktreeIsolation', stateVersion: 2, stateSchema,
+  init: (header, inheritedEventCount) => ({ owner: header.id, ownFrom: inheritedEventCount, provider: null, record: null, invalid: false,
+    evidence: { writes: [], pendingWrites: [], tests: [], omittedTests: 0 } }),
   apply: (state, event) => {
     if (event.seq < state.ownFrom) return state
     if (event.type === 'subagent/descriptor') {
@@ -69,7 +72,11 @@ export const isolationProjection = {
       }
     }
     const record = pluginRecordOf(event)
-    if (record?.type !== 'plugin:worktree/isolation') return state
+    if (record?.type !== 'plugin:worktree/isolation') {
+      if (state.invalid || state.record?.status !== 'active') return state
+      const evidence = foldEvidence(state.evidence, event, state.record.path, state.owner)
+      return evidence === state.evidence ? state : { ...state, evidence }
+    }
     const parsed = recordSchema.safeParse(record.data)
     return parsed.success && parsed.data.owner === state.owner
       ? { ...state, record: parsed.data }

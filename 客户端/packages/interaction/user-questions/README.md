@@ -63,7 +63,7 @@ No direct invalidation; the named consumer owns any request-prefix changes.
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-Projection version 3 rebuilds cached questions from the recorded arguments, restoring multi-select flags that earlier versions dropped.
+Projection version 4 rebuilds questions and their selection modes from recorded arguments. It reconstructs the same question IDs as the live tool for both single questions and batches.
 
 </details>
 

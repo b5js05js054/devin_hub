@@ -21,7 +21,10 @@
     "apps/desktop/src/browser-guests.ts",
     "apps/desktop/src/ipc.ts",
     "apps/desktop/src/update-overlay.ts",
+    "apps/desktop/tests/builtin-prompts.client.spec.ts",
     "apps/desktop/tests/**/*.client.spec.tsx",
+    "apps/web/tests/language-edit/drafts.spec.ts",
+    "apps/web/tests/language-edit/panel.spec.tsx",
     // Source-subpath test imports can arrive through workspace links whose
     // realpath semantics vary by host. Load package CSS declarations directly.
     "packages/client/*/src/css-modules.d.ts",
@@ -115,6 +118,8 @@
     { "path": "./packages/client/ui-secret-mask" },
     { "path": "./packages/client/ui-subagent" },
     { "path": "./packages/experimental/client-ui-agent-team" },
+    { "path": "./packages/experimental/paired-client/tsconfig.client.json" },
+    { "path": "./packages/experimental/project-memory/tsconfig.client.json" },
     { "path": "./packages/client/ui-dockkit" },
     { "path": "./packages/client/ui-sidebar-right" },
     { "path": "./packages/client/ui-sidebar-documentpreview/tsconfig.client.json" },
@@ -132,6 +137,7 @@
     { "path": "./packages/client/ui-permission-presets" },
     { "path": "./packages/client/ui-plan" },
     { "path": "./packages/client/ui-settings-plugins" },
+    { "path": "./packages/client/ui-settings-mcp" },
     { "path": "./packages/client/ui-settings-shell" },
     { "path": "./packages/client/ui-settings-agent-loop" },
     { "path": "./packages/client/ui-settings-session-log" },

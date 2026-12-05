@@ -29,7 +29,7 @@ Mount a language-server provider and the `lsp` tool to give agents semantics-bas
 
 ### When to choose it
 
-Choose this service when a deployment wants model-visible code navigation backed by language servers. It supports read-only project navigation. Editing, renaming and formatting require separate tools. The service is provider-neutral: local stdio servers, remote servers, and sandbox-native providers register the same way, so replacing the backend does not change what the model sees or how it asks.
+Choose this service when a deployment wants model-visible code navigation backed by language servers. Agents use the read-only navigation methods. The IDE calls `ctx.lsp.edit` to obtain completion, rename and code action candidates against the current buffers. Providers opt into this method and return whole text changes for user review. The service is provider-neutral: local stdio servers, remote servers, and sandbox-native providers register the same way, so replacing the backend does not change what the model sees or how it asks.
 
 ### Composing a navigation stack
 

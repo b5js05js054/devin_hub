@@ -857,7 +857,14 @@ export function IdePage(props: IdePageProps): ReactNode {
             </Suspense>
           </div>
         )}
-        {props.renderSlot('ide.workspace.auxiliary', { path: file?.path, cursor: file === undefined ? undefined : state.views[file.path], dirty: file !== undefined && file.draft !== file.disk, openLocation })}
+        {props.renderSlot('ide.workspace.auxiliary', {
+          path: file?.path, cursor: file === undefined ? undefined : state.views[file.path],
+          dirty: file !== undefined && file.draft !== file.disk, openLocation,
+          languageEditor: {
+            root: state.root, files: state.files, selection: () => selection.current,
+            apply: transaction => actions.languageEdited(transaction),
+          },
+        })}
         {state.terminalOpen && (
           <div className={css.termHandle} role="separator" tabIndex={0} aria-valuenow={state.terminalHeight} aria-valuemin={MIN} aria-valuemax={TERMINAL_MAX} aria-orientation="horizontal" aria-label={t('resizeTerminal')} onKeyDown={event => { resizeKey(event, state.terminalHeight, value => actions.layout({ terminalHeight: value }), MIN, TERMINAL_MAX, true) }} {...terminalDrag} />
         )}

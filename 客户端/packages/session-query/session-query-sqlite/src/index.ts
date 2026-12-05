@@ -22,6 +22,7 @@ import SessionQueryEngine, {
   SessionQueryError,
   SessionSearchCursor,
   assertSessionHeadersCompatible,
+  buildSessionEventRecords,
   buildSessionEventSearchDocuments,
   readColdSessionLog,
 } from '@deepseek-ai/dsh-session-query'
@@ -72,6 +73,8 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Launcher-owned absolute path to this process's disposable derived query index. */
     launcherSessionQueryPath?: string
+    /** Optional current-message index exposed only by an enabled message-mode mount. */
+    sessionMessageIndex: Pick<SqliteSessionQueryEngine, 'searchSessions' | 'rebuild'>
   }
 }
 
@@ -104,6 +107,8 @@ export interface Config extends SessionQueryConfig {
    * never imported or opened. Defaults to `startup`.
    */
   openAt?: OpenAt
+  /** Message indexes retain only current human prompts and visible assistant text. */
+  documentMode?: 'semantic' | 'messages'
   /** SQLite journal mode. Defaults to `wal`. */
   journalMode?: JournalMode
   /** Page size when a request omits `limit`. At most `Number.MAX_SAFE_INTEGER - 1`; defaults to 20. */
@@ -121,6 +126,7 @@ export interface Config extends SessionQueryConfig {
 interface ResolvedConfig {
   path: string
   openAt: OpenAt
+  documentMode: 'semantic' | 'messages'
   journalMode: JournalMode
   defaultLimit: number
   maxLimit: number
@@ -206,6 +212,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   static Config: z<Config> = z.object({
     path: z.string().required(),
     openAt: z.union(['startup', 'first-search', 'never'] as const).default('startup'),
+    documentMode: z.union(['semantic', 'messages'] as const).default('semantic'),
     journalMode: z.union(['wal', 'delete', 'truncate', 'persist'] as const).default('wal'),
     defaultLimit: z.number().step(1).min(1).max(SQLITE_MAX_PAGE_LIMIT).default(SESSION_QUERY_SQLITE_DEFAULT_LIMIT),
     maxLimit: z.number().step(1).min(1).max(SQLITE_MAX_PAGE_LIMIT).default(SESSION_QUERY_SQLITE_MAX_LIMIT),
@@ -244,6 +251,12 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     // register `ctx.sessionQuery`; keep that same validated value afterward.
     super(ctx, config = resolveConfig(config))
     this.config = config as ResolvedConfig
+    if (this.config.documentMode === 'messages' && this.config.openAt !== 'never') {
+      ctx.provide('sessionMessageIndex', {
+        searchSessions: (request, exec) => this.searchSessions(request, exec),
+        rebuild: signal => this.rebuild(signal),
+      })
+    }
     this._optionalPersistenceFiber = ctx.inject(['sessionPersistence'], (childCtx: Context) => {
       const service = childCtx.sessionPersistence
       const binding = { identity: Symbol(), service }
@@ -404,7 +417,18 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     }
   }
 
-  private async _reconcile(signal: AbortSignal | undefined): Promise<PersistenceBinding> {
+  /** Re-read every retained source and atomically replace the derived documents.
+   * @param signal - caller cancellation before the replacement commits.
+   */
+  async rebuild(signal: AbortSignal): Promise<void> {
+    this._assertSearchEnabled()
+    await this._serialized(signal, async () => {
+      await this._ensureReady(signal)
+      await this._reconcile(signal, true)
+    })
+  }
+
+  private async _reconcile(signal: AbortSignal | undefined, rebuild = false): Promise<PersistenceBinding> {
     assertNotAborted(signal)
     const db = this._requireDb()
     const persistedRows = db.prepare(
@@ -415,7 +439,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     ).all() as unknown as IndexedLiveRow[]
     const persistedById = new Map(persistedRows.map(row => [row.id as SessionId, row]))
     const liveById = new Map(liveRows.map(row => [row.id as SessionId, row]))
-    const observation = await this._observeStable(persistedById, signal)
+    const observation = await this._observeStable(rebuild ? new Map() : persistedById, signal)
     assertNotAborted(signal)
     const persistentChanges = observation.persistenceBinding.service === undefined
       ? []
@@ -426,7 +450,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const liveChanges = [...observation.live.values()].filter((entry) => {
       const indexed = liveById.get(entry.header.id)
       const persisted = observation.persisted.has(entry.header.id) ? 1 : 0
-      return indexed?.fingerprint !== entry.fingerprint || indexed.persisted !== persisted
+      return rebuild || indexed?.fingerprint !== entry.fingerprint || indexed.persisted !== persisted
     })
     const liveDeletes = liveRows.filter(row => !observation.live.has(row.id as SessionId))
     const pointerChanged = this._lastPersistenceIdentity !== undefined
@@ -511,7 +535,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
           assertNotAborted(signal)
           persisted = materializePersistenceSnapshots(before)
           for (const entry of persisted.values()) {
-            if (canReuseIndexed && indexed.get(entry.header.id)?.revision === entry.revision) continue
+            if (canReuseIndexed && indexed.get(entry.header.id)?.revision === indexRevision(entry.revision, this.config.documentMode)) continue
             // Skip work already shadowed by a live owner. The cold read is
             // non-mutating (interrupted turns are balanced in memory only), so
             // an owner attaching after this check cannot cause side effects;
@@ -522,7 +546,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
             const loaded = await readColdSessionLog(persistence, entry.header.id, signal)
             assertNotAborted(signal)
             assertSessionHeadersCompatible(entry.header, loaded.header)
-            entry.loaded = observeSession(loaded.header, loaded.inheritedEventCount, loaded.events)
+            entry.loaded = observeSession(loaded.header, loaded.inheritedEventCount, loaded.events, this.config.documentMode)
           }
           assertNotAborted(signal)
           const afterSnapshots = await persistence.list(listOptions)
@@ -547,7 +571,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       }
       const live = new Map<SessionId, ObservedSession>()
       for (const session of this.ctx.sessions.list()) {
-        const observed = observeLive(session)
+        const observed = observeLive(session, this.config.documentMode)
         const durable = persisted.get(session.id)
         if (durable !== undefined) assertSessionHeadersCompatible(observed.header, durable.header)
         live.set(session.id, observed)
@@ -592,7 +616,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       ...headerBindings(entry.header, entry.inheritedEventCount),
-      revision,
+      indexRevision(revision, this.config.documentMode),
       generation,
     )
     const insert = db.prepare(`
@@ -650,7 +674,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     persistenceBinding: PersistenceBinding,
   ): SearchRow[] {
     const selected = selectedDocumentsSql()
-    const sessionWhere = buildSessionWhere(request.sessionFilters)
+    const sessionWhere = buildSessionWhere(request.sessionFilters, this.config.documentMode === 'messages')
     const eventWhere = buildEventWhere(request.eventFilters)
     assertFts5OuterPredicateCount(sessionWhere.predicateCount + eventWhere.predicateCount)
     const where = [sessionWhere.sql, eventWhere.sql].filter(Boolean).join(' AND ')
@@ -868,26 +892,40 @@ function selectedDocumentsParams(query: string, persistenceVisible: boolean): Ar
   ]
 }
 
-function observeLive(session: Session): ObservedSession {
+function observeLive(session: Session, mode: ResolvedConfig['documentMode']): ObservedSession {
   // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-  return observeSession(session.header, session.inheritedEventCount, session.snapshotEvents())
+  return observeSession(session.header, session.inheritedEventCount, session.snapshotEvents(), mode)
 }
 
 function observeSession(
   header: SessionHeader,
   inheritedEventCount: SessionLogOffset,
   events: readonly SessionEvent[],
+  mode: ResolvedConfig['documentMode'],
 ): ObservedSession {
   const detachedHeader = structuredClone(header)
   const detachedEvents = events.map(event => structuredClone(event))
   return {
     header: detachedHeader,
     inheritedEventCount,
-    documents: buildSessionEventSearchDocuments(detachedHeader.id, detachedEvents),
+    documents: mode === 'semantic'
+      ? buildSessionEventSearchDocuments(detachedHeader.id, detachedEvents)
+      : buildSessionEventRecords(detachedHeader.id, detachedEvents).flatMap(record => {
+        if (record.surface !== 'current' || record.seq < inheritedEventCount) return []
+        const event = detachedEvents[record.seq]
+        const content = event?.type === 'assistant/message' ? event.data.message.content
+          : event?.type === 'user/message' && event.data.source.kind === 'user' ? event.data.content : []
+        const text = content.flatMap(block => block.type === 'text' ? [block.text.trim()] : []).filter(Boolean).join('\n')
+        return text.length === 0 ? [] : [{ ...record, text }]
+      }),
     fingerprint: createHash('sha256')
       .update(JSON.stringify({ header: detachedHeader, inheritedEventCount, events: detachedEvents }))
       .digest('base64url'),
   }
+}
+
+function indexRevision(revision: SessionPersistenceRevision, mode: ResolvedConfig['documentMode']): string {
+  return JSON.stringify([mode, revision])
 }
 
 function materializePersistenceSnapshots(
@@ -1021,6 +1059,7 @@ function resolveConfig(config: Config): ResolvedConfig {
   const resolved: ResolvedConfig = {
     path: config.path,
     openAt: config.openAt ?? 'startup',
+    documentMode: config.documentMode ?? 'semantic',
     journalMode: config.journalMode ?? 'wal',
     defaultLimit: config.defaultLimit ?? SESSION_QUERY_SQLITE_DEFAULT_LIMIT,
     maxLimit: config.maxLimit ?? SESSION_QUERY_SQLITE_MAX_LIMIT,
@@ -1034,6 +1073,7 @@ function resolveConfig(config: Config): ResolvedConfig {
   if (typeof resolved.path !== 'string' || resolved.path.trim().length === 0) {
     throw invalidConfig('path must not be blank')
   }
+  if (resolved.documentMode !== 'messages' && resolved.documentMode !== 'semantic') throw invalidConfig('documentMode is not supported')
   const openPhases: readonly string[] = ['startup', 'first-search', 'never']
   if (!openPhases.includes(resolved.openAt)) throw invalidConfig('openAt is not supported')
   assertPageLimit('defaultLimit', resolved.defaultLimit)

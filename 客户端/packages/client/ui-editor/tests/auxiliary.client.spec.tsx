@@ -136,7 +136,7 @@ describe('IDE auxiliary Slot', () => {
     b.render()
     fireEvent.click(screen.getByRole('tab', { name: '语言工具' }))
     expect(b.definition).not.toHaveBeenCalled()
-    expect(screen.getByText('仅查询磁盘上已保存的文件，不包含未保存的编辑')).not.toBeNull()
+    expect(screen.getByText('定义、引用和诊断查询使用磁盘上已保存的文件')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '转到定义' }))
     const result = await screen.findByRole('button', { name: '打开 C:/repo/target.ts:9:3' })
     expect(b.definition).toHaveBeenCalledExactlyOnceWith(SESSION, 'C:/repo/a.ts', { line: 2, character: 8 }, expect.any(AbortSignal))
@@ -174,7 +174,7 @@ describe('IDE auxiliary Slot', () => {
     b.definition.mockReturnValueOnce(new Promise(resolve => { resolveDefinition = resolve }))
     const view = b.render({ ...b.owner, dirty: true })
     fireEvent.click(screen.getByRole('tab', { name: '语言工具' }))
-    expect(screen.getByText('请先保存文件，再使用语言工具')).not.toBeNull()
+    expect(screen.getByText('请先保存文件，再查询定义、引用或诊断')).not.toBeNull()
     for (const name of ['转到定义', '查找引用', '检查诊断']) expect(screen.getByRole('button', { name })).toHaveProperty('disabled', true)
     view.update({ ...b.owner, path: undefined, cursor: undefined })
     expect(screen.getByText('先打开一个文件以使用语言工具')).not.toBeNull()
@@ -330,7 +330,7 @@ describe('IDE auxiliary Slot', () => {
     expect(b.rt.slots.entries(SLOT)).toHaveLength(0)
     await b.declareSlot()
     expect(b.rt.slots.entries(SLOT)).toHaveLength(1)
-    expect(b.locale.bind('ideAuxiliary')('title')).toBe('只读工具')
+    expect(b.locale.bind('ideAuxiliary')('title')).toBe('工作区工具')
   })
 
   it('isolates sessions, aborts pending queries on dispose and remounts exactly once with locale ownership', async () => {

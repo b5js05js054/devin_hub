@@ -20,7 +20,7 @@ import { TurnRecorder } from './recorder.ts'
 import type { WorkspaceChanges } from './types.ts'
 
 export type {
-  WorkspaceChangedFile, WorkspaceChanges, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff,
+  CheckpointFile, TurnCheckpoint, WorkspaceChangedFile, WorkspaceChanges, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff,
 } from './types.ts'
 
 /** Stable Loader identity. */
@@ -142,6 +142,8 @@ export function apply(ctx: Context, config: Config): void {
     await Promise.all([...recorders.keys()].map(forget))
   })
   const service: WorkspaceChanges = {
+    checkpoints: sessionId => byId.get(sessionId)?.checkpoints() ?? [],
+    checkpointText: (sessionId, seq, index, signal, side) => byId.get(sessionId)?.checkpointText(seq, index, signal, side) ?? Promise.resolve(undefined),
     summary: (sessionId, seq) => byId.get(sessionId)?.summary(seq),
     diff: (sessionId, seq, index, signal) => byId.get(sessionId)?.diff(seq, index, signal) ?? Promise.resolve(undefined),
   }
@@ -219,11 +221,23 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('agent/turn-stopping', async ({ agent, turn }) => {
     await recorders.get(agent.session)?.stopping(turn)
   })
+  const observations = new WeakMap<object, Map<string, (version: string) => void>>()
+  ctx.on('fs/observed', (target, observation, actor) => {
+    if (actor === undefined || observation.kind !== 'present') return
+    const pending = observations.get(actor)
+    pending?.get(target.targetKey)?.(observation.version)
+    pending?.delete(target.targetKey)
+  })
   const capture = async (target: FsTarget, actor: object | undefined): Promise<void> => {
     const owner = actor === undefined ? undefined : mutations.get(actor)
-    if (owner === undefined || !active(owner)) return
-    owner.root.recorder.capture(ctx.fs.processPath(target))
-    await owner.root.recorder.settled()
+    if (actor === undefined || owner === undefined || !active(owner)) return
+    const path = ctx.fs.processPath(target)
+    // Whole-file copies are Host artifacts. A remote execution path cannot identify a Host file.
+    if (ctx.fs.processPathFromHostPath(path) !== path) return
+    const observed = await owner.root.recorder.capture(path, () => ctx.fs.stat(target, lifetime.signal), owner.agent.session.id)
+    const pending = observations.get(actor) ?? new Map<string, (version: string) => void>()
+    observations.set(actor, pending)
+    pending.set(target.targetKey, observed)
   }
   ctx.on('fs/write-intent', async (target, actor, next) => {
     const intent = await next()

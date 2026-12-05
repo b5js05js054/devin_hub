@@ -1,0 +1,97 @@
+diff --git a/client/src/main.js b/client/src/main.js
+--- a/client/src/main.js
++++ b/client/src/main.js
+@@ -1154,6 +1154,45 @@ window.__ModuleLoader__.load({
+       if(view==='summary')return h('span',{'data-wincu-summary':true},t('pluginDescription'),' ',h('span',{style:{color:'var(--dsw-alias-label-link,#71a7ff)'}},t('openSettings')));
+       return h(SettingsGate,{scope,t,savePatch,supportsSetting,resetSettings,userKeys,as,idPrefix});
+     }
++    // Desktop bundle addition. Reading the list uses only the host inventory.
++    function PersonalTabAccess({t}) {
++      const [tabs, setTabs] = React.useState(null);
++      const [busy, setBusy] = React.useState(false);
++      const [notice, setNotice] = React.useState('');
++      async function request(id) {
++        setBusy(true);
++        setNotice('');
++        try {
++          const options = {headers: {'x-wcu-request': '1'}};
++          const route = '/dsh-computer-use-win/api/user-tabs';
++          if (id === undefined) {
++            const {ok, data} = await requestJson(route, options);
++            if (!ok || !Array.isArray(data?.tabs)) throw Error();
++            setTabs(data.tabs);
++          } else {
++            const {ok, data} = await requestJson(route, {...options, method: 'POST', body: {id}});
++            if (!ok || data?.revoked !== id) throw Error();
++            setTabs(current => current.filter(tab => tab.id !== id));
++            setNotice('tabConsentRevoked');
++          }
++        } catch {
++          setTabs(null);
++          setNotice('tabConsentError');
++        } finally {
++          setBusy(false);
++        }
++      }
++      return h('div', {className:'wcu-notice', 'data-wincu-tab-access':true},
++        h('strong', null, t('tabConsent')),
++        h('p', {className:'wcu-hint'}, t('tabConsentScope')),
++        h('button', {type:'button', className:'wcu-small', disabled:busy, onClick:()=>request()}, t('tabConsentLoad')),
++        tabs?.length > 0 && h('ul', null, tabs.map(tab => h('li', {key:tab.id},
++          h('code', null, tab.id), ' ', tab.origin, ' ', t(tab.status==='approved'?'tabConsentApproved':'tabConsentPending'), ' ',
++          tab.status==='approved' && h('button', {type:'button', className:'wcu-small', disabled:busy, onClick:()=>request(tab.id)}, t('tabConsentRevoke'))))),
++        tabs?.length===0 && h('p', {className:'wcu-hint'}, t('tabConsentEmpty')),
++        h('span', {role:'status'}, busy ? t('tabConsentLoading') : notice ? t(notice) : ''));
++    }
++
+     function SettingsGate(props){
+       const state=React.useSyncExternalStore(fn=>props.scope.subscribe(fn),()=>props.scope.getSnapshot());
+       if((state.status!==undefined&&state.status!=='ready')||!state.value)return h(props.as,{'data-wincu-unavailable':true},h('p',{role:'status'},props.t(state.status==='loading'?'loadingSettings':'notLoaded')),h('button',{type:'button',onClick:()=>window.location.reload()},props.t('reloadSettings')));
+@@ -1746,6 +1785,7 @@ window.__ModuleLoader__.load({
+           view.browserEnabled&&view.browserAttachUser&&view.browserApp!=='firefox'&&h('div',{className:'wcu-notice','data-wincu-attach-notice':true},
+             h('strong',null,t('attachSetup')),h('ol',null,h('li',null,t('attachStep1'),...['chrome://inspect/#remote-debugging','edge://inspect/#remote-debugging'].map(url=>h('span',{className:'wcu-address',key:url},h('code',null,url),h(CopyButton,{text:url,t})))),h('li',null,t('attachStep2'))),
+             h('strong',null,t('attachRisks')),h('ul',null,h('li',null,t('attachRisk1')),h('li',null,t('attachRisk2')))),
++          h(PersonalTabAccess,{t}),
+           // #112: installing the extension, once. From its store listing when
+           // there is one (the address to paste, then Add, as Codex installs
+           // its extension); until then an unpacked copy: the extensions page,
+diff --git a/client/strings/en.json b/client/strings/en.json
+--- a/client/strings/en.json
++++ b/client/strings/en.json
+@@ -183,6 +183,16 @@
+   "reloadSettings": "Refresh page",
+   "browserAttachUser": "Connect your browser",
+   "browserAttachUserHint": "Uses the Chrome or Edge you have open; you click Allow before each connection.",
++  "tabConsent": "Personal browser tab access",
++  "tabConsentLoad": "Show or refresh tabs",
++  "tabConsentScope": "Access applies to one tab on this connection. Revoking expires its references. An action already sent may have taken effect.",
++  "tabConsentApproved": "Approved",
++  "tabConsentPending": "Approval required",
++  "tabConsentRevoke": "Revoke access",
++  "tabConsentRevoked": "Access revoked",
++  "tabConsentEmpty": "No personal tabs discovered",
++  "tabConsentLoading": "Loading tab access…",
++  "tabConsentError": "The result could not be confirmed. Refresh to check current access.",
+   "myBrowser": "My browser",
+   "attachSetup": "Set up before connecting",
+   "attachStep1": "Open the address below in your browser and enable “Allow remote debugging for this browser instance”.",
+diff --git a/client/strings/zh.json b/client/strings/zh.json
+--- a/client/strings/zh.json
++++ b/client/strings/zh.json
+@@ -183,6 +183,16 @@
+   "reloadSettings": "刷新页面",
+   "browserAttachUser": "连接现有浏览器",
+   "browserAttachUserHint": "直接用你开着的 Chrome 或 Edge，每次连接前要你点“允许”。",
++  "tabConsent": "用户浏览器标签授权",
++  "tabConsentLoad": "查看或刷新列表",
++  "tabConsentScope": "授权仅限当前连接中的单个标签。撤销会使旧引用失效，已发出的操作可能已执行。",
++  "tabConsentApproved": "已授权",
++  "tabConsentPending": "需批准",
++  "tabConsentRevoke": "撤销授权",
++  "tabConsentRevoked": "已撤销授权",
++  "tabConsentEmpty": "当前没有已发现的用户标签",
++  "tabConsentLoading": "正在读取标签授权…",
++  "tabConsentError": "操作结果未确认，请刷新列表查看当前授权。",
+   "myBrowser": "我的浏览器",
+   "attachSetup": "连接前先设置",
+   "attachStep1": "在你的浏览器打开下面网址，开启“允许远程调试此浏览器实例”。",

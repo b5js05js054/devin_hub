@@ -1093,6 +1093,16 @@ describe('refreshFixtureReplacements', () => {
     ])
   })
 
+  it('replaces serialized Windows paths in both the header and quoted runtime text', () => {
+    const cwd = String.raw`C:\Users\runner\one`
+    const fixture = JSON.stringify({ type: 'session', cwd: '{{cwd}}' })
+    const fresh = [JSON.stringify({ type: 'session', cwd }), JSON.stringify({ type: 'user/message', data: { text: JSON.stringify(cwd) } })].join('\n')
+    const replacements = refreshFixtureReplacements([{ id: 'diagnostic', createdAt: 1, content: fresh }], [fixture])
+    const stable = replacements.reduce((text, value) => text.split(value.from).join(value.to), fresh)
+    expect(JSON.parse(stable.split('\n')[0]!).cwd).toBe('{{cwd}}')
+    expect(JSON.parse(stable.split('\n')[1]!).data.text).toBe('"{{cwd}}"')
+  })
+
   it('stabilizes moved snapshot spill paths by filename while skipping unchanged or unmatched names', () => {
     const spill = (session: string, hash: string, name: string): string =>
       `/tmp/dsh-acp-snapshot-spill/session-${session}/${hash}-${name}`

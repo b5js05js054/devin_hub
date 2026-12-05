@@ -21,7 +21,7 @@ import { createSessionTestRemote, testSessionPersistence } from './test-remote.t
 import { ApiSessionList } from '../src/list.ts'
 
 const sid = (value: string): SessionId => value as SessionId
-const defaults = { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' }
+const defaults = { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/project' }
 
 function request(query: string): { query: string } {
   return { query }
@@ -90,15 +90,53 @@ function installSearchQuery(
     ...args: Parameters<SessionQueryEngine['searchSessions']>
   ) => Promise<unknown>,
 ): void {
-  new SearchSessionQuery(ctx, searchSessions)
+  const provider = new SearchSessionQuery(ctx, searchSessions)
+  ctx.provide('sessionMessageIndex', { searchSessions: (request, exec) => provider.searchSessions(request, exec), rebuild: async () => {} })
 }
 
 describe('session.search', () => {
+  it('passes current-workspace grants to the message index and returns the matched event location', async () => {
+    const ctx = await baseContext()
+    for (const [id, cwd] of [['anchor', '/p'], ['sibling', '/p'], ['denied', '/p'], ['other', '/q']] as const) {
+      ctx.sessions.create(sid(id), { meta: header(id, cwd) })
+    }
+    const found = hit('sibling', 12)
+    const search = vi.fn(async () => ({ items: [{ ...found, header: header('sibling', '/p') }] }))
+    installSearchQuery(ctx, search)
+    const remote = createSessionTestRemote(ctx, defaults)
+    vi.spyOn(ctx.remoteAccess, 'allows').mockImplementation(resource => resource.kind !== 'session' || resource.id !== 'denied')
+    const result = await remote.search({ query: 'match', sessionId: sid('anchor'), role: 'user' }, new AbortController().signal)
+    expect(result).toMatchObject({ ok: true, value: { items: [{ sessionId: 'sibling', seq: 12, role: 'user' }] } })
+    expect(search).toHaveBeenCalledWith(expect.objectContaining({
+      sessionFilters: [{ kind: 'id', values: expect.arrayContaining(['anchor', 'sibling']) }, { kind: 'cwd', values: ['/p'] }],
+      eventFilters: [{ kind: 'type', values: ['user/message'] }, { kind: 'surface', values: ['current'] }],
+    }), expect.anything())
+    expect(JSON.stringify(search.mock.calls)).not.toMatch(/denied|other/)
+    await ctx.fiber.dispose()
+  })
+
+  it('drops a cold workspace hit deleted while the provider was ranking it', async () => {
+    const ctx = await baseContext()
+    const anchor = header('anchor')
+    const removed = header('removed')
+    let headers = [anchor, removed]
+    ctx.provide('sessionPersistence', testSessionPersistence(ctx, { list: async () => headers }) as never)
+    installSearchQuery(ctx, async () => {
+      headers = [anchor]
+      return { items: [hit('removed')] }
+    })
+    try {
+      const remote = createSessionTestRemote(ctx, defaults)
+      const result = await remote.search({ sessionId: anchor.id, query: 'match' }, new AbortController().signal)
+      expect(result).toEqual({ ok: true, value: { items: [], hasMore: false } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('rejects search when the query service is absent', async () => {
     const ctx = await baseContext()
     const list = new ApiSessionList(ctx, 8)
 
-    await expect(list.search('query', new AbortController().signal)).rejects.toMatchObject({
+    await expect(list.search({ query: 'query' }, new AbortController().signal, () => true)).rejects.toMatchObject({
       code: 'gateway/internal',
     })
     await ctx.fiber.dispose()
@@ -111,7 +149,7 @@ describe('session.search', () => {
       content: [{ type: 'text', text: 'live text' }],
       source: { kind: 'user' },
     }), { surfaceOp: 'append' })
-    const cold = header('cold', '/cold')
+    const cold = header('cold')
     const legacy = header('legacy', null)
     ctx.provide('sessionPersistence', testSessionPersistence(ctx, {
       list: () => Promise.resolve([cold, legacy]),
@@ -159,7 +197,7 @@ describe('session.search', () => {
     expect(response).toEqual({
       ok: true,
       value: {
-        items: [{ sessionId: 'cold', snippet: 'the matching answer' }],
+        items: [{ sessionId: 'cold', seq: 4, role: 'assistant', snippet: 'the matching answer' }],
         hasMore: false,
       },
     })
@@ -170,6 +208,7 @@ describe('session.search', () => {
     ]
     expect(query).toEqual({
       query: 'matching answer',
+      sessionFilters: [{ kind: 'id', values: ['cold'] }, { kind: 'cwd', values: ['/project'] }],
       eventFilters: [
         {
           kind: 'type',
@@ -243,7 +282,7 @@ describe('session.search', () => {
     expect(response).toEqual({
       ok: true,
       value: {
-        items: [{ sessionId: 'visible', snippet: 'allowed snippet' }],
+        items: [{ sessionId: 'visible', seq: 3, role: 'user', snippet: 'allowed snippet' }],
         hasMore: false,
       },
     })
@@ -420,9 +459,9 @@ describe('session.search', () => {
       ok: true,
       value: {
         items: [
-          { sessionId: 'fresh-first', snippet: 'match 2' },
-          { sessionId: 'shared', snippet: 'match 1' },
-          { sessionId: 'fresh-last', snippet: 'match 3' },
+          { sessionId: 'fresh-first', seq: 2, role: 'user', snippet: 'match 2' },
+          { sessionId: 'shared', seq: 1, role: 'user', snippet: 'match 1' },
+          { sessionId: 'fresh-last', seq: 3, role: 'user', snippet: 'match 3' },
         ],
         hasMore: false,
       },
@@ -656,7 +695,7 @@ describe('session.search', () => {
     expect(response).toEqual({
       ok: true,
       value: {
-        items: [{ sessionId: 'visible', snippet: expected }],
+        items: [{ sessionId: 'visible', seq: 0, role: 'user', snippet: expected }],
         hasMore: false,
       },
     })
@@ -767,7 +806,7 @@ describe('session.search', () => {
     const ctx = await baseContext()
     const cold = Array.from(
       { length: 32_751 },
-      (_, index) => header(`cold-${index}`, `/cold-${index}`),
+      (_, index) => header(`cold-${index}`),
     )
     ctx.provide('sessionPersistence', testSessionPersistence(ctx, {
       list: () => Promise.resolve(cold),
@@ -785,18 +824,20 @@ describe('session.search', () => {
     expect(response).toEqual({
       ok: true,
       value: {
-        items: [{ sessionId: 'cold-32750', snippet: 'match 0' }],
+        items: [{ sessionId: 'cold-32750', seq: 0, role: 'user', snippet: 'match 0' }],
         hasMore: false,
       },
     })
     expect(searchSessions).toHaveBeenCalledOnce()
-    expect(searchSessions.mock.calls[0]?.[0]).not.toHaveProperty('sessionFilters')
+    const filter = searchSessions.mock.calls[0]?.[0].sessionFilters?.[0]
+    expect(filter?.kind).toBe('id')
+    if (filter?.kind === 'id') expect(new Set(filter.values).size).toBe(cold.length)
   })
 
   it('propagates cancellation through the lightweight visibility listing', async () => {
     const ctx = await baseContext()
     const controller = new AbortController()
-    const cold = Array.from({ length: 32 }, (_, index) => header(`cold-${index}`, `/cold-${index}`))
+    const cold = Array.from({ length: 32 }, (_, index) => header(`cold-${index}`))
     const list = vi.fn((signal?: AbortSignal) => {
       expect(signal).toBe(controller.signal)
       controller.abort()
@@ -829,7 +870,7 @@ describe('session.search', () => {
 
   it('does not stat or open cold artifacts while collecting search visibility', async () => {
     const ctx = await baseContext()
-    const cold = Array.from({ length: 16 }, (_, index) => header(`cold-${index}`, `/cold-${index}`))
+    const cold = Array.from({ length: 16 }, (_, index) => header(`cold-${index}`))
     const stat = vi.fn()
     const inspect = vi.fn()
     ctx.provide('sessionPersistence', testSessionPersistence(ctx, {

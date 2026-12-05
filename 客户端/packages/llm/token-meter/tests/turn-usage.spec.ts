@@ -65,6 +65,41 @@ function completeAttempt(...middle: readonly SessionEvent[]): SessionEvent[] {
   ]
 }
 
+describe('workspace usage report', () => {
+  it('reconciles estimates across historical prices at the time of each message', async () => {
+    const { UsageLedger } = await import('../src/usage-report.ts')
+    const base = { provider: 'deepseek', model: 'deepseek-chat', input: 1, output: 1, cacheWrite: 1, cacheRead: 1 }
+    const ledger = new UsageLedger('day', [
+      { ...base, version: 'v2', effectiveFrom: 2, input: 2 },
+      { ...base, version: 'v1', effectiveFrom: 0 },
+    ])
+    for (const reportedAt of [1, 3]) {
+      const events = completeAttempt(message(3, usage({ cacheWriteTokens: 0 }))).map(e => ({
+        ...e, time: e.type === 'turn/start' || e.type === 'step/start' ? 1 : reportedAt,
+      }))
+      ledger.add({ events, inheritedEventCount: 0, project: '/a', expert: null })
+    }
+    expect(ledger.rows()[0]).toMatchObject({ knownTokens: 340, reportedTurns: 2, estimatesByVersion: [
+      { provider: 'deepseek', model: 'deepseek-chat', version: 'v1', estimatedUsd: 0.00017 },
+      { provider: 'deepseek', model: 'deepseek-chat', version: 'v2', estimatedUsd: 0.00027 },
+    ] })
+  })
+
+  it('counts only own turns and separates missing usage, exact zero, and versioned estimates', async () => {
+    const { UsageLedger } = await import('../src/usage-report.ts')
+    const ledger = new UsageLedger('model', [{ provider: 'deepseek', model: 'deepseek-chat', version: '2026-01', effectiveFrom: 0, input: 2, output: 4, cacheRead: 1, cacheWrite: 3 }])
+    const first = completeAttempt(message(3, usage({ cacheWriteTokens: 0 })))
+    const zero = completeAttempt(message(3, usage({ inputTokens: 0, outputTokens: 0, totalTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })))
+    ledger.add({ events: first, inheritedEventCount: 0, project: '/project', expert: null })
+    ledger.add({ events: [...first, ...zero], inheritedEventCount: first.length, project: '/project', expert: 'qa' })
+    ledger.add({ events: completeAttempt(message(3)), inheritedEventCount: 0, project: '/project', expert: null })
+    expect(ledger.rows()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: 'deepseek/deepseek-chat', knownTokens: 170, reportedTurns: 2, unknownTurns: 0, estimatedUsd: 0.00033, unpricedTurns: 0, priceVersions: ['2026-01'] }),
+      expect.objectContaining({ knownTokens: null, reportedTurns: 0, unknownTurns: 1, estimatedUsd: null, unpricedTurns: 1 }),
+    ]))
+  })
+})
+
 describe('deriveTurnTokenUsage', () => {
   it('preserves authoritative totals and explicit optional buckets', () => {
     expect(deriveTurnTokenUsage(completeAttempt(message(3, usage({

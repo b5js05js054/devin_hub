@@ -1,4 +1,5 @@
 /** Carrier-neutral page navigation and observable state. */
+import type { LocalDebugReply, LocalDebugRequest } from '@deepseek-ai/dsh-browser-use'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { BrowserTarget } from './url.ts'
 
@@ -12,6 +13,10 @@ export interface BrowserLoadError {
 export interface BrowserFrameState {
   readonly target: BrowserTarget | undefined
   readonly address: 'empty' | 'requested' | 'observed' | 'unknown'
+  /** The carrier exposes a lease-scoped Chromium debugger. */
+  readonly debugAvailable?: boolean
+  /** Changes before top-level guest navigation to clear displayed private evidence. */
+  readonly documentRevision?: number
   readonly loading: boolean
   readonly canGoBack: boolean
   readonly canGoForward: boolean
@@ -29,6 +34,8 @@ export interface BrowserSandboxControl {
 /** Navigation owns page lifetime; mounting and hiding belong to BrowserPresentation. */
 export interface BrowserFrame extends HostObservable<BrowserFrameState> {
   readonly sandbox?: BrowserSandboxControl
+  /** @param request - user gesture on this frame. @returns current evidence or a typed failure. */
+  debug?(request: LocalDebugRequest): Promise<LocalDebugReply>
   /** @param target - validated HTTP(S) address; loading failures are published in state. */
   loadUrl(target: BrowserTarget): void
   /** Move backward when the provider reports an available entry. */

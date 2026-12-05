@@ -33,6 +33,8 @@ Start independent delegations with `subagent` or `subagent_fork` together in one
 
 `run_code` takes two required arguments: `code`, the body of an async TypeScript function (erasable syntax only — no `enum` or namespaces; type annotations are advisory, the code runs type-stripped), and `description`, a short summary of what the program does. The declarations below are SDK bindings for this program. A declaration does not make its name a directly callable tool; only names supplied as separate tool schemas may be called directly.
 
+Pass file contents to `await tools.write({ file_path, content })` as a JSON-quoted string. This keeps backticks and `${...}` in HTML and scripts literal.
+
 Inside the program:
 
 - Call tools as `await tools.name(args)` — quoted access for exotic names: `tools["my-tool"](args)`. Every call resolves to the tool's typed canonical JSON value. Tool arguments must be lossless JSON.
@@ -171,6 +173,8 @@ interface ToolArgsMap {
       content: string;
       /** pending (not started) | in_progress (now) | completed (done). */
       status: "pending" | "in_progress" | "completed";
+      /** Optional caller label, omitted from saved and returned todos. */
+      id?: string;
     })[];
   } & Record<string, JsonValue>;
   /** Update the current goal. */

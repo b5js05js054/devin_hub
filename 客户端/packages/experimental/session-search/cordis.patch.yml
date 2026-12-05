@@ -1,4 +1,16 @@
 - insert:
+    - id: optional-message-index
+      name: cordis:group
+      group: true
+      isolate:
+        sessionQuery: true
+      config:
+        - id: optional-message-query-sqlite
+          name: '@deepseek-ai/dsh-session-query-sqlite'
+          config:
+            path: !!js dshHomePath('profiles', ctx.profileContext.name, 'message-search.sqlite')
+            openAt: first-search
+            documentMode: messages
     - id: optional-session-search
       name: cordis:group
       group: true

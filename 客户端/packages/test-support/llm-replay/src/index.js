@@ -10,7 +10,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter as pathDelimiter } from 'node:path';
 import { SESSION_FORMAT_VERSION, SessionLogOffset } from '@deepseek-ai/dsh-session';
 import { createSessionFormatCatalogWithChildren, SessionFormatUnsupportedMigrationError, sessionFormatCatalog, } from '@deepseek-ai/dsh-session-format-catalog';
-import { LlmAdapter, LlmError, ReasoningEffortId, expandAssistantStream, offloadedImageText, requestImageHandleText, resolveRetryPolicy } from '@deepseek-ai/dsh-llm';
+import { LlmAdapter, LlmError, ReasoningEffortId, SESSION_TURN_LIMIT_EXCEEDED_CODE, expandAssistantStream, offloadedImageText, requestImageHandleText, resolveRetryPolicy } from '@deepseek-ai/dsh-llm';
 import { assertNever } from '@deepseek-ai/dsh-util-values';
 const PACKED_CHUNK_ROW_TYPES = new Set(['text-chunks', 'reasoning-chunks', 'tool-call-chunks']);
 if (sessionFormatCatalog.currentVersion !== SESSION_FORMAT_VERSION) {
@@ -285,6 +285,11 @@ export function deriveReplayScript(events) {
             if (persisted.llmStreamCall === true) {
                 if (persisted.rawOutput === undefined) {
                     throw new Error('llm-replay: compaction/summary marks an LLM stream call without rawOutput');
+                }
+                if (persisted.turnLimitRetry !== undefined) {
+                    script.push({ kind: 'chunks', chunks: [{ type: 'finish', reason: {
+                                    kind: 'error', failure: { code: SESSION_TURN_LIMIT_EXCEEDED_CODE, message: persisted.turnLimitRetry.message },
+                                } }] });
                 }
                 const chunks = [];
                 for (const [index, block] of persisted.rawOutput.entries()) {

@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-agent-preset/client'
 import { presetDisplayText } from '@deepseek-ai/dsh-agent-preset-registry/display'
 import { PluginInventorySettingsTab, type PluginInventorySettingsTabInjected } from './PluginInventorySettingsTab.tsx'
 import { en, zh, type PluginInventoryLocaleKey } from './locales.ts'
+import { EffectiveConfigurationTab, type ConfigurationStatusInjected } from './EffectiveConfigurationTab.tsx'
 
 export type { PluginInventorySettingsTabInjected, PluginInventorySettingsTabProps } from './PluginInventorySettingsTab.tsx'
 export type { PluginInventoryLocaleKey } from './locales.ts'
@@ -53,12 +54,19 @@ export function apply(ctx: ClientContext): void {
     retryClient: () => { void ctx.modules.entries.retry().catch((error: unknown) => { ctx.logger.error(error) }) },
   })
 
-  ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
-    name: 'settings.plugins.tab',
-    id: 'all',
-    order: 10,
-    label: () => t('tab'),
-    locale: NS,
-    inject: injected,
-  }, PluginInventorySettingsTab))
+  const readStatus: ConfigurationStatusInjected['readStatus'] = async (sessionId, signal) => {
+    const result = await ctx.remote.pluginInventory.status(sessionId, signal)
+    if (!result.ok) throw new Error(result.error.code)
+    return result.value
+  }
+  ctx.slots.inject('settings.plugins.tab', function* () {
+    yield ctx.slots.register({
+      name: 'settings.plugins.tab', id: 'all', order: 10,
+      label: () => t('tab'), locale: NS, inject: injected,
+    }, PluginInventorySettingsTab)
+    yield ctx.slots.register({
+      name: 'settings.plugins.tab', id: 'effective', order: 20,
+      label: () => t('statusTab'), locale: NS, inject: () => ({ readStatus }),
+    }, EffectiveConfigurationTab)
+  })
 }

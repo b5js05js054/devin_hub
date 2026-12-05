@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Paired conversation</title>
+  <link rel="stylesheet" href="./paired-client/style.css">
+  <script type="module" src="./paired-client/guest.js"></script>
+</head>
+<body><main>
+  <header><h1 data-copy="title"></h1><label class="theme"><span data-copy="appearance"></span><select id="theme"><option value="system" data-copy="system"></option><option value="light" data-copy="light"></option><option value="dark" data-copy="dark"></option></select></label></header>
+  <p id="status" role="status" aria-live="polite"></p>
+  <p id="code-row" hidden><span data-copy="code"></span> <strong id="code"></strong></p>
+  <div class="actions"><button id="connect" type="button" hidden></button><button id="disconnect" type="button" data-copy="disconnect" hidden></button></div>
+  <section id="history" aria-labelledby="history-title" hidden><h2 id="history-title" data-copy="history"></h2><p id="empty" data-copy="empty" hidden></p><ol id="lines"></ol></section>
+  <form id="input" hidden><label for="text" data-copy="text"></label><textarea id="text" maxlength="8192" rows="4" autocomplete="off"></textarea><button type="submit" id="submit" data-copy="submit"></button></form>
+  <p id="receipt" role="status"></p>
+</main></body></html>

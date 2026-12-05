@@ -10,16 +10,43 @@ Every backend uses startActivation. Capability flags validate request options; p
 
 Optional `request.cwd` selects the child's initial directory; relative paths resolve against the parent's current effective directory. Omitting it captures that directory at admission. Local child Sessions retain the parent's original project, and cold resume retains their logged directory state.
 
+`getCapabilities(name)` reports the registered provider’s execution mode and support for interactive approval, resuming an execution, structured events, and workspace diffs. A Host caller can require exact values through `request.requiredCapabilities`. A mismatch raises `UNSUPPORTED_CAPABILITY` before child creation or external startup.
+
 ```ts type-equiv
 /**
- * Start-time options supported by a registered backend. The manager checks
- * every requested option before preparing a local child or starting an external
- * execution. depthLimit controls maxDepth; the remaining flag names match
- * SubagentStartRequest fields.
+ * Provider execution features and supported start-time options. The service
+ * checks requiredCapabilities and requested options before preparing a local
+ * child or starting an external execution. Omitted feature flags resolve to
+ * false; depthLimit controls maxDepth.
  */
 interface SubagentCapabilities {
+  /** Execution selected by prepareContinuable presence; conflicting explicit declarations fail registration. */
+  readonly execution?: 'one-shot' | 'continuable'
+  /** Whether the provider can suspend execution for a human approval decision. */
+  readonly interactiveApproval?: boolean
+  /** Whether the provider can resume a previous provider-owned execution. */
+  readonly resume?: boolean
+  /** Whether the provider exposes a stable host-facing structured event stream, not private SDK messages. */
+  readonly structuredEvents?: boolean
+  /** Whether the provider reports a host-facing structured workspace diff, not merely filesystem access. */
+  readonly workspaceDiff?: boolean
   readonly agentOptions: boolean
   /** Supports selecting a preset independently of the parent's composition. */
+  readonly agentPreset: boolean
+  readonly outputSchema: boolean
+  readonly depthLimit: boolean
+}
+```
+
+```ts type-equiv
+/** Complete provider features resolved by the host service. */
+interface ResolvedSubagentCapabilities {
+  readonly execution: 'one-shot' | 'continuable'
+  readonly interactiveApproval: boolean
+  readonly resume: boolean
+  readonly structuredEvents: boolean
+  readonly workspaceDiff: boolean
+  readonly agentOptions: boolean
   readonly agentPreset: boolean
   readonly outputSchema: boolean
   readonly depthLimit: boolean
@@ -93,6 +120,13 @@ interface SubagentStartRequest {
    * remaining turn work when it fires afterward.
    */
   readonly signal: AbortSignal
+  /**
+   * Host-only feature requirements, not model tool input. Each supplied value
+   * must exactly match the resolved matrix, including false; mismatches fail
+   * with UNSUPPORTED_CAPABILITY before child preparation or provider startup.
+   */
+  readonly requiredCapabilities?: Partial<Pick<ResolvedSubagentCapabilities,
+    'execution' | 'interactiveApproval' | 'resume' | 'structuredEvents' | 'workspaceDiff'>>
   /**
    * Optional host-Agent provider, model, reasoning-effort, and output-token
    * overrides. Requires {@link SubagentCapabilities.agentOptions}; in-process
@@ -247,7 +281,7 @@ type SubagentInterruptAuthority =
 
 SubagentResult is available to program consumers. The activation registry retains the external backend handle until disposal completes. A cleanup failure does not replace a captured execution result: the activation result and parent notice retain it, while dispose rejects and the live subagent/end event reports error. Backend-owned diagnostics must satisfy the safe-detail requirements below.
 
-After child cleanup, the parent-scoped `subagent/result` waterfall lets the host add diagnostics before delivery. Listeners await `next()` and preserve the child's output. If a listener throws, the caller receives the captured output with `stopReason: 'error'` and a finalization diagnostic. Activation disposal rejects. With parent delivery, the runtime includes the diagnostic in its settlement notice.
+After child cleanup, the parent-scoped `subagent/result` waterfall lets the host add diagnostics before delivery. Listeners await `next()` and preserve the child's output. If a listener throws, the caller receives the captured output with `stopReason: 'error'` and a finalization diagnostic. Activation disposal rejects. The runtime includes a final diagnostic in the parent settlement notice and in the optional `diagnostic` field of the live `subagent/end` event. Both preserve the child’s assistant output in its own field.
 
 ```ts type-equiv
 /** Host-owned context available after child cleanup and before result delivery. */
@@ -480,6 +514,13 @@ Named provider registry with managed activations, durable discovery, and local c
 resolveMaxDepth(configured?: number | 'provider-managed'): number | undefined
 
 /**
+ * Read the complete registered provider capability matrix.
+ * @param name - registered provider name.
+ * @returns normalized capabilities; omitted execution metadata is resolved from provider methods.
+ */
+getCapabilities(name: string): ResolvedSubagentCapabilities
+
+/**
  * Start a local child under its reserved identity.
  * @param spec - local task, reserved child id, and result recipient.
  * @returns activation with its accepted initial message id.
@@ -626,8 +667,9 @@ listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<Subagen
 /**
  * Register a provider under its name. Registration is effect-scoped and HMR
  * safe; removing a provider blocks new starts but does not revoke runs that
- * were already returned to their holders. Providers without either execution
- * method are rejected with UNSUPPORTED_CAPABILITY before registration.
+ * were already returned to their holders. Missing execution methods and
+ * declarations conflicting with the selected method are rejected with
+ * UNSUPPORTED_CAPABILITY before registration.
  * @param provider - the trusted provider implementation.
  * @returns the exact Cordis effect disposer.
  */

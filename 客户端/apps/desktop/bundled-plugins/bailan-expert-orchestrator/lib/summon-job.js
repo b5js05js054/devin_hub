@@ -52,7 +52,10 @@ export function createSummonDispatcher(ctx) {
 
   return (exec, label, run, { background } = {}) => {
     const useBackground = background === undefined ? exec?.parent !== undefined : background === true
-    if (!useBackground) return run(exec)
+    if (!useBackground) return run(exec).catch(error => {
+      if (error?.summonReceipt !== undefined) throw new Error(error.summonReceipt, { cause: error })
+      throw error
+    })
     exec.signal.throwIfAborted()
     const agent = exec.agent
     if (!agent) throw new Error('召唤专家需要主会话')
@@ -65,12 +68,22 @@ export function createSummonDispatcher(ctx) {
       run() {
         const controller = new AbortController()
         const signal = turn ? AbortSignal.any([turn.signal, controller.signal]) : controller.signal
-        const cancelled = () => turn?.signal.aborted ? { status: 'killed', notifyOwner: false } : { status: 'killed' }
+        const cancelled = (result, detail) => ({
+          status: 'killed', ...(turn?.signal.aborted ? { notifyOwner: false } : {}),
+          ...(detail === undefined ? {} : { detail }),
+          ...(result === undefined ? {} : { result }),
+        })
         return {
           cancel: reason => controller.abort(reason),
           done: run({ agent, signal, parent: exec.parent, callId: exec.callId, rootCallId: exec.rootCallId }).then(
-            value => signal.aborted ? cancelled() : { status: 'completed', result: JSON.stringify(value) },
-            error => signal.aborted ? cancelled() : { status: 'failed', detail: String(error?.message ?? error) },
+            value => {
+              const result = JSON.stringify(value)
+              return signal.aborted ? cancelled(result) : { status: 'completed', result }
+            },
+            error => signal.aborted ? cancelled(error?.summonReceipt, String(error?.message ?? error)) : {
+              status: 'failed', detail: String(error?.message ?? error),
+              ...(error?.summonReceipt === undefined ? {} : { result: error.summonReceipt }),
+            },
           ),
         }
       },

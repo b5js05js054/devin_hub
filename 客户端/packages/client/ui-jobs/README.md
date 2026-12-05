@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-client-ui-jobs` shows the session's background jobs in one header control. Its accessible name reports the job count; a separate live-status description is announced while jobs are running or stopping. Rows show lifecycle, elapsed time, progress, and terminal detail. Live jobs and settled jobs with retained output offer expandable output panels; collapsing stops the stream. Live rows lead with a ticking duration, followed by kind and status. Settled rows fold under a section heading; those without retained output, including subagents whose answers went to the model, stay static.
+`dsh-client-ui-jobs` shows the session's background jobs in one header control. Its accessible name reports the job count; a separate live-status description is announced while jobs are running or stopping. Rows show producer kind, owning Session, lifecycle, elapsed time, progress, and terminal detail. Live jobs and settled jobs with retained output offer expandable output panels; collapsing stops the stream. Live rows lead with a ticking duration, followed by kind and status. Settled rows fold under a section heading; those without retained output, including subagents whose answers went to the model, stay static.
 
 ## Table of Contents
 
@@ -25,11 +25,15 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+**Activity and recovery** in the right sidebar shows jobs owned by the selected Session. Expand a row to inspect retained output. The registry belongs to the running host process. After a host restart, run the work again by explicitly requesting a new job in the conversation.
+
 Load the plugin through the web-app manifest; it renders nothing until the session can see at least one job, so an ordinary conversation never grows a control for a capability it is not using.
 
 ### One row per job
 
-The `job.list` stream `ctx.jobs` mirrors is the single roster: each `JobView` row carries lifecycle, duration, the live `progress` line or the terminal `detail`, and its retained byte count — a live job, or a settled one with retained output, is what makes a row expandable. There is no second roster to join.
+The `job.list` stream `ctx.jobs` mirrors is the single roster: each `JobView` row carries lifecycle, duration, the live `progress` line or the terminal `detail`, and its retained byte count — a live job, or a settled one with retained output, is what makes a row expandable. There is no second roster to join. Each row displays its producer kind as the source and the exact owning Session id, or an explicit unowned label; the viewing Session is never substituted for an absent owner. Lifecycle text remains visible alongside progress or terminal detail, including failures, without requiring an output subscription or a stop request.
+
+The existing conversation header is the collaboration entry point: this job list covers registered background executions, the [subagent switcher](../ui-subagent/README.md) covers child conversations, and the opt-in [Agent Teams panel](../../experimental/client-ui-agent-team/README.md) already combines roster, direct subagents, and the read-only board with task owners, blockers, readiness, and failures. These views keep their authoritative sources; no additional task store or duplicate aggregate panel is created.
 
 Running job rows also carry a two-press stop control: the first press arms it, the confirming press within three seconds calls `ctx.jobs.kill`, and the row converges through the roster stream (`stopping`, then the settled section, whose detail carries `cancelled by the user`). The kill claims nothing in the model's notice ledger, so the owning agent still receives the standard completion notice — the model is told the user stopped its task rather than left to infer it ([reference](../../jobs/tool-jobs/README.md)). The settled section folds behind its count while live work exists and can be cleared client-side.
 

@@ -16,6 +16,7 @@ import type { BrowserInjected } from '../browser/BrowserController.ts'
 import { emptyBrowserFrame } from '../browser/BrowserFrame.ts'
 import { currentBrowserTarget } from '../browser/BrowserPersistence.ts'
 import type { BrowserStore } from '../browser/store.ts'
+import { LocalDebugPanel } from './LocalDebugPanel.tsx'
 import css from './Browser.module.css'
 
 const EMPTY_FRAME = emptyBrowserFrame()
@@ -53,6 +54,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const initialUrl = useRef(tab.navigation.params?.url)
   const viewportId = useId()
   const [mountEpoch, setMountEpoch] = useState(0)
+  const [showDebug, setShowDebug] = useState(false)
   const state = useBrowserState(tab.id)
   const frame = state?.frame ?? EMPTY_FRAME
   const restoreTarget = state === undefined ? currentBrowserTarget(initial.current) : state.restoreTarget
@@ -107,7 +109,10 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
           aria-pressed={!sandboxed}
           onClick={() => { setSandbox(tab.id, !sandboxed) }}
         ><SandboxPolicyIcon sandboxed={sandboxed} /></button>}
+        <Button size="sm" variant="toolbar" aria-expanded={showDebug} onClick={() => { setShowDebug(value => !value) }}>{t('debug.toolbar')}</Button>
       </form>
+      {showDebug && tab.visible && <LocalDebugPanel key={`${state?.addressRevision ?? 0}:${frame.documentRevision ?? 0}`} t={t} tabId={tab.id} debug={props.debug}
+        url={frame.address === 'observed' ? frame.target?.url : undefined} supported={frame.debugAvailable === true} />}
       {sandboxed === false && <div className={css.sandboxWarning} role="status">{t('sandbox.warning')}</div>}
       {error !== undefined && <div className={css.failure} role="status">{error.code !== undefined && error.description !== undefined
         ? t('load.failed.detail', { code: String(error.code), description: error.description })

@@ -405,6 +405,16 @@ describe('AskQuestionRow', () => {
     expect(screen.queryByText(/"answers"/)).toBeNull()
   })
 
+  it.each([
+    { question: 'Which target?', options: [{ label: 'Desktop' }] },
+    { questions: [{ question: 'Which target?', options: [{ label: 'Desktop' }] }] },
+  ])('pairs an ID-less tool call with the echoed answer in the transcript', args => {
+    render(<AskQuestionRow {...rowProps(resultNode(JSON.stringify(args), answers([{ id: 'q1', selected: ['Desktop'] }])))} />)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(screen.getByText('Which target?')).toBeTruthy()
+    expect(screen.getByText('Desktop')).toBeTruthy()
+  })
+
   it('a timed call the projection settled in time offers its record as a read-only panel, options included', () => {
     const args = JSON.stringify({ questions: [{
       id: 'goal',

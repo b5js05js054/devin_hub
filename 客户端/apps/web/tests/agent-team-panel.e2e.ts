@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished
 import * as yaml from 'js-yaml'
 import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
 import type {} from '@deepseek-ai/dsh-experimental-agent-team'
+import type { JobOutcome } from '@deepseek-ai/dsh-jobs'
 import { createMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
@@ -19,6 +20,7 @@ import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './suppor
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/agent-team-panel', import.meta.url))
 const PANEL_EXPECTED = join(SNAPSHOT_DIR, 'task.expected.md')
 const RESIZE_EXPECTED = join(SNAPSHOT_DIR, 'resize.expected.md')
+const JOB_EXPECTED = join(SNAPSHOT_DIR, 'job.expected.md')
 const OVERLAY = fileURLToPath(new URL('./agent-team-panel.overlay.yml', import.meta.url))
 const TEAM_PATCH = fileURLToPath(new URL('../../../packages/experimental/agent-team-profile/cordis.patch.yml', import.meta.url))
 const INSTALL_ANCHORS = [
@@ -242,7 +244,47 @@ describe('web e2e: Agent Teams panel', () => {
     }
   }, 60_000)
 
+  it('follows a background job through settlement inside the open Team panel', async () => {
+    const agent = scaffold.ctx.agents.list()[0]!
+    const producer = Promise.withResolvers<JobOutcome>()
+    const jobs = scaffold.ctx.jobs
+    const viewport = page.viewportSize()!
+    const id = jobs.start({
+      kind: 'bash', label: 'Check release notes', owner: agent.id,
+      run: () => ({
+        done: producer.promise,
+        cancel: () => { producer.resolve({ status: 'killed', notifyOwner: false }) },
+      }),
+    })
+    const panel = page.getByRole('dialog', { name: 'Agent Team', exact: true })
+    try {
+      await page.locator('[data-team-action]').getByRole('button', { name: 'Agent Team' }).click()
+      const row = panel.getByRole('listitem').filter({ hasText: 'Check release notes' })
+      await row.getByText('Running', { exact: true }).waitFor({ timeout: 10_000 })
+      expect(await row.getByText('Current chat', { exact: true }).count()).toBe(1)
+      expect(await row.getByText('Source: bash', { exact: true }).count()).toBe(1)
+      producer.resolve({ status: 'failed', detail: 'Missing release notes', notifyOwner: false })
+      await row.getByText('Failed', { exact: true }).waitFor()
+      await row.getByText('Missing release notes', { exact: true }).waitFor()
+      expect(await row.getByRole('button').count()).toBe(0)
+      await compareOrRefreshGolden(JOB_EXPECTED, await captureStableAria(page, '[data-team-panel] ul', scaffold.workspaceCwd), MODE)
+      for (const width of [760, 360]) {
+        await page.setViewportSize({ width, height: 640 })
+        await expect.poll(() => row.evaluate(element => element.scrollWidth <= element.clientWidth
+          && element.getBoundingClientRect().right <= window.innerWidth)).toBe(true)
+      }
+      expect(tripwire.pageErrors).toEqual([])
+      expect(tripwire.warnings).toEqual([])
+    } finally {
+      producer.resolve({ status: 'killed', notifyOwner: false })
+      await jobs.wait(id, 10_000, agent.id)
+      jobs.remove(id, agent.id)
+      await page.keyboard.press('Escape')
+      await page.setViewportSize(viewport)
+    }
+  }, 60_000)
+
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
-    await assertFixtureInventory(SNAPSHOT_DIR, ['task.expected.md', 'resize.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, ['job.expected.md', 'resize.expected.md', 'task.expected.md'])
   })
 })

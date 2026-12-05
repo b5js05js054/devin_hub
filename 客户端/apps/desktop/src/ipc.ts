@@ -19,8 +19,10 @@ export const DESKTOP_IPC = {
   bootFailed: 'dsh-desktop:boot-failed',
   browserAcquire: 'dsh-desktop:browser-acquire',
   browserRelease: 'dsh-desktop:browser-release',
+  browserDebug: 'dsh-desktop:browser-debug',
   browserOpenRequested: 'dsh-desktop:browser-open-requested',
   directoryPick: 'dsh-desktop:directory-pick',
+  promptFilesPick: 'dsh-desktop:prompt-files-pick',
   deviceInfo: 'dsh-desktop:device-info',
   localeBootstrap: 'dsh-desktop:locale-bootstrap',
   localeChanged: 'dsh-desktop:locale-changed',
@@ -68,10 +70,20 @@ export interface DesktopUpdatePresentation {
   readonly failure?: DesktopUpdateFailureKind
 }
 
+/** Read-only preview of one file selected in the native dialog. Only its basename crosses IPC. */
+export type DesktopPromptFileResult =
+  | { readonly kind: 'selected'; readonly name: string; readonly text: string }
+  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'error'; readonly code: 'invalid-file' | 'too-large' | 'unavailable' }
+
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
 export interface DshDesktopProductApi {
   readonly protocolVersion: 1
   readonly browser: DesktopBrowserBridge
+  readonly promptFiles: {
+    /** @returns The native selection, cancellation, or a classified read failure. */
+    pick(): Promise<DesktopPromptFileResult>
+  }
   readonly keyboard: DesktopKeyboardApi
   readonly shortcuts: DesktopShortcutsApi
   /**

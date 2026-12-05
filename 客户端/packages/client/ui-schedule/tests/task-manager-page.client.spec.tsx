@@ -11,6 +11,7 @@ import type { ScheduleCatalogEntry, ScheduleDeleteResult, ScheduleId, ScheduleUp
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { TaskManagerPage, type TaskManagerPageProps } from '../src/client/TaskManagerPage.tsx'
 import { TaskManagerIcon } from '../src/client/TaskManagerIcon.tsx'
+import { ActivityRecovery } from '../src/client/ActivityRecovery.tsx'
 import { createCatalogSource, type CatalogSnapshot } from '../src/client/catalog-source.ts'
 import {
   FALLBACK_ZONES, formatScheduleAbsolute, formatScheduleFrequency, formatScheduleNextRun,
@@ -611,6 +612,37 @@ it('updates original Session navigation as metadata arrives and archive state ch
   expect(mounted.props.onOpenSession).toHaveBeenCalledWith(at.sessionId)
   openMore()
   expect(screen.getByRole('menuitem', { name: en['delete.action'] })).toBeDefined()
+})
+
+describe('current Session recovery reminders', () => {
+  it('retains only local inbox receipts on refresh failure, offers retry, and clears them on access loss', () => {
+    type Props = Parameters<typeof ActivityRecovery>[0]
+    const snapshot: CatalogSnapshot<ScheduleCatalogEntry> = {
+      records: [ended, after], status: 'error', deleting: [], settled: true, readRequest: 2, readSettled: 1,
+    }
+    const onRetry = vi.fn(async () => {})
+    const openReminder = vi.fn()
+    const missing = makeTranslate(en)('recovery.unavailable')
+    const props = {
+      sessionId: at.sessionId, t: makeTranslate(en), onRetry, openReminder, isCurrentSession: () => true,
+      useRemoteAccess: () => true,
+      useCatalog: <T,>(select: (state: typeof snapshot) => T) => select(snapshot),
+      renderSlot: (_name, _owner, options) => options?.fallback,
+    } as Props
+    const view = render(<ActivityRecovery {...props} />)
+    expect(screen.getAllByText(missing)).toHaveLength(2)
+    expect(screen.getByRole('alert').textContent).toBe(en['list.error'])
+    expect(screen.queryByText(after.title)).toBeNull()
+    expect(screen.getByText(en['recovery.inactive'])).toBeDefined()
+    expect(screen.getByText(/Last delivered to the inbox/)).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: en['list.retry'] }))
+    expect(onRetry).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: /Open task details/ }))
+    expect(openReminder).toHaveBeenCalledExactlyOnceWith(ended.id)
+    view.rerender(<ActivityRecovery {...props} useRemoteAccess={() => false} />)
+    expect(screen.getByText(en['recovery.denied'])).toBeDefined()
+    expect(screen.queryByText(ended.title)).toBeNull()
+  })
 })
 
 describe('Task manager catalog', () => {

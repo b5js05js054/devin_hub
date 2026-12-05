@@ -138,15 +138,19 @@ describe('PluginInventoryGateway', () => {
     }
   })
 
-  it('publishes one direct list method under the pluginInventory namespace', async () => {
+  it('publishes a global list and attributes addressed status reads to the selected Session', async () => {
     const { inventory } = await harness()
     expect(inventory.typertRemote).toMatchObject({
       serviceKey: 'pluginInventory',
       namespace: 'pluginInventory',
     })
-    expect(remoteMethods(inventory)).toEqual([
+    const methods = remoteMethods(inventory)
+    expect(methods).toEqual([
       { method: 'list', invocation: { kind: 'direct' } },
+      { method: 'status', invocation: { kind: 'direct' }, resources: { session: expect.any(Function) } },
     ])
+    expect(methods[1]?.resources?.session?.('notes-session')).toBe('notes-session')
+    expect(methods[1]?.resources?.session?.(null)).toBeUndefined()
   })
 
   it('projects current non-group Loader entries without a second cache', async () => {

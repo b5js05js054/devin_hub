@@ -270,8 +270,9 @@
 
 /* The search heading has no trailing time cell, so the unarchive action
    right-aligns itself. */
-.searchResultHeading .rowActions {
-  margin-left: auto;
+.searchResultHeading .rowActions,
+.searchResultHeading > .iconButton {
+  margin-inline-start: auto;
 }
 
 .sessionRow:hover .time,

@@ -17,7 +17,7 @@ import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   HoverCard, IconArchiveOutlineRegular, IconEditOutlineRegular,
   IconEllipsisOutlineRegular, IconFolderCloseRegular, IconFolderOpenRegular,
-  IconNewChatOutlineRegular, IconPinFillRegular, IconTrashOutlineRegular,
+  IconNewChatOutlineRegular, IconPinFillRegular, IconSearchOutlineRegular, IconTrashOutlineRegular,
   IconTriangleRightFillRegular, IconUnarchiveOutlineRegular, Menu, relativeTime, StateDot, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
@@ -459,23 +459,26 @@ function SessionHoverContent({ node, now, renderSlot, t }: {
 
 /**
  * One flat search result: title, Workspace context, and optional content
- * excerpt. Search navigation opens the session only; it does not address an
- * event inside the conversation. Archived rows carry a hover unarchive
+ * excerpt and durable position. Selecting the row opens its Session.
+ * Archived rows carry a hover unarchive
  * button, because search is where the filter surfaces them for recovery.
  * @param props.result - merged local/content search row.
  * @param props.currentId - selected session id.
- * @param props.onOpen - open the selected session.
+ * @param props.onOpen - open the selected Session.
+ * @param props.onPreview - read an authorized message at its recorded position.
  * @param props.onUnarchive - unarchive an archived result row.
  * @param props.t - Workspace-browser translation seat.
  * @returns the result row.
  */
-export function SearchResultItem({ result, currentId, onOpen, onUnarchive, t }: {
+export function SearchResultItem({ result, currentId, onOpen, onPreview, onUnarchive, t }: {
   result: SearchResultNode
   currentId: string | undefined
   onOpen: (id: SearchResultNode['id']) => void
+  onPreview?: () => void
   onUnarchive: (id: SearchResultNode['id']) => void
   t: RowTranslate
 }) {
+  const activate = (): void => onOpen(result.id)
   const selected = result.id === currentId
   const statuses = sessionStatuses(result, t)
   const primaryStatus = statuses[0]
@@ -485,7 +488,14 @@ export function SearchResultItem({ result, currentId, onOpen, onUnarchive, t }: 
       role="treeitem"
       aria-selected={selected}
       aria-description={result.archived ? t('toast.archivedNotOpenable') : undefined}
-      onClick={() => { onOpen(result.id) }}
+      tabIndex={0}
+      onKeyDown={event => {
+        if (event.currentTarget === event.target && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault()
+          activate()
+        }
+      }}
+      onClick={activate}
     >
       <span className={css.searchResultHeading}>
         {/* Like session rows, the leading slot owns every row marker; on
@@ -497,6 +507,12 @@ export function SearchResultItem({ result, currentId, onOpen, onUnarchive, t }: 
           )}
         </span>
         <span className={css.searchResultTitle}>{result.title || t('session.untitled')}</span>
+        {onPreview && <Tooltip label={t('search.previewMatch')} side="bottom" align="end" delayMs={500} portal>
+          <button type="button" className={css.iconButton} aria-label={t('search.previewMatch')}
+            onClick={event => { event.stopPropagation(); onPreview() }}>
+            <IconSearchOutlineRegular size={14} />
+          </button>
+        </Tooltip>}
         {result.archived && (
           <span className={css.rowActions}>
             <Tooltip label={t('actions.unarchive')} side="bottom" align="end" delayMs={500} portal>
@@ -514,6 +530,9 @@ export function SearchResultItem({ result, currentId, onOpen, onUnarchive, t }: 
       </span>
       <span className={css.searchResultMeta}>
         <span className={css.searchResultWorkspace}>{result.workspace || t('group.ungrouped')}</span>
+        {result.seq !== undefined && result.role !== undefined && <span>{t('search.position', {
+          role: t(result.role === 'user' ? 'search.user' : 'search.assistant'), seq: result.seq,
+        })}</span>}
         {result.snippet !== undefined && (
           <span className={css.searchResultSnippet}>{result.snippet}</span>
         )}

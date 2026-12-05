@@ -5,6 +5,8 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '../index.ts'
 import { AuxiliaryPanel } from './AuxiliaryPanel.tsx'
+import { gitReviewRemote } from './GitTools/remote.ts'
+import { languageEditRemote } from './LanguageTools/remote.ts'
 import type { AuxiliaryInjected } from './types.ts'
 import { en, zh, type AuxiliaryLocaleKey } from './locales.ts'
 
@@ -22,8 +24,10 @@ export function installIdeAuxiliary(ctx: Context): void {
   ctx.slots.inject('ide.workspace.auxiliary', () => ctx.slots.register({
     name: 'ide.workspace.auxiliary', id: 'read-only-tools', locale: 'ideAuxiliary',
     inject: (sessionId): AuxiliaryInjected => ({
+      ...gitReviewRemote(ctx.remote, sessionId),
       readGitStatus: async signal => valueOf(await ctx.remote.ideGit.status(sessionId, signal)),
       readGitDiff: async (path, staged, signal) => valueOf(await ctx.remote.ideGit.diff(sessionId, path, staged, signal)),
+      ...languageEditRemote(ctx.remote, sessionId),
       findDefinition: async (path, position, signal) => valueOf(await ctx.remote.ideLanguage.definition(sessionId, path, position, signal)),
       findReferences: async (path, position, signal) => valueOf(await ctx.remote.ideLanguage.references(sessionId, path, position, signal)),
       readDiagnostics: async (path, signal) => valueOf(await ctx.remote.ideLanguage.diagnostics(sessionId, path, signal)),

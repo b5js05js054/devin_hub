@@ -93,6 +93,7 @@ import {
 import {
   buildComposerState, remoteDeleteTeam, remoteSaveTeam, remoteSetSessionSelection,
 } from './teams.js'
+import { remoteService } from './remote-service.js'
 
 /** Same target-dir resolution as the plugin deployer (security review M4: the
  *  remote service previously defaulted to `~/.agent-presets` while the deployer
@@ -102,31 +103,6 @@ import {
 function resolveTargetDir() {
   if (process.env.DSH_EXPERT_ORCHESTRATOR_TARGET_DIR) return process.env.DSH_EXPERT_ORCHESTRATOR_TARGET_DIR
   return resolvePresetTargetDir()
-}
-
-let protocol = null
-try {
-  protocol = await import('@deepseek-ai/dsh-typert-protocol')
-} catch {
-  protocol = null
-}
-
-/** Apply a typert-protocol Remote marker to a class prototype without native
- *  decorator syntax: call the decorator factory with a minimal context shim,
- *  then run the collected initializer once against a prototype-derived
- *  receiver (mark() is idempotent per prototype). */
-function markRemote(klass, methodName, exportName) {
-  if (!protocol?.Remote) return
-  const initializers = []
-  const decorator = protocol.Remote(exportName ?? methodName)
-  decorator(undefined, {
-    name: methodName,
-    private: false,
-    static: false,
-    addInitializer(fn) { initializers.push(fn) },
-  })
-  const receiver = Object.create(klass.prototype)
-  for (const fn of initializers) fn.call(receiver)
 }
 
 function buildMethods() {
@@ -202,28 +178,7 @@ function buildMethods() {
   }
 }
 
-const methods = buildMethods()
-
-let ExpertSourcesService
-if (protocol?.TypertRemoteService) {
-  class ExpertSourcesRemote extends protocol.TypertRemoteService {
-    constructor(ctx) {
-      super(ctx, 'expertSources')
-    }
-  }
-  for (const [name, fn] of Object.entries(methods)) {
-    ExpertSourcesRemote.prototype[name] = fn
-    markRemote(ExpertSourcesRemote, name)
-  }
-  ExpertSourcesService = ExpertSourcesRemote
-} else {
-  console.warn('[bailan-expert-orchestrator] @deepseek-ai/dsh-typert-protocol unavailable — expertSources remote degrades to a plain service')
-  class ExpertSourcesPlain {
-    constructor(ctx) { this.ctx = ctx; this.name = 'expertSources' }
-  }
-  Object.assign(ExpertSourcesPlain.prototype, methods)
-  ExpertSourcesService = ExpertSourcesPlain
-}
+const ExpertSourcesService = remoteService('expertSources', buildMethods())
 
 export default ExpertSourcesService
 export { ExpertSourcesService }

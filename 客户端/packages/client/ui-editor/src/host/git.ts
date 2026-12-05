@@ -1,23 +1,60 @@
-/** Independent read-only Git Remote; all roots come from the existing WorkspaceFileScope lookup. */
+/** Session-scoped Git inspection and explicitly reviewed writes. */
 import { relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { IdeGitDiff, IdeGitEntry, IdeGitStatus } from './types.ts'
+import type { GitReviewPreview, GitReviewReceipt, GitReviewRequest, IdeGitDiff, IdeGitEntry, IdeGitStatus } from './types.ts'
+import { GitReviews } from './reviewed-git/reviews.ts'
 import type { HostConfig } from './config.ts'
 import { HostOperations, resultFits, workspaceFile, workspaceRoot } from './access.ts'
 import { gitReadOnlyRunner } from './git-process.ts'
 
-/** Git status and literal-path patches, without any mutation methods. */
+/** Git status, literal-path patches and one-use reviews in the selected workspace. */
 export class IdeGit extends TypertRemoteService {
   static inject = ['fs', 'subprocess', 'sandboxPolicy', 'sessions']
   private readonly operations: HostOperations
+  private readonly reviews: GitReviews
 
   constructor(ctx: Context, private readonly config: HostConfig) {
     super(ctx, 'ideGit')
     this.operations = new HostOperations(ctx)
+    this.reviews = new GitReviews(config)
+  }
+
+  /** Prepare a read-only snapshot for an explicit owner gesture.
+   * @param workspaceFileScope - Session resolved by the Gateway.
+   * @param request - selected paths, commit message or local branch.
+   * @param signal - caller lifetime.
+   * @returns the exact proposed change and a short-lived confirmation id.
+   */
+  @Remote
+  preview(workspaceFileScope: WorkspaceFileScope, request: GitReviewRequest, signal: AbortSignal): Promise<GitReviewPreview> {
+    return this.operations.run(signal, this.config.gitReviewTimeoutMs, s => this.reviews.preview(this.ctx, workspaceFileScope, request, s))
+  }
+
+  /** Revoke a review for the current owner and Session.
+   * @param workspaceFileScope - Session lookup.
+   * @param id - id issued to this connection.
+   * @param signal - caller lifetime.
+   * @returns true if the review was pending.
+   */
+  @Remote
+  cancelReview(workspaceFileScope: WorkspaceFileScope, id: string, signal: AbortSignal): boolean {
+    signal.throwIfAborted()
+    return this.reviews.cancel(this.ctx, workspaceFileScope, id)
+  }
+
+  /** Apply the saved proposal once, after checking its authority and freshness again.
+   * @param workspaceFileScope - Session resolved by the Gateway.
+   * @param id - one-use confirmation id from the same owner connection and Session.
+   * @param signal - caller lifetime.
+   * @returns the completed operation or a typed failure.
+   */
+  @Remote
+  confirm(workspaceFileScope: WorkspaceFileScope, id: string, signal: AbortSignal): Promise<GitReviewReceipt> {
+    return this.operations.run(signal, this.config.gitReviewTimeoutMs, s => this.reviews.confirm(this.ctx, workspaceFileScope, id, s))
   }
 
   /** Inspect changed files strictly inside the selected Session workspace.

@@ -5,6 +5,9 @@ export const NS = 'job'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'recovery.empty': '宿主当前未报告属于此会话的作业。',
+  'recovery.restart': '宿主重启后，旧作业不会自动重跑。需要再次运行时，请在会话中明确发起新作业。',
+  'recovery.denied': '你没有查看后台作业的权限。',
   'count.idle.one': '{count} 个后台任务',
   'count.idle.other': '{count} 个后台任务',
   'list.aria': '后台任务',
@@ -13,6 +16,8 @@ export const zh = {
   'section.clear': '清空',
   'row.expandAria': '展开 {label} 的实时输出',
   'row.collapseAria': '收起 {label} 的实时输出',
+  'row.owner': '归属会话：{owner}',
+  'row.unowned': '无归属',
   'kill.stop': '停止任务 {label}',
   'kill.confirm': '再次点击确认停止',
   'kill.confirmAction': '确认停止',
@@ -47,6 +52,9 @@ export const zh = {
 
 /** English dictionary, key-identical to the Chinese source of truth. */
 export const en: Record<JobKey, string> = {
+  'recovery.empty': 'The host currently reports no jobs owned by this session.',
+  'recovery.restart': 'After a host restart, request a new job in the conversation to run the work again.',
+  'recovery.denied': 'You do not have permission to view background jobs.',
   'count.idle.one': '{count} background job',
   'count.idle.other': '{count} background jobs',
   'list.aria': 'Background jobs',
@@ -55,6 +63,8 @@ export const en: Record<JobKey, string> = {
   'section.clear': 'Clear',
   'row.expandAria': 'Show live output of {label}',
   'row.collapseAria': 'Hide live output of {label}',
+  'row.owner': 'Owner session: {owner}',
+  'row.unowned': 'unowned',
   'kill.stop': 'Stop task {label}',
   'kill.confirm': 'Click again to confirm',
   'kill.confirmAction': 'Confirm stop',

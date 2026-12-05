@@ -10,6 +10,9 @@
   "references": [
     {
       "path": "../../../vendor/cordis"
-    }
+    },
+    { "path": "../../api/session-controller/tsconfig.host.json" },
+    { "path": "../../boot/cmdline" },
+    { "path": "../../core/session" }
   ]
 }

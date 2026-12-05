@@ -101,6 +101,17 @@ test('oversized batches keep every expert status in the inline envelope', async 
   assert.deepEqual(JSON.parse(store.calls[0].content), value)
 })
 
+test('a spilled single refusal retains its reason and a readable checkout diagnostic', async () => {
+  const store = spillStore()
+  const value = { expert: 'reader', ok: false, error: '专家已拒绝本次任务（stopReason=refusal）', diagnostic: '目录'.repeat(3000) }
+  const result = await prepareSummonResult(value, { maxResultBytes: 4096, spillStore: store })
+  assert.equal(result.delivery.truncated, true)
+  assert.equal(result.error, value.error)
+  assert.equal(result.delivery.bytes, Buffer.byteLength(renderSummonResult(result)))
+  assert.ok(result.delivery.bytes <= 4096)
+  assert.deepEqual(JSON.parse(store.calls[0].content), value)
+})
+
 test('a multibyte diagnostic preview stops at the first code point that cannot fit', async () => {
   const error = '界'.repeat(1000) + 'END'
   const value = { results: [{ expert: 'reader', ok: false, error }, { expert: 'peer', ok: true, answer: 'x'.repeat(5000) }] }

@@ -1,0 +1,6 @@
+# One-shot application for a base profile with the Session search bundle installed.
+- insert:
+    - id: insights-workspace
+      name: '@deepseek-ai/dsh-workspace'
+    - id: insights-cli
+      name: '@deepseek-ai/dsh-experimental-session-search'

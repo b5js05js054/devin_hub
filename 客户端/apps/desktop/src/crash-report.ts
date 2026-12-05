@@ -6,7 +6,7 @@
  * and the renderer's recent error-level console output.
  */
 
-import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, opendir, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { inspect } from 'node:util'
 
@@ -44,7 +44,41 @@ export interface CrashReportInput {
 export const CRASH_REPORT_PREFIX = 'crash-'
 
 /** The exact generated file name syntax; pruning touches only files that match it. */
-const CRASH_REPORT_NAME = /^crash-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-(?:host|web-boot|renderer|main)\.log$/u
+const CRASH_REPORT_NAME = /^crash-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-(host|web-boot|renderer|main)\.log$/u
+
+type CrashReportCounts = Record<CrashReportSource, number>
+
+type CrashReportSummary =
+  | { status: 'complete' | 'partial'; counts: CrashReportCounts }
+  | { status: 'unavailable' }
+
+/**
+ * Count regular files with generated report names without opening a report or exposing its name.
+ * @param directory - Application logs directory, sampled only for an authorized local export.
+ * @returns Counts for at most 256 directory entries, with partial or unavailable scans identified.
+ */
+export async function summarizeCrashReports(directory: string): Promise<CrashReportSummary> {
+  const counts: CrashReportCounts = { host: 0, 'web-boot': 0, renderer: 0, main: 0 }
+  let entries
+  try {
+    entries = await opendir(directory)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { status: 'complete', counts } : { status: 'unavailable' }
+  }
+  let inspected = 0
+  try {
+    for await (const entry of entries) {
+      if (inspected === 256) return { status: 'partial', counts }
+      inspected++
+      const source = entry.isFile() ? CRASH_REPORT_NAME.exec(entry.name)?.[1] : undefined
+      if (source !== undefined) counts[source as CrashReportSource]++
+    }
+  } catch (_error) {
+    // A directory read failed mid-scan. Partial counts could misrepresent the retained reports.
+    return { status: 'unavailable' }
+  }
+  return { status: 'complete', counts }
+}
 
 /** Reports kept after pruning, newest first by file name. */
 export const CRASH_REPORTS_RETAINED = 10

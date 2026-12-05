@@ -6,12 +6,12 @@
   gap: 4px;
 }
 
-.input {
+.input,
+.preview {
   box-sizing: border-box;
   width: 100%;
   margin: 4px 0;
   padding: 8px 12px;
-  resize: vertical;
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-3);
@@ -19,6 +19,20 @@
   font: inherit;
   font-size: 14px;
   line-height: 22px;
+}
+
+.input {
+  resize: vertical;
+}
+
+.review {
+  overflow-wrap: anywhere;
+}
+
+.preview {
+  max-height: min(32vh, 16rem);
+  overflow: auto;
+  white-space: pre-wrap;
 }
 
 .input:disabled {

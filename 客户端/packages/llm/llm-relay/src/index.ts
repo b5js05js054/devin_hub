@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-relay-license'
 import type {} from '@deepseek-ai/dsh-api-media-controller'
+import { routePtcWrites } from './ptc-write.ts'
 
 export const name = 'llm-relay'
 export const inject = ['llm', 'relayLicense']
@@ -149,7 +150,7 @@ class RelayAdapter extends PiAiAdapter {
   }
 
   override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    return classifyRelayFailures(super.stream(options))
+    return routePtcWrites(classifyRelayFailures(super.stream(options)), options)
   }
 
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
@@ -165,7 +166,7 @@ class RelayAdapter extends PiAiAdapter {
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     await this.ensure()
     const prepared = await super.prepareCall(provider, model, signal)
-    return { model: prepared.model, stream: options => classifyRelayFailures(prepared.stream(options)) }
+    return { model: prepared.model, stream: options => routePtcWrites(classifyRelayFailures(prepared.stream(options)), options) }
   }
 }
 

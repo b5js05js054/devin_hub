@@ -486,6 +486,22 @@ describe('writeText', () => {
     expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('new')
   })
 
+  it.each(['edit', 'delete'] as const)('preserves an external %s during replaceIfVersion staging', async action => {
+    const path = join(dir, 'a.txt')
+    await writeFile(path, 'observed')
+    const target = await fs.resolve('a.txt')
+    const version = await versionOf(target)
+    fs.internals.inspectTemp = async () => {
+      if (action === 'delete') await unlink(path)
+      else await writeFile(path, 'external edit')
+    }
+
+    await expect(fs.writeText(target, 'from checkpoint', { kind: 'replaceIfVersion', version }))
+      .rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
+    if (action === 'delete') await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    else expect(await readFile(path, 'utf8')).toBe('external edit')
+  })
+
   it('replaceIfVersion rejects a stale version', async () => {
     await writeFile(join(dir, 'a.txt'), 'v1')
     const target = await fs.resolve('a.txt')

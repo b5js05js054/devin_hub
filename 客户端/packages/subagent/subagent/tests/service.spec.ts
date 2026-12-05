@@ -104,6 +104,124 @@ async function start(subagents: SubagentRuntime, provider: string, request: Suba
 }
 
 describe('SubagentRuntime', () => {
+  it('resolves declared provider capabilities and rejects an unmet requirement before start', async () => {
+    const { subagents } = await service()
+    const provider = new StubProvider('matrix', NO_CAPS)
+    subagents.registerProvider(provider)
+
+    expect(subagents.getCapabilities('matrix')).toEqual({
+      execution: 'one-shot',
+      interactiveApproval: false,
+      resume: false,
+      structuredEvents: false,
+      workspaceDiff: false,
+      agentOptions: false,
+      agentPreset: false,
+      outputSchema: false,
+      depthLimit: false,
+    })
+    await expect(start(subagents, 'matrix', baseRequest({
+      requiredCapabilities: { structuredEvents: true },
+    }))).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' })
+    expect(provider.startCount).toBe(0)
+  })
+
+  it.each([
+    { execution: 'continuable', continuable: false },
+    { execution: 'one-shot', continuable: true },
+  ] as const)('rejects a declared $execution execution that conflicts with dispatch', async ({ execution, continuable }) => {
+    const { ctx, subagents } = await service()
+    const added = vi.fn()
+    ctx.on('subagent/provider-added', added)
+    const start = vi.fn()
+    const provider: SubagentProvider = {
+      name: 'conflicting',
+      capabilities: { ...NO_CAPS, execution },
+      inheritsParentContext: false,
+      start,
+      ...continuable ? { prepareContinuable: () => Promise.resolve({}) } : {},
+    }
+
+    expect(() => { subagents.registerProvider(provider) })
+      .toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY' }))
+    expect(subagents.getProvider(provider.name)).toBeUndefined()
+    expect(subagents.list()).toEqual([])
+    expect(added).not.toHaveBeenCalled()
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('resolves legacy continuable and dual-method providers from the selected execution method', async () => {
+    const { subagents } = await service()
+    for (const name of ['continuable', 'dual']) {
+      subagents.registerProvider({
+        name,
+        capabilities: NO_CAPS,
+        inheritsParentContext: false,
+        prepareContinuable: () => Promise.resolve({}),
+        ...name === 'dual' ? { start: vi.fn() } : {},
+      })
+      expect(subagents.getCapabilities(name)).toEqual({
+        ...NO_CAPS,
+        execution: 'continuable',
+        interactiveApproval: false,
+        resume: false,
+        structuredEvents: false,
+        workspaceDiff: false,
+      })
+    }
+    expect(() => subagents.getCapabilities('missing'))
+      .toThrow(expect.objectContaining({ code: 'NO_PROVIDER' }))
+  })
+
+  it.each([
+    { execution: 'continuable' },
+    { interactiveApproval: true },
+    { resume: true },
+    { structuredEvents: true },
+    { workspaceDiff: true },
+  ] as const)('rejects an unavailable matrix requirement %j before startup', async (requiredCapabilities) => {
+    const { subagents } = await service()
+    const provider = new StubProvider('matrix', NO_CAPS)
+    subagents.registerProvider(provider)
+
+    await expect(start(subagents, provider.name, baseRequest({ requiredCapabilities })))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' })
+    expect(provider.startCount).toBe(0)
+  })
+
+  it('accepts matching declared requirements and forwards them to the provider', async () => {
+    const { subagents } = await service()
+    const requiredCapabilities = {
+      execution: 'one-shot',
+      interactiveApproval: true,
+      resume: true,
+      structuredEvents: true,
+      workspaceDiff: true,
+    } as const
+    const provider = new StubProvider('matrix', { ...NO_CAPS, ...requiredCapabilities })
+    subagents.registerProvider(provider)
+
+    expect(subagents.getCapabilities(provider.name)).toEqual({ ...NO_CAPS, ...requiredCapabilities })
+    const activation = await start(subagents, provider.name, baseRequest({ requiredCapabilities }))
+    await expect(activation.result).resolves.toMatchObject({ stopReason: 'completed' })
+    expect(provider.startCount).toBe(1)
+    expect(provider.lastRequest?.requiredCapabilities).toEqual(requiredCapabilities)
+  })
+
+  it('accepts matching explicit false requirements for a legacy provider', async () => {
+    const { subagents } = await service()
+    const provider = new StubProvider('matrix', NO_CAPS)
+    subagents.registerProvider(provider)
+    const activation = await start(subagents, provider.name, baseRequest({
+      requiredCapabilities: {
+        execution: 'one-shot', interactiveApproval: false, resume: false,
+        structuredEvents: false, workspaceDiff: false,
+      },
+    }))
+    await expect(activation.result).resolves.toMatchObject({ stopReason: 'completed' })
+    expect(provider.startCount).toBe(1)
+  })
+
   it('has no owned child work before the Agent service is mounted', async () => {
     const { subagents } = await service(false)
     await expect(subagents.waitForChildren(fakeParent())).resolves.toBe(false)

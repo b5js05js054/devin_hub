@@ -29,5 +29,5 @@
     { "path": "../ui-sidebar-terminal" },
     { "path": "../ui-slots" }
   ],
-  "include": ["src/client", "src/host/types.ts", "src/css-modules.d.ts"]
+  "include": ["src/client", "src/host/types.ts", "src/host/language-edit/types.ts", "src/css-modules.d.ts"]
 }

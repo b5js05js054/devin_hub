@@ -29,7 +29,16 @@ In Web or Desktop, open Plugins and enable **Session search** in Official. Switc
 
 Enabling or disabling the bundle registers or removes its global tools in the running Host, so every Agent sees the change on its next request, in every preset including minimal.
 
-This bundle enables Agent search tools. Sidebar search keeps its existing behavior.
+To search messages, open a Session, choose **Search sessions**, and enter a word or phrase. Use the role and UTC date filters to narrow matches. Open a result to read the current message at its recorded position. Use **Rebuild message index** after losing index data. The **Session usage** report also works with indexing switched off.
+
+A base profile with this package installed can run the [CLI overlay](cli.patch.yml). Use the installed overlay path, your own session IDs, and the message number from a search result. Use `--json` for machine-readable results or `--lang zh` for Chinese output.
+
+```sh
+dsh --profile insights --patch ./cli.patch.yml usage session-17 --group model
+dsh --profile insights --patch ./cli.patch.yml search session-17 "meeting notes" --role user
+dsh --profile insights --patch ./cli.patch.yml read session-17 session-42 9
+dsh --profile insights --patch ./cli.patch.yml rebuild session-17
+```
 
 -----
 
@@ -41,7 +50,7 @@ This bundle enables Agent search tools. Sidebar search keeps its existing behavi
 
 [`cordis.patch.yml`](cordis.patch.yml) inserts the Host group `optional-session-search`, which registers the tools in the global tool layer. Later profile patches can override its rows by id. The [profile composer](../../boot/app-boot/README.md) owns patch ordering and errors.
 
-The group owns an isolated `sessionQuery` provider with a lazy `:memory:` index, released when the bundle is switched off. The host's metadata service keeps `openAt: never`.
+The tools use a lazy, in-memory semantic index. Sidebar and CLI message searches share a separate database in the selected profile at `profiles/<profile>/message-search.sqlite`. It opens at first use and stores current, locally authored user messages and visible assistant text. The base profile opens no search database.
 
 </details>
 
@@ -67,7 +76,7 @@ The layer adds no request content directly; the capability implementation owns c
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- The bundle keeps one in-memory index after the first search. The index is rebuilt after restarting the application or switching the bundle off and on. Search remains restricted to authorized workspaces.
+- Disabling the bundle closes the database. The last derived index stays on disk for the next opt-in. Account for this file when removing a profile or clearing local conversation data.
 
 -----
 

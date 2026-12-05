@@ -74,6 +74,8 @@ Bundle 将 `tool-subagent-claude-code` 作为 Host 条目插入，因此 `subage
 
 工具接受任务后返回 child id；任务完成后向父 agent 发送结果通知。外部 activation 只执行一次，不支持追加输入或恢复对话。
 
+宿主调用方可通过 `ctx.subagents.getCapabilities(providerName)` 查询能力：本提供方声明 `execution: 'one-shot'`，并将 `interactiveApproval`、`resume`、`structuredEvents` 和 `workspaceDiff` 声明为 `false`。这些值描述宿主可见的能力，不代表 SDK 内部事件或文件系统访问。仅供宿主使用的 `requiredCapabilities` 必须与该矩阵匹配；共享 activation 服务和直接调用的提供方 `start()` 都会在 SDK 启动前以 `SubagentError` 错误码 `UNSUPPORTED_CAPABILITY` 拒绝不匹配的要求。模型工具 schema 不包含能力选择参数。
+
 ### 你会得到什么
 
 完成通知包含 Claude Code 的最终答案，或停止原因与可选的安全诊断。父会话还独立保存外部任务的身份和完整终态结果；无需创建本地子 Session。产品推理、工具活动、原始 stderr 与工作区差异不会进入父会话。

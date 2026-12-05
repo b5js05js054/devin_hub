@@ -105,11 +105,12 @@ export function createActivationObserver(
       identity.local = child !== undefined
       emit('subagent/start', identity, parent)
     },
-    settle: ({ stopReason, output }: SubagentResult): void => {
+    settle: ({ stopReason, output, diagnostic }: SubagentResult): void => {
       emit('subagent/end', {
         ...identity,
         stopReason,
         ...output.length === 0 ? {} : { lastAssistantMessage: output },
+        ...diagnostic === undefined ? {} : { diagnostic },
       }, parent)
     },
   }

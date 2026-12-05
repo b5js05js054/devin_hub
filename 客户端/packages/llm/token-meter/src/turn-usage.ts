@@ -27,6 +27,7 @@ export interface TurnTokenUsage {
 }
 
 interface NormalizedAttempt {
+  readonly reportedAt: number
   readonly inputTokens: number
   readonly outputTokens: number
   readonly totalTokens: number
@@ -78,7 +79,7 @@ function streamUsage(stream: SessionEvent<'assistant/message'>['data']['stream']
   return lastAssistantStreamChunk(stream, 'usage')?.usage
 }
 
-function normalizeUsage(usage: TokenUsage, route?: TurnTokenUsageRoute): NormalizedAttempt | undefined {
+function normalizeUsage(usage: TokenUsage, reportedAt: number, route?: TurnTokenUsageRoute): NormalizedAttempt | undefined {
   const {
     inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, totalTokens,
   } = usage
@@ -113,6 +114,7 @@ function normalizeUsage(usage: TokenUsage, route?: TurnTokenUsageRoute): Normali
   }
 
   return {
+    reportedAt,
     inputTokens,
     outputTokens,
     totalTokens: exactTotal,
@@ -176,15 +178,24 @@ function sameAttempt(
  * @returns exact aggregate usage, or undefined when it cannot be proven.
  */
 export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnTokenUsage | undefined {
+  const attempts = deriveTurnAttempts(events)
+  return attempts === undefined ? undefined : aggregateAttempts(attempts)
+}
+
+/** Retain per-attempt attribution under the same complete-Turn validation as the footer.
+ * @param events - complete Turn-local event sequence.
+ * @returns reconciled attempts, or undefined for an incomplete accounting record.
+ */
+export function deriveTurnAttempts(events: readonly SessionEvent[]): readonly NormalizedAttempt[] | undefined {
   let state: AttemptState = { kind: 'idle' }
   const attempts: NormalizedAttempt[] = []
   let turn: number | undefined
   let sawEnd = false
   let invalid = false
 
-  const closeOpen = (route?: TurnTokenUsageRoute): boolean => {
+  const closeOpen = (reportedAt: number, route?: TurnTokenUsageRoute): boolean => {
     if (state.kind !== 'open' || state.sample === undefined) return false
-    const normalized = normalizeUsage(state.sample, route)
+    const normalized = normalizeUsage(state.sample, reportedAt, route)
     if (normalized === undefined) return false
     attempts.push(normalized)
     return true
@@ -232,7 +243,7 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
       }
       const sample: TokenUsage | undefined = streamUsage(event.data.stream) ?? state.sample
       state = { kind: 'open', turn, step: event.data.step, ...(sample === undefined ? {} : { sample }) }
-      if (!closeOpen()) invalid = true
+      if (!closeOpen(event.time)) invalid = true
       else state = { kind: 'finishClosed', turn, step: event.data.step }
       continue
     }
@@ -245,7 +256,7 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
       }
       const sample = event.data.usage ?? streamUsage(event.data.stream)
       if (sample !== undefined) state = { ...state, sample }
-      if (!closeOpen(messageRoute(event.data.message))) invalid = true
+      if (!closeOpen(event.time, messageRoute(event.data.message))) invalid = true
       else state = { kind: 'settled', turn, step: event.data.step, by: 'message' }
       continue
     }
@@ -255,7 +266,7 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
         invalid = true
         continue
       }
-      if (state.kind === 'settled' || (state.kind === 'open' && !closeOpen())) invalid = true
+      if (state.kind === 'settled' || (state.kind === 'open' && !closeOpen(event.time))) invalid = true
       if (!invalid) state = { kind: 'settled', turn, step: event.data.step, by: 'retry' }
       continue
     }
@@ -265,10 +276,10 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
         invalid = true
         continue
       }
-      if (state.kind === 'open' && !closeOpen()) invalid = true
+      if (state.kind === 'open' && !closeOpen(event.time)) invalid = true
       if (!invalid) state = { kind: 'idle' }
     }
   }
 
-  return invalid || !sawEnd || state.kind !== 'idle' ? undefined : aggregateAttempts(attempts)
+  return invalid || !sawEnd || state.kind !== 'idle' || attempts.length === 0 ? undefined : attempts
 }

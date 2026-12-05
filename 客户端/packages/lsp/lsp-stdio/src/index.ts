@@ -13,9 +13,9 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { LspError, LspProviderId } from '@deepseek-ai/dsh-lsp'
+import { finalExtension, LspError, LspProviderId } from '@deepseek-ai/dsh-lsp'
 import type {
-  LspProvider,
+  LspProvider, LspEditRequest, LspEditResult,
   LspProviderQuery,
   LspQueryResult,
 } from '@deepseek-ai/dsh-lsp'
@@ -26,6 +26,7 @@ import type { HostWorkspace } from './host.ts'
 import { LspInstance } from './instance.ts'
 import type { ConnectionSpawner } from './connection.ts'
 import type { InstanceSpec } from './instance.ts'
+import type { SynchronizedDocument } from './editor.ts'
 
 export { canonicalizeWorkspace, readHostSource } from './host.ts'
 export { encodeMessage, MessageDecoder } from './framing.ts'
@@ -259,11 +260,42 @@ class LocalLspProvider implements LspProvider {
       : AbortSignal.any([signal, this.lifetime.signal])
   }
 
-  async query(request: LspProviderQuery, signal?: AbortSignal): Promise<LspQueryResult> {
+  query(request: LspProviderQuery, signal?: AbortSignal): Promise<LspQueryResult> {
+    return this.withWorkspace(request.workspaceRoot, signal, async (workspace, active) => {
+      const source = await readHostSource(this.fs, request.filePath, workspace, this.config.maxDocumentBytes, active)
+      return instance => instance.query(request, source, active)
+    })
+  }
+
+  edit(request: LspEditRequest, signal?: AbortSignal): Promise<LspEditResult> {
+    return this.withWorkspace(request.workspaceRoot, signal, async (workspace, active) => {
+      const key = await this.fs.resolve(request.filePath, { cwd: workspace.canonicalPath, signal: active })
+      const uri = this.fs.fileUrl(key)
+      const documents: SynchronizedDocument[] = []
+      const seen = new Set<string>()
+      let total = 0
+      for (const doc of request.documents) {
+        total += Buffer.byteLength(doc.text)
+        if (total > this.config.maxDocumentBytes) throw new LspError('Editor documents exceed the synchronization limit.', 'LSP_TOO_LARGE')
+        const source = await readHostSource(this.fs, doc.path, workspace, this.config.maxDocumentBytes, active)
+        const languageId = Object.entries(this.extensionToLanguage).find(([ext]) => (ext.startsWith('.') ? ext : '.' + ext).toLowerCase() === finalExtension(doc.path))?.[1]
+        if (!languageId || seen.has(source.fileUrl) || !Number.isSafeInteger(doc.revision) || doc.revision < 0) {
+          throw new LspError('Invalid editor document identity or version.', 'LSP_INVALID_DOCUMENT')
+        }
+        seen.add(source.fileUrl)
+        documents.push({ uri: source.fileUrl, text: doc.text, version: doc.revision, languageId })
+      }
+      if (!seen.has(uri)) throw new LspError('The active editor document is missing.', 'LSP_INVALID_DOCUMENT')
+      return instance => instance.edit(request.operation, uri, documents, active)
+    })
+  }
+
+  private async withWorkspace<T>(root: string, signal: AbortSignal | undefined,
+    prepare: (workspace: HostWorkspace, active: AbortSignal) => Promise<(instance: LspInstance) => Promise<T>>): Promise<T> {
     // Honor an already-aborted signal before provider I/O so a canceled request never starts a server.
     this.assertActive(signal)
     const querySignal = this.querySignal(signal)
-    const workspaceResult = canonicalizeWorkspace(this.fs, request.workspaceRoot, querySignal)
+    const workspaceResult = canonicalizeWorkspace(this.fs, root, querySignal)
     const workspaceLookup = workspaceResult.then(() => undefined, () => undefined)
     this.workspaceLookups.add(workspaceLookup)
     let workspace: HostWorkspace
@@ -278,7 +310,7 @@ class LocalLspProvider implements LspProvider {
       this.assertActive(querySignal)
       // Read inside the workspace queue but before spawning: a queued query sees current bytes when
       // its turn starts, while an invalid source still cannot leave an idle process pooled.
-      const source = await readHostSource(this.fs, request.filePath, workspace, this.config.maxDocumentBytes, querySignal)
+      const run = await prepare(workspace, querySignal)
       // Disposal may have snapshotted the instance map while host I/O was pending. Re-check before a
       // synchronous get-or-create so every spawned process remains owned by teardown.
       this.assertActive(querySignal)
@@ -286,7 +318,7 @@ class LocalLspProvider implements LspProvider {
       let canRetryTransport = true
       for (;;) {
         const [queryOutcome] = await Promise.allSettled([
-          instance.query(request, source, querySignal),
+          run(instance),
         ])
         let teardownOutcome: PromiseSettledResult<void> | undefined
         if (instance.dead) {

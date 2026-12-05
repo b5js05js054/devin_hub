@@ -29,6 +29,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { GoalProjection, GoalRef } from '@deepseek-ai/dsh-goal/client'
 import type { GoalActionResult, GoalBarInjected } from './slots.ts'
 import { createGoalActivationSource } from './activation-source.ts'
+import { GoalRecovery, type GoalRecoveryInjected } from './GoalRecovery.tsx'
 import { GoalDock } from './GoalBar.tsx'
 import { GoalCommandInputView } from './GoalCommandInputView.tsx'
 import { GoalCommandReference } from './GoalCommandReference.tsx'
@@ -99,34 +100,46 @@ export function apply(ctx: ClientContext): void {
     error: { code: 'no-current-goal', message: 'no current goal to mutate' },
   }
 
+  const activationFor = (sessionId: SessionId) => {
+    const binding = sessions.binding(sessionId)
+    if (binding === undefined) throw new Error(`ui-goal: session "${sessionId}" is unavailable`)
+    return createGoalActivationSource({
+      projection: binding.session.projections.faceOf('goal') as HostObservable<GoalProjection | null | undefined>,
+      session: binding.session,
+      getGoal: async () => {
+        if (sessions.binding(sessionId) !== binding) {
+          throw new Error(`ui-goal: session "${sessionId}" is unavailable`)
+        }
+        return sessions.using(sessionId, { source: 'goalActivation' }, async (reference) => {
+          const state = reference.binding.session.getSnapshot()
+          if (state.openState !== 'open') {
+            throw state.openError ?? new Error(`session "${sessionId}" is not open`)
+          }
+          return ctx.remote.goals.get(sessionId)
+        })
+      },
+      subscribeActivation: listener => ctx.remote.$on('goal/activation-changed', (event) => {
+        if (event.sessionId === sessionId) listener(event.goal)
+      }),
+      subscribeReset: listener => ctx.on('connection/reset', listener),
+    })
+  }
+
+  ctx.slots.inject('activity.recovery.section', () => ctx.slots.register({
+    name: 'activity.recovery.section', key: 'goal', locale: NS,
+    inject: (sessionId): GoalRecoveryInjected => ({
+      hooks: { goalActivation: activationFor(sessionId) },
+      authorize: ref => ctx.remote.goals.resume(sessionId, ref),
+    }),
+  }, GoalRecovery))
+
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock',
     id: 'goal',
     order: 10,
     locale: NS,
     inject: (sessionId): GoalBarInjected => {
-      const binding = sessions.binding(sessionId)
-      if (binding === undefined) throw new Error(`ui-goal: session "${sessionId}" is unavailable`)
-      const goalActivation = createGoalActivationSource({
-        projection: binding.session.projections.faceOf('goal') as HostObservable<GoalProjection | null | undefined>,
-        session: binding.session,
-        getGoal: async () => {
-          if (sessions.binding(sessionId) !== binding) {
-            throw new Error(`ui-goal: session "${sessionId}" is unavailable`)
-          }
-          return sessions.using(sessionId, { source: 'goalActivation' }, async (reference) => {
-            const state = reference.binding.session.getSnapshot()
-            if (state.openState !== 'open') {
-              throw state.openError ?? new Error(`session "${sessionId}" is not open`)
-            }
-            return ctx.remote.goals.get(sessionId)
-          })
-        },
-        subscribeActivation: listener => ctx.remote.$on('goal/activation-changed', (event) => {
-          if (event.sessionId === sessionId) listener(event.goal)
-        }),
-        subscribeReset: listener => ctx.on('connection/reset', listener),
-      })
+      const goalActivation = activationFor(sessionId)
       return {
         hooks: { goalActivation },
         onEdit: async (objective) => {

@@ -17,6 +17,50 @@
 // Import the protocol module so the declaration at the end of this file
 // augments its error map rather than defining an unrelated ambient module.
 import type {} from '@deepseek-ai/dsh-typert-protocol'
+import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+
+/** Single-use confirmation of one Host-produced preview for one Session. */
+export type CheckpointToken = Branded<'CheckpointToken'>
+
+/** One retained turn start, identified by its change announcement. */
+export interface CheckpointSummary {
+  readonly seq: number
+  readonly turn: number
+  readonly time: number
+  readonly files: number
+}
+
+/** A file's proposed change or its actual outcome. Sizes include exact UTF-8 line endings. */
+export interface CheckpointImpact {
+  readonly path: string
+  readonly action: 'restore' | 'unchanged' | 'conflict' | 'unsupported' | 'failed' | 'denied' | 'restored' | 'skipped'
+  readonly writer?: SessionId
+  readonly currentBytes?: number
+  readonly targetBytes?: number
+}
+
+/** Preview of all recorded files affected from the selected turn onward. Only an applicable preview carries a token. */
+export interface CheckpointPreview {
+  readonly seq: number
+  readonly files: readonly CheckpointImpact[]
+  readonly incomplete: boolean
+  readonly token?: CheckpointToken
+}
+
+/** Per-file result of the last confirmation, retained while this Host serves the Session. */
+export interface CheckpointResult {
+  readonly seq: number
+  readonly status: 'applied' | 'blocked' | 'partial'
+  readonly files: readonly CheckpointImpact[]
+}
+
+/** Newest available turn first and the most recent restore outcome. */
+export interface CheckpointHistory {
+  readonly available: boolean
+  readonly checkpoints: readonly CheckpointSummary[]
+  readonly lastResult?: CheckpointResult
+}
 
 /** Identity and freshness of one workspace file, without its content. */
 /** The entry a create or rename produced, in the same absolute form as {@link WorkspaceFileStat.absolutePath}. */
@@ -186,6 +230,10 @@ export type WorkspaceFileWatchFrame =
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
+    /** A live Session closed or was replaced during path resolution. */
+    'workspace-file/session-changed': { readonly path: string }
+    /** The Session's current sandbox policy refuses the confirmed restore. */
+    'workspace-checkpoint/denied': Record<string, never>
     /** The filesystem provider cannot initialize a watch for this target. */
     'workspace-file/watch-unsupported': { readonly path: string }
     /** No entry exists at that path inside the workspace. */

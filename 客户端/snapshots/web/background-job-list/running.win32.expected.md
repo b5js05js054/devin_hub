@@ -1,0 +1,5 @@
+- list "Background jobs":
+  - listitem:
+    - 'button "Show live output of for ($i = 0; $i -lt 3000; $i++) { if (Test-Path ''.background-job-list.release'') { break }; Start-Sleep -Milliseconds 200 }"': "for ($i = 0; $i -lt 3000; $i++) { if (Test-Path '.background-job-list.release') { break }; Start-Sleep -Milliseconds 200 } pwsh running {{duration}}"
+    - 'button "Stop task for ($i = 0; $i -lt 3000; $i++) { if (Test-Path ''.background-job-list.release'') { break }; Start-Sleep -Milliseconds 200 }"'
+    - text: "Owner session: background-job-list-web-e2e"

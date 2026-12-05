@@ -134,6 +134,31 @@ describe('reconnect supervisor', () => {
     ctx = await mountRegistry()
   })
 
+  it('publishes list changes received during a tool call before returning its result', async () => {
+    const handle = startConnection(ctx, stdioConfig(), resolveReconnectPolicy(undefined, 'reconnect'))
+    const nextList: PromiseWithResolvers<ReturnType<typeof listing>> = Promise.withResolvers()
+    const fetchStarted: PromiseWithResolvers<void> = Promise.withResolvers()
+    try {
+      await handle.ready
+      mockListTools.mockImplementationOnce(() => { fetchStarted.resolve(); return nextList.promise })
+      mockCallTool.mockImplementationOnce(async () => {
+        const notify = mockSetNotificationHandler.mock.calls[0]![1] as () => void
+        notify()
+        return { content: [{ type: 'text', text: 'enabled' }] }
+      })
+      const completed = ctx.tools.execute({ name: 'mcp__srv__remote', arguments: {}, signal: testToolSignal, callId: nextCallId() })
+        .then(result => ({ error: result.isError, published: ctx.tools.get('mcp__srv__added') !== undefined }))
+      await fetchStarted.promise
+      // Release the pending tools/list response on the next event-loop turn.
+      setImmediate(() => nextList.resolve(listing('remote', 'added')))
+      expect(await completed).toEqual({ error: false, published: true })
+    } finally {
+      nextList.resolve(listing('remote', 'added'))
+      await handle.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps instructions withdrawn when disposal interrupts initial discovery', async () => {
     const listingGate: PromiseWithResolvers<ReturnType<typeof listing>> = Promise.withResolvers()
     const instructionSpy = vi.spyOn(MockClient.prototype, 'getInstructions').mockReturnValue('Instructions after discovery.')

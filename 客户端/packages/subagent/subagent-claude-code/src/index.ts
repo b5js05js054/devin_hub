@@ -13,6 +13,7 @@ import {
   assertPositiveFinite,
   NO_START_CAPABILITIES,
   assertUsableCwd,
+  SubagentError,
   type ResolvedSubagentStartRequest,
   type SubagentCapabilities,
   type SubagentProvider,
@@ -71,7 +72,14 @@ type ResolvedConfig = Omit<Required<Config>, 'model'> & Pick<Config, 'model'>
 /* jscpd:ignore-start -- Cordis registration and shared-seam plumbing mirror
  * the Codex sibling; each product's lifecycle remains package-private. */
 class ClaudeCodeProvider implements SubagentProvider {
-  readonly capabilities: SubagentCapabilities = NO_START_CAPABILITIES
+  readonly capabilities: SubagentCapabilities = {
+    ...NO_START_CAPABILITIES,
+    execution: 'one-shot',
+    interactiveApproval: false,
+    resume: false,
+    structuredEvents: false,
+    workspaceDiff: false,
+  }
   readonly inheritsParentContext = false
 
   constructor(
@@ -81,6 +89,15 @@ class ClaudeCodeProvider implements SubagentProvider {
   ) {}
 
   async start(request: ResolvedSubagentStartRequest) {
+    for (const capability of ['execution', 'interactiveApproval', 'resume', 'structuredEvents', 'workspaceDiff'] as const) {
+      const required = request.requiredCapabilities?.[capability]
+      if (required !== undefined && required !== this.capabilities[capability]) {
+        throw new SubagentError(
+          `subagent-claude-code: unsupported capability requirement: ${capability}`,
+          'UNSUPPORTED_CAPABILITY',
+        )
+      }
+    }
     let cwd: string
     try {
       cwd = assertUsableCwd('subagent-claude-code', 'child cwd', request.cwd)

@@ -17,6 +17,9 @@
 /deepseek-ai-dsh-client-ui-settings-plugin-inventory/use-this-package:
   en: 67637808e7940157
   zh: d4d0716ea4d33e4a
+/deepseek-ai-dsh-client-ui-settings-plugin-inventory/use-this-package/inspect-effective-configuration:
+  en: 75782070c26bccdf
+  zh: 37e89b035679f952
 /deepseek-ai-dsh-client-ui-settings-plugin-inventory/use-this-package/reading-a-card:
   en: bb000df9983be741
   zh: d54ee50bafd136fb
@@ -30,8 +33,8 @@
   en: cab883d26642c932
   zh: 54e7321bd781b400
 /deepseek-ai-dsh-client-ui-settings-plugin-inventory/understand-the-implementation/registration:
-  en: e4792880c5916ce0
-  zh: 4c8171a446dd153f
+  en: b1de1606d67b80c7
+  zh: 1cc8062788de9df5
 /deepseek-ai-dsh-client-ui-settings-plugin-inventory/understand-the-implementation/rendering:
   en: 779146e3d3732803
   zh: 0dfafa328dfeda75

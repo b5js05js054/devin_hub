@@ -117,17 +117,42 @@ export interface SubagentRunEndInfo {
    * the child produced none.
    */
   readonly lastAssistantMessage?: readonly ContentBlock[]
+  /** Safe provider or Host cleanup detail from this activation's final result. */
+  readonly diagnostic?: string
 }
 
 /**
- * Start-time options supported by a registered backend. The manager checks
- * every requested option before preparing a local child or starting an external
- * execution. depthLimit controls maxDepth; the remaining flag names match
- * SubagentStartRequest fields.
+ * Provider execution features and supported start-time options. The service
+ * checks requiredCapabilities and requested options before preparing a local
+ * child or starting an external execution. Omitted feature flags resolve to
+ * false; depthLimit controls maxDepth.
  */
 export interface SubagentCapabilities {
+  /** Execution selected by prepareContinuable presence; conflicting explicit declarations fail registration. */
+  readonly execution?: 'one-shot' | 'continuable'
+  /** Whether the provider can suspend execution for a human approval decision. */
+  readonly interactiveApproval?: boolean
+  /** Whether the provider can resume a previous provider-owned execution. */
+  readonly resume?: boolean
+  /** Whether the provider exposes a stable host-facing structured event stream, not private SDK messages. */
+  readonly structuredEvents?: boolean
+  /** Whether the provider reports a host-facing structured workspace diff, not merely filesystem access. */
+  readonly workspaceDiff?: boolean
   readonly agentOptions: boolean
   /** Supports selecting a preset independently of the parent's composition. */
+  readonly agentPreset: boolean
+  readonly outputSchema: boolean
+  readonly depthLimit: boolean
+}
+
+/** Complete provider features resolved by the host service. */
+export interface ResolvedSubagentCapabilities {
+  readonly execution: 'one-shot' | 'continuable'
+  readonly interactiveApproval: boolean
+  readonly resume: boolean
+  readonly structuredEvents: boolean
+  readonly workspaceDiff: boolean
+  readonly agentOptions: boolean
   readonly agentPreset: boolean
   readonly outputSchema: boolean
   readonly depthLimit: boolean
@@ -164,6 +189,13 @@ export interface SubagentStartRequest {
    * remaining turn work when it fires afterward.
    */
   readonly signal: AbortSignal
+  /**
+   * Host-only feature requirements, not model tool input. Each supplied value
+   * must exactly match the resolved matrix, including false; mismatches fail
+   * with UNSUPPORTED_CAPABILITY before child preparation or provider startup.
+   */
+  readonly requiredCapabilities?: Partial<Pick<ResolvedSubagentCapabilities,
+    'execution' | 'interactiveApproval' | 'resume' | 'structuredEvents' | 'workspaceDiff'>>
   /**
    * Optional host-Agent provider, model, reasoning-effort, and output-token
    * overrides. Requires {@link SubagentCapabilities.agentOptions}; in-process

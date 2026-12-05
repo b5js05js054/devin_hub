@@ -38,6 +38,7 @@ import { EnterBehaviorRow } from './settings/EnterBehaviorRow.tsx'
 import type { EnterBehaviorRowInjected } from './settings/EnterBehaviorRow.tsx'
 import { UserPromptRow, UserPromptToast, type UserPromptRowInjected } from './settings/UserPromptRow.tsx'
 import { createUserPromptSaveStore } from './settings/user-prompt-save.ts'
+import { createPromptFileActions } from './settings/prompt-files.ts'
 import { ConversationRoot } from './skeleton/ConversationRoot.tsx'
 import { ConversationContent } from './skeleton/ConversationContent.tsx'
 import { ConversationPanel } from './skeleton/ConversationPanel.tsx'
@@ -192,6 +193,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   const conversationForm = ctx.configForms.get<ConversationSettings>(CONVERSATION_SETTINGS_NAMESPACE)
   const submissionPolicy = new ComposerSubmissionPolicy(conversationForm)
   const promptSave = createUserPromptSaveStore()
+  const promptFiles = createPromptFileActions(ctx, conversationForm)
 
   ctx.effect(() => () => { submissionPolicy.dispose() })
 
@@ -206,8 +208,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     yield slots.register({
       name: 'settings.general.item', id: 'user-prompt', order: 21, locale: NS, store: promptSave,
       inject: (): UserPromptRowInjected => ({
-        hooks: { promptSettings: conversationForm, settingsRead: ctx.configForms.describe() },
+        hooks: { promptSettings: conversationForm, settingsRead: ctx.configForms.describe(), fileProfile: promptFiles.profile },
         saveUserPrompt: text => conversationForm.set(USER_PROMPT_FIELD, text),
+        pickPromptFile: promptFiles.pick,
+        applyPreview: promptFiles.apply,
         retryRead: () => ctx.configForms.describe().ensure(),
       }),
     }, UserPromptRow)

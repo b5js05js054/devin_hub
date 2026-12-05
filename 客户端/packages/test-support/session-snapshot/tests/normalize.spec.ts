@@ -283,6 +283,20 @@ describe('normalizeSessionLog', () => {
       expect(normalize(output, ctx)).toBe(output)
     }
   })
+  it('retains measured budget usage while stabilizing only its start clock', () => {
+    const account = { startedAt: 456, knownTokens: 15, requests: 1, pendingRequests: 0 }
+    const input = [
+      { type: 'session', id: 's' },
+      { type: 'subagent/budget', data: { account, action: 'settled', totalTokens: 15 } },
+      { type: 'tool/result', data: { account } },
+    ].map(record => JSON.stringify(record)).join('\n')
+    for (const output of [normalizeSessionLog(input, ctx), scrubSessionSnapshot(input)]) {
+      const rows = output.trimEnd().split('\n').map(row => JSON.parse(row))
+      expect(rows[1].data).toEqual({ account: { ...account, startedAt: 0 }, action: 'settled', totalTokens: 15 })
+      expect(rows[2].data.account).toEqual(account)
+    }
+  })
+
   it('normalizes only message-feedback item clocks', () => {
     const item = { messageId: 'answer', version: 'version', createdAt: 123, updatedAt: 456, note: 'keep 123' }
     const input = ['feedback/message-put', 'tool/result'].map(type => JSON.stringify({ type, data: { item } })).join('\n')
@@ -1061,6 +1075,15 @@ describe('tokenizeSessionFixtureCwd', () => {
     expect(resultText).toContain('/tmp/authored.txt')
     expect(resultText).not.toContain(`${reportedCwd}/proof.txt`)
     expect(tokenizeSessionFixtureCwd(out)).toBe(out)
+  })
+
+  it('tokenizes the quoted native cwd reported by Windows runtime context', () => {
+    const cwd = String.raw`C:\Users\runner\fixture-workspace`
+    const context = [{ type: 'session', cwd }, { type: 'user/message', data: { text: JSON.stringify(cwd) } }]
+    const input = context.map(record => JSON.stringify(record)).join('\n')
+    for (const stable of [tokenizeSessionFixtureCwd(input), normalizeSessionLog(input, { sessionIds: [], cwd })]) {
+      expect(JSON.parse(stable.split('\n')[1]!).data.text).toBe('"{{cwd}}"')
+    }
   })
 
   it('collapses a residual macOS realpath prefix around an existing cwd token', () => {

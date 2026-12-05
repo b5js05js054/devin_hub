@@ -152,6 +152,16 @@ describe('renderToolsSdk', () => {
     expect(text).toContain('lossless JSON')
   })
 
+  it('explains how to keep template expressions literal in file contents', () => {
+    const write: ToolSdkSchema = { ...exotic, name: 'write', parameters: { type: 'object', properties: {
+      file_path: { type: 'string' }, content: { type: 'string' },
+    } } }
+    for (const format of ['function-body', 'repl'] as const) {
+      expect(renderToolsSdk([write], format)).toContain('JSON-quoted string')
+      expect(renderToolsSdk([bash], format)).not.toContain('JSON-quoted string')
+    }
+  })
+
   it('lists the program before its description', () => {
     const text = renderToolsSdk([bash])
     expect(text).toContain('`code`')

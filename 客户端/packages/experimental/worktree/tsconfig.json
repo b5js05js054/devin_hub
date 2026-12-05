@@ -27,6 +27,15 @@
       "path": "../../session/session-projection"
     },
     {
+      "path": "../../spill/spill"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../jobs/jobs"
+    },
+    {
       "path": "../../subagent/subagent"
     },
     {

@@ -1,5 +1,6 @@
 /** Carrier-independent tab commands and renderer-facing state. */
 import { createSnapshotStore, type BoundActions, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { LocalDebugReply, LocalDebugRequest } from '@deepseek-ai/dsh-browser-use'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { BrowserFrameState } from './BrowserFrame.ts'
@@ -118,6 +119,10 @@ export class BrowserController implements HostObservable<BrowserControllerState>
   goBack(): void { this.command(() => { this.page.frame.goBack() }) }
   /** Delegate Forward to the page's navigation provider. */
   goForward(): void { this.command(() => { this.page.frame.goForward() }) }
+  /** @param request - explicit gesture for this frame. @returns its live debug result or refusal. */
+  async debug(request: LocalDebugRequest): Promise<LocalDebugReply> {
+    return this.disposed || !this.page.frame.debug ? { ok: false, reason: 'unavailable' } : this.page.frame.debug(request)
+  }
   /** Restore a saved address, or reload the already requested page. */
   reload(): void {
     if (this.store.getSnapshot().restoreTarget !== undefined) this.restore()
@@ -200,6 +205,8 @@ export interface BrowserInjected {
   goForward(tabId: TabId): void
   /** Restore a saved address or reload its page. @param tabId - owning tab. */
   reload(tabId: TabId): void
+  /** @param tabId - selected tab. @param request - user debug gesture. @returns scoped result. */
+  debug(tabId: TabId, request: LocalDebugRequest): Promise<LocalDebugReply>
   /** @param tabId - owning tab. @param enabled - provider's optional sandbox control. */
   setSandbox(tabId: TabId, enabled: boolean): void
 }
@@ -262,6 +269,7 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
     goBack: (id) => { controller(id)?.goBack() },
     goForward: (id) => { controller(id)?.goForward() },
     reload: (id) => { controller(id)?.reload() },
+    debug: async (id, request) => controller(id)?.debug(request) ?? { ok: false, reason: 'expired' },
     setSandbox: (id, enabled) => { controller(id)?.setSandbox(enabled) },
   }
 }

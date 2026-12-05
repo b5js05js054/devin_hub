@@ -1,2 +1,5 @@
 - tree "Search results":
-  - 'treeitem "Untitled {{workspace}} ## Navigation Summary - alpha nav - beta nav ``` echo WATERFALL ```"'
+  - 'treeitem "Untitled View matched message {{workspace}} Assistant · Message #21 ## Navigation Summary - alpha nav - beta nav ``` echo WATERFALL ```"':
+    - text: Untitled
+    - button "View matched message"
+    - text: "{{workspace}} Assistant · Message #21 ## Navigation Summary - alpha nav - beta nav ``` echo WATERFALL ```"

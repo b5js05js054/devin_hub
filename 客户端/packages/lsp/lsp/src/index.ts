@@ -20,6 +20,8 @@ import type {
   LspService,
 } from './types.ts'
 
+import type { LspEditRequest, LspEditResult } from './editor.ts'
+export type * from './editor.ts'
 export { LspProviderId } from './brand.ts'
 export type {
   LspCall,
@@ -142,6 +144,14 @@ export class Lsp extends Service implements LspService {
     // ctx.effect's disposer returns Promise<void>; our disposer API is synchronous
     // fire-and-forget — discard the (always-resolved) promise.
     return () => void dispose()
+  }
+
+  async edit(request: LspEditRequest, signal?: AbortSignal): Promise<LspEditResult> {
+    const route = this.routes.get(finalExtension(request.filePath))
+    if (!route) throw new LspError('No language provider handles this file.', 'LSP_UNAVAILABLE')
+    if (!route.provider.edit) throw new LspError('This provider does not support editing.', 'LSP_UNSUPPORTED_OPERATION')
+    const documents = request.documents.filter(doc => this.routes.get(finalExtension(doc.path))?.provider === route.provider)
+    return route.provider.edit({ ...request, documents }, signal)
   }
 
   async query(request: LspQueryRequest, signal?: AbortSignal): Promise<LspQueryResult> {

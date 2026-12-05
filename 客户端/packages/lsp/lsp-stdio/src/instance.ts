@@ -9,7 +9,7 @@
 
 import { LspError } from '@deepseek-ai/dsh-lsp'
 import type {
-  LspCall,
+  LspCall, LspEditOperation, LspEditResult,
   LspProviderQuery,
   LspQueryResult,
 } from '@deepseek-ai/dsh-lsp'
@@ -19,6 +19,7 @@ import { abortable, abortError, throwIfAborted } from './abort.ts'
 import { LspConnection } from './connection.ts'
 import type { ConnectionSpawner, ConnectionSpec, ConnectionWriter } from './connection.ts'
 import type { HostSource } from './host.ts'
+import { editorRequest, type SynchronizedDocument } from './editor.ts'
 import type { WireInitializeResult, WireServerCapabilities } from './protocol.ts'
 import {
   negotiatePositionEncoding,
@@ -97,11 +98,34 @@ export class LspInstance {
    * @returns the normalized result.
    */
   query(request: LspProviderQuery, source: HostSource, signal?: AbortSignal): Promise<LspQueryResult> {
+    return this.enqueue(() => this.runQuery(request, source, signal), signal)
+  }
+
+  /** Request one edit against isolated transient documents in this server's existing queue.
+   * @param operation - explicit editor gesture.
+   * @param uri - active document URI.
+   * @param documents - synchronized buffers for this language provider.
+   * @param signal - caller and provider lifetime.
+   * @returns unapplied language-server choices.
+   */
+  edit(operation: LspEditOperation, uri: string, documents: readonly SynchronizedDocument[], signal: AbortSignal): Promise<LspEditResult> {
+    return this.enqueue(async () => {
+      const capabilities = await this.awaitCapabilities(signal)
+      const capability = operation.kind === 'rename' ? capabilities.renameProvider : operation.kind === 'completion' ? capabilities.completionProvider : capabilities.codeActionProvider
+      if (!capability || !supportsTransientOpen(capabilities.textDocumentSync)) {
+        throw new LspError('The language server does not support this editor operation.', 'LSP_UNSUPPORTED_OPERATION')
+      }
+      return this.withDocuments(documents, signal, () => editorRequest(operation, uri, documents,
+        (method, params) => this.sendRequest(method, params, signal)))
+    }, signal)
+  }
+
+  private enqueue<T>(action: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     // Serialize behind prior work, but observe abort DURING the queue wait too: if an earlier query
     // hangs (e.g. a signal-less service caller), a later tool's timeout must still be able to give up
     // rather than block on the shared tail forever.
     const run = abortable(this.queue, signal)
-      .then(() => this.runQuery(request, source, signal))
+      .then(action)
       .catch(async (error: unknown) => {
         if (this.isTransportFailure(error)) await this.awaitTeardownAttempt()
         throw error
@@ -130,7 +154,7 @@ export class LspInstance {
     await this.connection.notify('initialized', {})
   }
 
-  private async runQuery(request: LspProviderQuery, source: HostSource, signal?: AbortSignal): Promise<LspQueryResult> {
+  private async awaitCapabilities(signal?: AbortSignal): Promise<WireServerCapabilities> {
     if (this.disposed) throw new LspError('LSP instance was disposed', 'LSP_DISPOSED')
     /* v8 ignore next -- the abortable queue wait rejects a pre-aborted signal before runQuery; this is a belt-and-suspenders guard. */
     if (signal?.aborted) throw abortError(signal)
@@ -149,6 +173,11 @@ export class LspInstance {
     const capabilities = this.capabilities
     /* v8 ignore next -- `ready` resolves only after capabilities are set, else it rejects above; defensive. */
     if (capabilities === undefined) throw new Error('LSP instance is not initialized')
+    return capabilities
+  }
+
+  private async runQuery(request: LspProviderQuery, source: HostSource, signal?: AbortSignal): Promise<LspQueryResult> {
+    const capabilities = await this.awaitCapabilities(signal)
     if (!supportsOperation(capabilities, request.operation)) {
       throw new LspError(`server does not support ${request.operation}`, 'LSP_UNSUPPORTED_OPERATION')
     }
@@ -157,33 +186,33 @@ export class LspInstance {
     }
 
     const uri = source.fileUrl
-    let opened = false
+    return this.withDocuments([{ uri, languageId: request.languageId, version: 1, text: source.text }], signal,
+      () => this.queryOpenDocument(request, uri, signal))
+  }
+
+  private async withDocuments<T>(documents: readonly SynchronizedDocument[], signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
+    const opened: string[] = []
     try {
-      /* v8 ignore next -- guards an abort landing between the ready wait and didOpen; not deterministically reproducible. */
-      if (signal?.aborted) throw abortError(signal)
-      try {
-        await abortable(this.connection.notify('textDocument/didOpen', {
-          textDocument: { uri, languageId: request.languageId, version: 1, text: source.text },
-        }), signal)
-      } catch (error) {
-        // A canceled backpressured write or failed stdin leaves the protocol stream unusable before
-        // `opened` can arm the didClose cleanup. Teardown here makes the pool evict the instance.
-        await this.awaitTeardownAttempt()
-        throw error
+      for (const textDocument of documents) {
+        throwIfAborted(signal)
+        try {
+          await abortable(this.connection.notify('textDocument/didOpen', { textDocument }), signal)
+        } catch (error) {
+          await this.awaitTeardownAttempt()
+          throw error
+        }
+        opened.push(textDocument.uri)
       }
-      opened = true
-      return await this.queryOpenDocument(request, uri, signal)
+      return await run()
     } finally {
-      // A disposed or closed instance (e.g. an aborted request whose server ignored
-      // `$/cancelRequest`) is already tearing down; sending didClose would race that teardown and let
-      // the next queued query's document lifecycle overlap the still-active request.
-      if (opened && !this.dead) {
+      for (const uri of opened.reverse()) {
+        if (this.dead) break
         try {
           await this.connection.notify('textDocument/didClose', { textDocument: { uri } })
         } catch (_closeFailure: unknown) {
-          // A close-write failure does not replace the settled result/error, but the instance can no
-          // longer be trusted. The provider re-awaits this teardown and owns failure reporting.
+          // An uncertain close invalidates the pooled instance for every subsequent caller.
           await this.awaitTeardownAttempt()
+          break
         }
       }
     }
@@ -361,13 +390,16 @@ function markSettled(): boolean {
  */
 const CLIENT_CAPABILITIES = {
   general: { positionEncodings: ['utf-16'] },
-  workspace: { workspaceFolders: true, configuration: true, symbol: { dynamicRegistration: false } },
+  workspace: { workspaceFolders: true, configuration: true, workspaceEdit: { documentChanges: true }, symbol: { dynamicRegistration: false } },
   textDocument: {
     synchronization: { dynamicRegistration: false },
     hover: { contentFormat: ['markdown', 'plaintext'] },
     definition: { linkSupport: true },
     implementation: { linkSupport: true },
     references: {},
+    rename: { dynamicRegistration: false },
+    completion: { completionItem: { snippetSupport: false, insertReplaceSupport: true } },
+    codeAction: { codeActionLiteralSupport: { codeActionKind: { valueSet: ['quickfix', 'refactor', 'source.organizeImports'] } } },
     documentSymbol: { hierarchicalDocumentSymbolSupport: true },
     diagnostic: { dynamicRegistration: false },
     callHierarchy: { dynamicRegistration: false },
