@@ -223,9 +223,31 @@ function checkObjectSchemaTail(
   }
 }
 
-/** Collect every violation for one raw schema tree without using the JavaScript call stack. */
-function checkSchemaNode(root: unknown, rootPath: string, violations: string[], seen: Set<object>): void {
-  const tasks: SchemaWalkTask[] = [{ kind: 'enter', node: root, path: rootPath }]
+/** Whether this constraint refines values within the node's declared SDK type. */
+function isTypeRefinement(node: Record<string, unknown>, key: string): boolean {
+  const value = node[key]
+  switch (key) {
+    case 'minimum':
+    case 'maximum':
+      return (node.type === 'number' || node.type === 'integer') && typeof value === 'number' && Number.isFinite(value)
+    case 'pattern':
+      return node.type === 'string' && typeof value === 'string'
+    case 'minLength':
+    case 'maxLength':
+    case 'minItems':
+    case 'maxItems':
+      return node.type === (key === 'minItems' || key === 'maxItems' ? 'array' : 'string')
+        && typeof value === 'number' && Number.isInteger(value) && value >= 0
+    default:
+      return false
+  }
+}
+
+/** Collect violations iteratively for runtime validation or advisory SDK declarations. */
+function schemaViolations(root: unknown, purpose: 'validation' | 'declaration'): string[] {
+  const violations: string[] = []
+  const seen = new Set<object>()
+  const tasks: SchemaWalkTask[] = [{ kind: 'enter', node: root, path: 'schema' }]
   for (let task = tasks.pop(); task !== undefined; task = tasks.pop()) {
     if (task.kind === 'leave') {
       seen.delete(task.node)
@@ -264,6 +286,7 @@ function checkSchemaNode(root: unknown, rootPath: string, violations: string[], 
         }
         continue
       }
+      if (purpose === 'declaration' && isTypeRefinement(node, key)) continue
       violations.push(`${path}.${key} is not a supported keyword (subset: type/oneOf/properties/required/additionalProperties/items/enum/const + annotations)`)
     }
     if (Object.hasOwn(node, 'description') && typeof node.description !== 'string') {
@@ -373,6 +396,18 @@ function checkSchemaNode(root: unknown, rootPath: string, violations: string[], 
       default: assertNever(schemaType, 'JsonSchemaType')
     }
   }
+  return violations
+}
+
+/**
+ * Assert that SDK declarations can represent the schema's types and fields.
+ * Numeric bounds, string length and pattern, and array length retain the declared base type.
+ * @param schema - the raw schema supplied by the tool.
+ * @returns Assertion that the schema can be rendered as an advisory SDK type.
+ */
+export function assertRenderableJsonSchema(schema: unknown): asserts schema is JsonSchemaNode {
+  const violations = schemaViolations(schema, 'declaration')
+  if (violations.length > 0) throw new JsonSchemaError(violations)
 }
 
 /**
@@ -383,8 +418,7 @@ function checkSchemaNode(root: unknown, rootPath: string, violations: string[], 
  * @returns Assertion that the schema belongs to the supported subset.
  */
 export function assertSupportedJsonSchema(schema: unknown): asserts schema is JsonSchemaNode {
-  const violations: string[] = []
-  checkSchemaNode(schema, 'schema', violations, new Set())
+  const violations = schemaViolations(schema, 'validation')
   if (violations.length > 0) throw new JsonSchemaError(violations)
 }
 
@@ -395,8 +429,7 @@ export function assertSupportedJsonSchema(schema: unknown): asserts schema is Js
  * @returns Assertion that the schema belongs to the supported subset and has an object root.
  */
 export function assertObjectJsonSchema(schema: unknown): asserts schema is ObjectJsonSchema {
-  const violations: string[] = []
-  checkSchemaNode(schema, 'schema', violations, new Set())
+  const violations = schemaViolations(schema, 'validation')
   if (violations.length === 0
     && (!isJsonSchemaRecord(schema) || !Object.hasOwn(schema, 'type') || schema.type !== 'object')) {
     violations.push('schema.type must be "object" (structured output is object-rooted)')

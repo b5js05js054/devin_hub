@@ -164,6 +164,11 @@ interface ToolArgsMap {
     /** Continuation cursor returned by this server. */
     cursor?: string;
   } & Record<string, JsonValue>;
+  /** Look up catalog entries by name. */
+  mcp__catalog__lookup: {
+    names: string[];
+    limit?: number;
+  };
   /** Read a UTF-8 text file and return line-numbered content. */
   read: {
     /** Path to read, resolved by the filesystem backend. */
@@ -442,6 +447,10 @@ interface ToolOutputMap {
   })[];
   list_mcp_resource_templates: JsonValue;
   list_mcp_resources: JsonValue;
+  mcp__catalog__lookup: {
+    content: JsonValue[];
+    structuredContent?: JsonValue;
+  };
   read: {
     /** Canonical absolute path in the filesystem execution world. */
     path: string;

@@ -7,7 +7,7 @@
  */
 
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
-import { assertSupportedJsonSchema } from './json-schema.ts'
+import { assertRenderableJsonSchema } from './json-schema.ts'
 import type { JsonSchemaNode, JsonSchemaScalar } from './json-schema.ts'
 /** Internal PTC mode projection: the model-facing schema plus the canonical output schema. */
 export interface ToolSdkSchema extends ToolSchema {
@@ -219,7 +219,7 @@ function renderSupportedSchema(schema: JsonSchemaNode, indent: number): TypeDocu
         }
         break
       }
-      /* v8 ignore next -- assertSupportedJsonSchema narrowed this closed type union. */
+      /* v8 ignore next -- assertRenderableJsonSchema narrowed this closed type union. */
       default:
         finish(typeDocument('unknown'))
     }
@@ -230,16 +230,16 @@ function renderSupportedSchema(schema: JsonSchemaNode, indent: number): TypeDocu
 }
 
 /**
- * Map one enforced JSON-Schema node to a TypeScript type literal. Supports
- * every unified schema construct and returns `unknown` for malformed or
- * unsupported inputs without throwing.
+ * Map a tool schema to an advisory TypeScript type, retaining fields with
+ * numeric, length, item-count or pattern constraints. Unsupported structures
+ * and malformed schemas return `unknown`.
  * @param schema - the JSON-Schema node (any shape; hostile inputs degrade).
  * @param indent - the indentation level for nested object members.
  * @returns the TS type text (multi-line for objects with properties).
  */
 export function jsonSchemaToTs(schema: unknown, indent = 0): string {
   try {
-    assertSupportedJsonSchema(schema)
+    assertRenderableJsonSchema(schema)
     return flattenTypeDocument(renderSupportedSchema(schema, indent))
   } catch {
     return 'unknown'

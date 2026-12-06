@@ -13,7 +13,7 @@
  * @module @deepseek-ai/dsh-tools/src/py-types
  */
 
-import { assertSupportedJsonSchema } from './json-schema.ts'
+import { assertRenderableJsonSchema } from './json-schema.ts'
 import type { JsonSchemaNode, JsonSchemaScalar } from './json-schema.ts'
 import type { ToolSdkSchema } from './ts-types.ts'
 
@@ -478,7 +478,7 @@ function renderConstrainedScalar(node: JsonSchemaNode, broad: string, state: Ren
  */
 function renderType(schema: unknown, className: string, state: RenderState): string {
   interface Frame {
-    // A validated JSON-schema node past the root `assertSupportedJsonSchema`
+    // A validated JSON-schema node past the root `assertRenderableJsonSchema`
     // (the root frame's schema is asserted before any frame is built), so the
     // walk reads its fields without casts — the same typed-frame shape as the
     // sibling ts-types renderer.
@@ -504,7 +504,7 @@ function renderType(schema: unknown, className: string, state: RenderState): str
     // its fields without re-checking. An unsupported or malformed schema throws
     // here (before anything is emitted) and degrades to `Any`, the Python
     // counterpart of the TS flavor's `unknown`.
-    assertSupportedJsonSchema(schema)
+    assertRenderableJsonSchema(schema)
     const frames: Frame[] = [newFrame(schema, className, 0)]
     let result: string | undefined
     /* jscpd:ignore-start -- the explicit-stack walk skeleton deliberately parallels
@@ -566,7 +566,7 @@ function renderType(schema: unknown, className: string, state: RenderState): str
           /* v8 ignore next -- entries and childTypes correspond one-to-one. */
           if (entry === undefined || fieldType === undefined) throw new Error('missing typeddict field type')
           const [field, fieldSchema] = entry
-          // The parent node passed assertSupportedJsonSchema, so every property
+          // The parent node passed assertRenderableJsonSchema, so every property
           // value is a validated schema node.
           const description = describe(fieldSchema)
           if (description !== undefined) lines.push(`${pad(1)}# ${description}`)
@@ -691,7 +691,7 @@ function renderType(schema: unknown, className: string, state: RenderState): str
           frame.children = entries.map(([field, child]) => ({ schema: child, className: childClassName(frame.allocated ?? '', camelCase(field)), listDepth: 1 }))
           break
         }
-        /* v8 ignore next 4 -- assertSupportedJsonSchema narrowed this closed type union. */
+        /* v8 ignore next 4 -- assertRenderableJsonSchema narrowed this closed type union. */
         default: {
           state.typing.add('Any')
           finish('Any')
@@ -717,8 +717,8 @@ function renderType(schema: unknown, className: string, state: RenderState): str
  * {@link renderToolsSdkPy} supplies), `const`/`enum` (→ `Literal[...]`),
  * `oneOf` (→ union), `string`/`number`/`integer`/`boolean`/`null`, `array`
  * (`items` → `list[T]`) — and returns `Any` for an unsupported or malformed
- * schema, matching the TS flavor's `unknown` fallback. Type annotations in the
- * emitted SDK are advisory: Python does not enforce them at runtime.
+ * schema. Type annotations preserve fields with numeric, length, item-count or
+ * pattern constraints. The tool enforces these constraints when called.
  * @param schema - the JSON-Schema node.
  * @returns the Python type text.
  */

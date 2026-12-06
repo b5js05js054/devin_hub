@@ -805,10 +805,11 @@ const discoveryTool = {
           ? 'operates browser pages via browserTab and new-tab (desktop Computer Use is disabled); enable tools before browser use. '
           : 'reads and operates real Windows apps (UI Automation, screenshots, OCR, input, windows); enable tools before desktop use. ')
         : '') +
-      `List capabilities; describe reads one full schema; enable/disable accepts names or ["*"] for all allowed ${!computerUseEnabled ? 'browser' : 'desktop'} tools; reset restores startup selection.`,
+      `List capabilities. Use describe to read one action schema per call. Use enable or disable with names or ["*"] for all allowed ${!computerUseEnabled ? 'browser' : 'desktop'} tools. Reset restores the startup selection.`,
   inputSchema: { type: 'object', additionalProperties: false, properties: {
     operation: { type: 'string', enum: ['list','describe','enable','disable','reset'], default: 'list' },
-    names: { type: 'array', maxItems: TOOL_NAMES.length, items: { type: 'string' } }
+    names: { type: 'array', maxItems: TOOL_NAMES.length, items: { type: 'string' },
+      description: 'For describe, pass exactly one action name, e.g. ["list_windows"]. For enable or disable, pass one or more names or ["*"] alone.' }
   } }
 };
 function advertisedTools() {
@@ -1704,24 +1705,34 @@ async function callTool(name, args, request) {
     case "windows_computer_use_accessibility_tree":
       return observationText("tree", args, request);
     case "windows_computer_use_list_windows": {
-      const result = callComputerUse
-        ? await discoveryBackend("list_windows", args, request, callBrowser)
-        : { ok: true, action: "list_windows", windows: [] };
+      const timingsMs = {};
+      let result;
+      if (callComputerUse) {
+        const started = performance.now();
+        result = await discoveryBackend("list_windows", args, request, callBrowser);
+        timingsMs.native = Math.round(performance.now() - started);
+      } else {
+        result = { ok: true, action: "list_windows", windows: [] };
+      }
       // Windows on DSH's hidden desktop follow the user's, marked as such.
       if (callComputerUse && hiddenDesktopKnown()) {
+        const started = performance.now();
         try {
           const hidden = await runBackendOn('background', "list_windows", args, undefined, request);
           const windows = (hidden.windows ?? []).map(window => ({ ...window, desktop: 'background' }));
           result.windows = [...(result.windows ?? []), ...windows];
           if (windows.length) result.hiddenDesktop = 'Windows marked desktop:"background" are on DSH\'s hidden desktop, apart from the user\'s screen. Target them by nativeWindowHandle; they take UI Automation and window-message actions, not real pointer or keyboard input.';
         } catch (error) { result.hiddenDesktopError = error.message; }
+        timingsMs.hidden = Math.round(performance.now() - started);
       }
       if (callBrowser) {
+        const started = performance.now();
         try { await browserLane.annotateWindows(result); } catch (error) { result.browserLane = { error: error.message }; }
+        timingsMs.browser = Math.round(performance.now() - started);
       } else {
         result.browserLane = { enabled: false, agent: { state: 'disabled' } };
       }
-      return { content: [{ type: "text", text: safeJson(result) }] };
+      return { content: [{ type: "text", text: safeJson({ timingsMs, ...result }) }] };
     }
     case "windows_computer_use_find":
       return observationText("find", args, request);
