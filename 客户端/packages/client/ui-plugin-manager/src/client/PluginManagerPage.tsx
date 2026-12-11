@@ -20,6 +20,7 @@ import {
   SegmentedTabs, StateDot, Switch, Tag, TerminalBlock, Toast, Tooltip, useAnchoredPosition, useDismissOnOutsidePointer,
   type IconProps, type StateDotState, type TerminalBlockLabels,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { createNavigationStore } from './navigation-store.ts'
 import { rowConfigKey, type OfficialItem } from './config-ledger.ts'
@@ -33,6 +34,8 @@ import { managementText, noticeText, packageText, registryText, restartText, row
 import type { PluginPackageRef, PluginRowRef, PluginsSubject } from './slot-contract.ts'
 import type { ConfigPageForm } from './slot-contract.ts'
 import css from './PluginManagerPage.module.css'
+import { ClientSyncNotice, type ClientSyncFace } from './ClientSyncNotice.tsx'
+import { SessionCapabilities } from './SessionCapabilities.tsx'
 import badgeSkillPreview from './assets/badge-skill-preview.svg'
 import badgeSkillPreviewZh from './assets/badge-skill-preview.zh.svg'
 import voiceInputPreview from './assets/voice-input-preview.svg'
@@ -47,7 +50,7 @@ export type PluginManagerPageProps =
     | 'plugins.add.actions' | 'plugins.tab'
     | 'plugins.detail.actions' | 'plugins.detail.badge' | 'plugins.detail.section'
   >
-  & InjectFace<PluginManagerFace>
+  & InjectFace<PluginManagerFace & ClientSyncFace>
   & PropsStore<ReturnType<typeof createNavigationStore>>
 
 /** The page's slot renderer, narrowed to the configuration slots. */
@@ -120,6 +123,7 @@ const MORE_BUNDLES = [
   '@deepseek-ai/dsh-experimental-cot-translation-bundle',
   '@deepseek-ai/dsh-experimental-terminal-bundle',
   '@deepseek-ai/dsh-experimental-session-search',
+  '@deepseek-ai/dsh-session-auto-resume',
   '@deepseek-ai/dsh-experimental-session-titles-bundle',
   '@deepseek-ai/dsh-experimental-badge-skill-bundle',
   '@deepseek-ai/dsh-experimental-ralph-bundle',
@@ -192,9 +196,17 @@ function partsSummary(rows: readonly PackageRow[], t: Translate): string {
   const failed = rows.filter(row => row.phase === 'failed').length
   const off = rows.filter(row => !row.enabled).length
   const running = rows.filter(row => row.enabled && row.phase === 'active').length
+  const waiting = rows.filter(row => row.enabled && row.phase === 'pending').length
+  const loading = rows.filter(row => row.enabled && row.phase === 'loading').length
+  const unloading = rows.filter(row => row.enabled && row.phase === 'unloading').length
+  const idle = rows.filter(row => row.enabled && row.phase === null).length
   return [
     t('partsCountTotal', { count: String(rows.length) }),
     ...running > 0 ? [t('partsCountRunning', { count: String(running) })] : [],
+    ...waiting > 0 ? [t('partsCountWaiting', { count: String(waiting) })] : [],
+    ...loading > 0 ? [t('partsCountLoading', { count: String(loading) })] : [],
+    ...unloading > 0 ? [t('partsCountUnloading', { count: String(unloading) })] : [],
+    ...idle > 0 ? [t('partsCountIdle', { count: String(idle) })] : [],
     ...off > 0 ? [t('partsCountOff', { count: String(off) })] : [],
     ...failed > 0 ? [t('partsCountFailed', { count: String(failed) })] : [],
   ].join(' · ')
@@ -436,10 +448,37 @@ function EnableSwitch({ pkg, title, t, busy, onSetEnabled }: {
   )
 }
 
-/** The status one card carries: running, off, or a problem the Host reported. */
-function packageStatus(pkg: PackageView): 'running' | 'disabled' | 'problem' {
-  if (pkg.error !== undefined) return 'problem'
-  return pkg.enabled ? 'running' : 'disabled'
+/** Profile selection is independent of whether all contributed components have started. */
+function packageStatus(pkg: PackageView): 'enabled' | 'disabled' | 'problem' {
+  if (pkg.error !== undefined || pkg.rows.some(row => row.phase === 'failed')) return 'problem'
+  return pkg.enabled ? 'enabled' : 'disabled'
+}
+
+/** Files, profile selection, and reported runtime phases do not assert Session tool availability. */
+function AvailabilitySection({ pkg, t }: { readonly pkg: PackageView; readonly t: Translate }): ReactNode {
+  const location = pkg.availability === 'installation' ? 'availabilityShipped'
+    : pkg.availability === 'profile' ? 'availabilityInstalled'
+      : pkg.installed ? 'statusMissingFiles' : 'statusNotInstalled'
+  return (
+    <section className={css.detailSection} data-plugin-availability>
+      <h4 className={css.sectionTitle}>{t('availabilityTitle')}</h4>
+      <dl className={css.facts}>
+        <div>
+          <dt>{t('availabilityFiles')}</dt>
+          <dd>{t(location)}</dd>
+        </div>
+        <div>
+          <dt>{t('availabilityProfile')}</dt>
+          <dd>{t(pkg.enabled ? 'profileEnabled' : 'profileDisabled')}</dd>
+        </div>
+        <div>
+          <dt>{t('availabilityRuntime')}</dt>
+          <dd>{pkg.rows.length === 0 ? t('availabilityNoComponents') : partsSummary(pkg.rows, t)}</dd>
+        </div>
+      </dl>
+      <p className={css.status}>{t('availabilitySessionHint')}</p>
+    </section>
+  )
 }
 
 /** The head every card shares: the artwork, the name that opens the page beside its tags, its one-liner, and what sits at the end. */
@@ -558,6 +597,7 @@ function PackageCard({ pkg, t, resolveText, busy, highlighted, onOpen, onSetEnab
         tags={(
           <>
             {beta ? <Tag className={css.statusTag} tone="info">{t('statusBeta')}</Tag> : null}
+            <Tag className={css.statusTag}>{t(pkg.enabled ? 'profileEnabled' : 'profileDisabled')}</Tag>
             {status === 'problem' ? <Tag className={css.statusTag} tone="danger">{t('statusProblem')}</Tag> : null}
             {pkg.availability === 'missing' ? <Tag className={css.statusTag}>{t(pkg.installed ? 'statusMissingFiles' : 'statusNotInstalled')}</Tag> : null}
             {updateAvailable(pkg) ? <Tag className={css.statusTag} tone="info">{t('statusUpdateAvailable')}</Tag> : null}
@@ -763,6 +803,7 @@ function PackageDetail({
           <h3 className={css.detailTitle}>{title}</h3>
           {pkg.version === undefined ? null : <Tag className={css.versionTag} tone="neutral">{t('versionTag', { version: pkg.version })}</Tag>}
           {beta ? <Tag className={css.statusTag} tone="info">{t('statusBeta')}</Tag> : null}
+          <Tag className={css.statusTag}>{t(pkg.enabled ? 'profileEnabled' : 'profileDisabled')}</Tag>
           {status === 'problem' ? <Tag className={css.statusTag} tone="danger">{t('statusProblem')}</Tag> : null}
           {pkg.availability === 'missing' ? <Tag className={css.statusTag}>{t(pkg.installed ? 'statusMissingFiles' : 'statusNotInstalled')}</Tag> : null}
           {updateAvailable(pkg) ? <Tag className={css.statusTag} tone="info">{t('statusUpdateAvailable')}</Tag> : null}
@@ -776,6 +817,14 @@ function PackageDetail({
       {pkg.readOnlyReason === undefined ? null : <p className={css.reason} role="status">{managementText({ code: pkg.readOnlyReason }, t)}</p>}
       {preview === undefined ? null : <PackagePreview src={preview} title={title} t={t} />}
       <div className={css.detailSections}>
+        {pkg.name === '@deepseek-ai/dsh-session-auto-resume' && (
+          <section className={css.detailSection} aria-label={t('resumeRulesTitle')}>
+            <h4 className={css.sectionTitle}>{t('resumeRulesTitle')}</h4>
+            <p className={css.status}>{t('resumeRulesRestart')}</p>
+            <p className={css.status}>{t('resumeRulesCalls')}</p>
+          </section>
+        )}
+        <AvailabilitySection pkg={pkg} t={t} />
         {configured
           ? (
             <section className={css.detailSection} data-plugin-config>
@@ -1642,6 +1691,8 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           </header>
         )
         : null}
+      <ClientSyncNotice useClientSync={props.useClientSync} retryClient={props.retryClient} t={t} />
+      {showsMainList && onInstalled ? <SessionCapabilities useSessions={props.useSessions} useResource={props.useResource} t={t} /> : null}
       {showsMainList && tabs.length > 0
         ? (
           <div className={css.pageTabs}>

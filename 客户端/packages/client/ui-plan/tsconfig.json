@@ -64,6 +64,9 @@
     },
     {
       "path": "../../util/crypto"
+    },
+    {
+      "path": "../ui-deliverables/tsconfig.host.json"
     }
   ]
 }

@@ -84,14 +84,14 @@ export const subagentModelSelectionProjectionDefinition = {
 } satisfies ProjectionDefinition<'subagentModelSelectionPolicy', AllowedModelRoute[] | null>
 
 const smartRoutingPolicySchema = zod.object({
-  primaryModel: zod.object({ provider: zod.string().min(1), model: zod.string().min(1) }).strict(),
+  primaryModel: zod.union([zod.literal('session'), zod.object({ provider: zod.string().min(1), model: zod.string().min(1) }).strict()]),
   lightweightModel: zod.object({ provider: zod.string().min(1), model: zod.string().min(1) }).strict(),
 }).strict().nullable()
 
 /** Host-only projection of the automatic role mapping in a captured Session policy. */
 export const subagentSmartRoutingProjectionDefinition = {
   key: 'subagentSmartRoutingPolicy',
-  stateVersion: 1,
+  stateVersion: 2,
   stateSchema: smartRoutingPolicySchema,
   init: () => null,
   apply: (policy, event) => {
@@ -114,7 +114,7 @@ export function subagentSmartRoutingPolicy(
 ): SmartSubagentRoutingPolicy | undefined {
   const policy = projections.stateOf(session, 'subagentSmartRoutingPolicy')
   return policy == null ? undefined : {
-    primaryModel: { ...policy.primaryModel },
+    primaryModel: policy.primaryModel === 'session' ? 'session' : { ...policy.primaryModel },
     lightweightModel: { ...policy.lightweightModel },
   }
 }
@@ -183,7 +183,7 @@ export function captureSubagentModelSelection(
       const current = settings.current()
       allowedModels = current.enabled ? current.allowedModels : undefined
       if (current.enabled && current.smartRouting?.enabled === true) {
-        smartRouting = assertSmartSubagentRouting(current.smartRouting, current.allowedModels)
+        smartRouting = assertSmartSubagentRouting({ ...current.smartRouting, primaryModel: 'session' }, current.allowedModels)
       }
     }
   }

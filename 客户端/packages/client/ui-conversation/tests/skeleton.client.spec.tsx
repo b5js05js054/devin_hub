@@ -265,6 +265,7 @@ function mount(
         />
       )
     }
+    if (key === 'conversation.session.panel') return null
     if (key === 'conversation.composer.bar') {
       // The real entry, mounted the way the outlet composes it: standard kit
       // (shared with the root's props below) + this entry's inject + owner.
@@ -294,6 +295,8 @@ function mount(
           toggleCommandMenu={vi.fn()}
           useBusyEnter={bindSnapshotSelector(createSnapshotStore<'queue' | 'steer'>('queue'))}
           useStopShortcut={bindSnapshotSelector(createSnapshotStore<readonly string[]>([]))}
+          continueGeneration={undefined}
+          useContinuation={bindSnapshotSelector(wiring.continuation)}
           useNotices={bindSnapshotSelector(wiring.notices)}
           useLexicon={bindSnapshotSelector(wiring.lexicon)}
           useMenuLauncher={bindSnapshotSelector(createSnapshotStore<string | null>(null))}
@@ -348,6 +351,7 @@ function mount(
       renderSlot,
       renderSlotChain,
       renderFactorySlot,
+      appendQuote: () => false,
       selectWorkspace: retargetWorkspace,
       t,
     }

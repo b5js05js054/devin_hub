@@ -11,9 +11,10 @@ import {
   IconUserOutlineRegular, IconUsersOutlineRegular, StateDot, Tag, Tooltip,
   useAnchoredPosition, useDismissOnOutsidePointer, type StateDotState,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-subagent/types'
 import { NS, type TeamKey } from './locales.ts'
 import { teamRoot } from './team-root.ts'
 import css from './TeamAction.module.css'
@@ -44,7 +45,7 @@ const NO_SUBAGENTS: readonly SubagentEntry[] = []
 /** Full props of the Team conversation-header action. */
 export type TeamActionProps =
   PropsRuntime<'conversation.session.header.actions'> & PropsRenderSlots<'conversation.agent-team.jobs' | 'conversation.agent-team.project-boards'>
-  & TeamActionInjected & PropsLocale<typeof NS>
+  & PropsRenderFactories & TeamActionInjected & PropsLocale<typeof NS>
 
 function statusKey(status: TeamTask['status']): TeamKey {
   switch (status) {
@@ -151,9 +152,10 @@ function TeamMemberRow({
 }
 
 type TeamSubagentRowProps = Pick<TeamActionProps,
-  'sessionId' | 'useSessions' | 'useSessionStatus' | 'openSubagent' | 't'
+  'sessionId' | 'useSessions' | 'useSessionStatus' | 'openSubagent' | 'renderFactorySlot' | 't'
 > & {
   entry: SubagentEntry
+  parentSessionId: SessionId
   onError: (message: string) => void
 }
 
@@ -163,7 +165,7 @@ type TeamSubagentRowProps = Pick<TeamActionProps,
  * no durable roster phase.
  */
 function TeamSubagentRow({
-  entry, sessionId, useSessions, useSessionStatus, openSubagent, onError, t,
+  entry, parentSessionId, sessionId, useSessions, useSessionStatus, openSubagent, onError, renderFactorySlot, t,
 }: TeamSubagentRowProps) {
   const model = useSessions(state => state.projectionsBySession[entry.id]?.values.modelSelection?.next?.model)
   const running = useSessionStatus(state => state.get(entry.id)?.running)
@@ -205,6 +207,7 @@ function TeamSubagentRow({
           </span>
           <small>
             {t(subagentStatusKey(status))}
+            {mode !== undefined && renderFactorySlot('delegation.identity', { parentSessionId, childSessionId: entry.id })}
             {model !== undefined && (
               <span className={css.memberModel}>{` · ${t('model')}: ${model}`}</span>
             )}
@@ -272,9 +275,31 @@ function TaskCard({ task, t }: { task: TeamTask; t: TranslateNS<typeof NS> }) {
   )
 }
 
+/**
+ * Show the bound Team’s live shared tasks in the Session information panel.
+ * @param props - Session identity, framework projection hooks, and localized copy.
+ * @returns The same read-only task cards used by the Team action.
+ */
+export function SharedTasks({ sessionId, useSession, useSessions, t }: PropsRuntime<'conversation.session.panel.section'> & PropsLocale<typeof NS>) {
+  const parentId = useSession(snapshot => snapshot.subagent?.address.parentSessionId)
+  const team = useSessions(state => {
+    const leadId = teamRoot(state, parentId ?? sessionId)
+    return leadId === undefined ? undefined : state.projectionsBySession[leadId]?.values.agentTeam
+  })
+  if (team === undefined) return <p className={css.emptyNotice}>{t('unavailable')}</p>
+  return <>
+    {team.failure !== undefined && (
+      <div className={css.error} role="alert"><StateDot state="error" />{t('failure', { message: team.failure })}</div>
+    )}
+    {team.tasks.length === 0
+      ? <p className={css.emptyNotice}>{t('empty')}</p>
+      : <div className={css.tasks}>{team.tasks.map(task => <TaskCard key={task.id} task={task} t={t} />)}</div>}
+  </>
+}
+
 /** Render the Lead's roster, subagents and task board alongside the current conversation's jobs. */
 export function TeamAction({
-  sessionId, useSession, useSessions, useSessionStatus, openTeammate, openSubagent, renderSlot, t,
+  sessionId, useSession, useSessions, useSessionStatus, openTeammate, openSubagent, renderSlot, renderFactorySlot, t,
 }: TeamActionProps) {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -456,6 +481,8 @@ export function TeamAction({
                         <TeamSubagentRow
                           key={entry.id}
                           entry={entry}
+                          parentSessionId={leadSessionId ?? sessionId}
+                          renderFactorySlot={renderFactorySlot}
                           sessionId={sessionId}
                           useSessions={useSessions}
                           useSessionStatus={useSessionStatus}

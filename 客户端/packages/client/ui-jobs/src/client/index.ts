@@ -6,7 +6,7 @@
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { JobId } from '@deepseek-ai/dsh-jobs/brand'
-import { JobListAction, RecoveryJobs } from './JobListAction.tsx'
+import { JobListAction, RecoveryJobs, SessionPanelJobs } from './JobListAction.tsx'
 import type { JobListInjected } from './JobListAction.tsx'
 import type {} from '@deepseek-ai/dsh-api-job-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -37,6 +37,11 @@ export function apply(ctx: ClientContext): void {
     watchRows: (sessionId) => ctx.jobs.watchRows(sessionId),
     observe: (sessionId, id) => ctx.jobs.observe(sessionId, id),
   } satisfies Omit<JobListInjected, 'killJob'>)
+  const t = ctx.locale.bind(NS)
+  ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register({
+    name: 'conversation.session.panel.section', id: 'jobs', order: 300,
+    label: () => t('list.aria'), locale: NS, inject: roster,
+  }, SessionPanelJobs))
   ctx.slots.inject('activity.recovery.section', () => ctx.slots.register({
     name: 'activity.recovery.section', key: 'jobs', locale: NS, inject: roster,
   }, RecoveryJobs))

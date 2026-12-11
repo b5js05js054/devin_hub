@@ -39,7 +39,11 @@ Below the roster, a Subagents section lists the Lead's direct children that are 
 
 These rows have no durable roster phase. Local experts share the root board. To send follow-up information to a continuable expert, use the target supplied by the Team’s `list_agents` tool.
 
+Local nonmember child rows and owned job rows call the optional `delegation.identity` Factory with their exact parent/child or owner/job ids. Without a provider, no annotation appears. Only ids in `agentTeam.members` establish formal membership; names, `expert:` labels, titles, presets, and identity annotations never add members. Identity records and source metadata belong to the contributing provider, independently of task status.
+
 ### Inspect the task board
+
+The **Shared tasks** section of [Session information](../../client/ui-workspace/README.md#session-information) also reads the active Team’s board. The section is available while the Agent Teams bundle is enabled.
 
 Ready pending tasks use idle, blocked pending tasks use warning, in-progress tasks use ongoing, and completed tasks use done.
 

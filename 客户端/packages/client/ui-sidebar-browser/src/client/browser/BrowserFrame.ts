@@ -1,5 +1,6 @@
 /** Carrier-neutral page navigation and observable state. */
-import type { LocalDebugReply, LocalDebugRequest } from '@deepseek-ai/dsh-browser-use'
+import type { AgentBrowserStatus, LocalDebugReply, LocalDebugRequest } from '@deepseek-ai/dsh-browser-use'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { BrowserTarget } from './url.ts'
 
@@ -23,6 +24,12 @@ export interface BrowserFrameState {
   readonly error: BrowserLoadError | undefined
   /** Undefined when this provider does not expose a sandbox control. */
   readonly sandboxEnabled: boolean | undefined
+  /** The provider supplies authorization, stop, execution and live status operations. */
+  readonly agentAvailable?: boolean
+  /** A current guest is attached and ready for an explicit grant. */
+  readonly agentReady?: boolean
+  readonly agentState?: 'unbound' | 'active' | 'stopped'
+  readonly agentSessionId?: SessionId
 }
 
 /** Optional iframe policy control, not an Electron process-sandbox switch. */
@@ -36,6 +43,10 @@ export interface BrowserFrame extends HostObservable<BrowserFrameState> {
   readonly sandbox?: BrowserSandboxControl
   /** @param request - user gesture on this frame. @returns current evidence or a typed failure. */
   debug?(request: LocalDebugRequest): Promise<LocalDebugReply>
+  /** @param sessionId - owning Session explicitly granted the page. @returns the active grant after provider confirmation. */
+  authorizeAgent?(sessionId: SessionId): Promise<AgentBrowserStatus>
+  /** @returns the stopped grant after owned commands have quiesced. */
+  stopAgent?(): Promise<AgentBrowserStatus>
   /** @param target - validated HTTP(S) address; loading failures are published in state. */
   loadUrl(target: BrowserTarget): void
   /** Move backward when the provider reports an available entry. */
@@ -54,5 +65,5 @@ export interface BrowserFrame extends HostObservable<BrowserFrameState> {
  */
 export function emptyBrowserFrame(): BrowserFrameState {
   return { target: undefined, address: 'empty', loading: false, canGoBack: false, canGoForward: false,
-    error: undefined, sandboxEnabled: undefined }
+    error: undefined, sandboxEnabled: undefined, agentState: 'unbound' }
 }

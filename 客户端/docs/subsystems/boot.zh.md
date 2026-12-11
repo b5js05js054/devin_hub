@@ -18,6 +18,18 @@
 
 `ChangeResult.changed` 报告磁盘修改，独立于 `application`：`applied`、`restart-required`、`overridden` 或 `failed`。可选的 `error` 包含可本地化的错误码和外部诊断。`packageResult` 记录 pnpm 退出码、有界输出、截断标志及完整诊断日志路径；当管理器终止了一个停止打印的运行，还记录 `timedOut`。被终止的运行不论信号留下什么退出状态都归类为 `timeout`，因此安装与删除都报告失败而非成功，也不会再询问下一个注册表。`pendingBuilds` 列出整个 profile 尚未决定的包；`approvedBuilds` 记录本次操作授予权限的包名；`registries` 按顺序列出一次安装问过的注册表；`bundle` 与 `version` 给出完成的安装新增的包及其清单版本；`failedAt` 说明最后一次失败的运行连不上的是所问的注册表，还是 git 或 tarball spec 自身拉取的主机。
 
+<a id="session-capabilities"></a>
+
+## 当前 Session 能力
+
+[插件管理器类型](../../packages/boot/plugin-manager/src/types.ts)声明的 `PluginSessionCapabilities` 记录一个实时 Session 当前的工具准入，而非包安装或 profile 选择。`sessionId` 标识该 Session，`live: true` 表示读取时其 Agent 存在。
+
+实时 Agent 具有已组合的 preset 时，`preset.status` 为 `selected`，并带有同级 `id`；注册表可用但无绑定时为 `none`；preset 注册表缺失时为 `unavailable`。它描述运行中的组合，而非目录选项或从日志恢复的 preset。
+
+`mode`、`visible`、`discoverable`、`restricted`、`direct`、`nested` 和 `runtimeDependencies` 直接来自 Agent 作用域的 [`ToolAvailability`](tools.zh.md#tool-availability)。因此，PTC 运行时缺失或不受支持时，即使有可见注册项，也不会报告任何可运行的直接或嵌套工具。
+
+受资源约束的 Remote 方法 [`sessionCapabilities(sessionId, signal)`](../../packages/boot/plugin-manager/src/index.ts)检查取消状态并读取确切的实时 Agent。Agent 不存在或已卸载时返回 `plugin-manager/capabilities-unavailable`，原因为 `agent-unavailable`；工具注册表缺失时原因为 `tools-unavailable`。它不激活 Session，也不以持久历史或全局工具列表替代。组合变化后需重新读取这些当前时点的事实，它们不绕过执行时策略。
+
 ## 市场记录
 
 [Plugin Market](../../packages/boot/plugin-market/README.zh.md) 读取第 1 版索引格式，校验由 [`dsh-plugin-market-index`](../../packages/util/plugin-market-index/README.zh.md) 完成。

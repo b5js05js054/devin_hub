@@ -30,6 +30,10 @@
   gap: 16px;
 }
 
+.smartModels > .hint {
+  grid-column: 1 / -1;
+}
+
 .smartField {
   display: grid;
   align-content: start;
@@ -38,6 +42,18 @@
   font-size: 13px;
   line-height: 1.5;
   color: var(--dsw-alias-label-primary);
+}
+
+.sessionModel {
+  margin: 0;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.advanced {
+  margin-top: 16px;
+  min-width: 0;
 }
 
 .smartMenu {

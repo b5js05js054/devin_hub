@@ -17,7 +17,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { ChangeEvent, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
-  IconPlusOutlineMedium, IconWarningOutlineRegular, Toast, Tooltip,
+  IconPlusOutlineMedium, IconRefreshOutlineMedium, IconWarningOutlineRegular, Toast, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 // Type-only: the `plan` projection key merge (the TodoDock posture — the
 // composer reads a host-computed value; the domain owns the key).
@@ -27,6 +27,7 @@ import type {} from '@deepseek-ai/dsh-goal/client'
 // The `imageLimits` projection key merge (intake pre-check) arrives with the
 // wire types: apiproxy's sessions contract declares it, and client-runtime's
 // api-remotes import already places it in every client program.
+import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ComposerBarProps } from '../contract/slots.ts'
 import { DraftEditor } from '../input/editor/DraftEditor.tsx'
@@ -35,7 +36,7 @@ import {
   keepDraftFocus, revealDraftSelection,
 } from '../input/editor/view-binding.ts'
 import { resolveSubmitMode } from '../input/submission-policy.ts'
-import { attachmentErrorText, imageSizeText } from '../image-labels.ts'
+import { attachmentErrorText, imageBatchLimitError, imageSizeText } from '../image-labels.ts'
 import { isImageMediaType } from '../service.ts'
 import { ContextMeter } from './ContextMeter.tsx'
 import { observeControlRow } from './control-row-layout.ts'
@@ -44,11 +45,11 @@ import css from './InputBar.module.css'
 export type InputBarProps = ComposerBarProps
 
 export const InputBar = memo(function InputBar({
-  useSession, useInput, inputActions, keyboard, addFiles, removeAttachment, resolveDraftAttachments,
+  useSession, useInput, inputActions, keyboard, addFiles, bindPreviewImageDrop, removeAttachment, resolveDraftAttachments,
   retryFileUpload,
-  toggleCommandMenu, stop, t,
-  renderSlot, useBusyEnter, useFileUploads, useNotices, useLexicon, useMenuLauncher, useStopShortcut,
-  useProjection, sessionId, variant, disabled: inert = false, blocked,
+  toggleCommandMenu, stop, continueGeneration, t,
+  renderSlot, useBusyEnter, useContinuation, useFileUploads, useNotices, useLexicon, useMenuLauncher, useStopShortcut,
+  useProjection, sessionId, variant, allowContinuation, allowPreviewImageDrop, disabled: inert = false, blocked,
   workspacePickerOpen = false, onRequestWorkspace,
   placeholder, accessory,
 }: InputBarProps) {
@@ -62,6 +63,13 @@ export const InputBar = memo(function InputBar({
   useEffect(() => { setActivity(false) }, [sessionId])
   const promptError = useSession(s => s.promptError) ?? null
   const running = useSession(s => s.running) ?? false
+  const readyToContinue = useSession(s => s.openState === 'open' && s.pendingSubmissions.length === 0)
+  const failureSeq = useProjection('conversationContinuation') ?? undefined
+  const continuation = useContinuation(value => value)
+  const pendingHumanInput = useProjection('inbox', (value) => {
+    const inbox = value as InboxState | undefined
+    return inbox?.['next-step'].some(message => message.source.kind === 'user' || message.source.kind === 'retry') === true
+  })
   const subagent = useSession(s => s.subagent) ?? null
   const removed = useSession(s => s.removed) ?? false
   // Plan mode swaps the composer placeholder (the projection is the folded
@@ -127,6 +135,12 @@ export const InputBar = memo(function InputBar({
     return observeControlRow(row)
   }, [])
   const cardRef = useRef<HTMLDivElement | null>(null)
+  // The drop destination follows the committed main card, including replacement in the same Session.
+  useLayoutEffect(() => {
+    const card = cardRef.current
+    if (!allowPreviewImageDrop || card === null) return
+    return bindPreviewImageDrop?.(card)
+  }, [allowPreviewImageDrop, bindPreviewImageDrop])
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
   // A continuable child without its live parent cannot accept human input,
@@ -217,23 +231,8 @@ export const InputBar = memo(function InputBar({
       if (continuable && files.some(file => directories?.has(file) || !isImageMediaType(file.type))) {
         return t('image.unsupportedType')
       }
-      if (imageLimits !== undefined) {
-        const mediaTypes = imageLimits.mediaTypes as readonly string[]
-        const images = files.filter(file => mediaTypes.includes(file.type))
-        const imageAttachments = attachments.filter(attachment => attachment.kind === 'image')
-        if (imageAttachments.length + images.length > imageLimits.maxImagesPerMessage) {
-          return t('image.tooMany', { count: imageLimits.maxImagesPerMessage })
-        }
-        if (images.some(file => file.size > imageLimits.maxImageBytes)) {
-          return t('image.fileTooLarge', { size: imageSizeText(imageLimits.maxImageBytes) })
-        }
-        const total = imageAttachments.reduce((sum, attachment) => sum + attachment.file.size, 0)
-          + images.reduce((sum, file) => sum + file.size, 0)
-        if (total > imageLimits.maxMessageImageBytes) {
-          return t('image.totalTooLarge', { size: imageSizeText(imageLimits.maxMessageImageBytes) })
-        }
-      }
-      return addFiles(files, directories)
+      const sizes = attachments.filter(attachment => attachment.kind === 'image').map(attachment => attachment.file.size)
+      return imageBatchLimitError(t, imageLimits, sizes, files) ?? addFiles(files, directories)
     })()
     if (rejected !== null) showToast(rejected)
   }, [locked, machineBusy, subagent, continuable, addFiles, attachments, imageLimits, showToast, t])
@@ -321,19 +320,28 @@ export const InputBar = memo(function InputBar({
   // state keeps plain Send. A continuable child keeps Send primary and
   // exposes Stop independently.
   const primaryStops = running && subagent === null && (empty || blocked !== undefined)
+  const canContinue = allowContinuation && readyToContinue && !running && subagent === null
+    && !disabled && !pendingHumanInput && input.phase === 'plain' && input.queue.length === 0
+    && draft.trim() === '' && input.attachmentIds.length === 0 && failureSeq !== undefined
+    && !continuation?.pending && continuation?.seq !== failureSeq && continueGeneration !== undefined
   // Disabled native buttons may omit mouseleave; their tooltip must close from state.
-  const primaryDisabled = primaryStops ? stop === undefined : empty || disabled || machineBusy || uploadsPending
+  const primaryDisabled = primaryStops ? stop === undefined : (empty && !canContinue) || disabled || machineBusy || uploadsPending
   const interruptible = running && continuable
   const primarySubmitMode = resolveSubmitMode(busyEnter, running, 'enter', steeringAvailable)
   const plainMessageDraft = !empty && input?.phase === 'plain' && !draft.trimStart().startsWith('/')
   const primaryLabel = primaryStops
     ? t('input.stop')
-    : running && steeringAvailable && !disabled && !uploadsPending && plainMessageDraft
-      ? t(primarySubmitMode === 'steer' ? 'input.send.steer' : 'input.send.queue')
-      : t('input.send')
+    : canContinue ? t('input.continue')
+      : running && steeringAvailable && !disabled && !uploadsPending && plainMessageDraft
+        ? t(primarySubmitMode === 'steer' ? 'input.send.steer' : 'input.send.queue')
+        : t('input.send')
   const onPrimary = (): void => {
     if (primaryStops) {
       stop?.()
+      return
+    }
+    if (canContinue) {
+      continueGeneration(failureSeq)
       return
     }
     if (keyboard === undefined) return // absent machine: the button is disabled
@@ -508,6 +516,8 @@ export const InputBar = memo(function InputBar({
                   <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
                     <rect x="3" y="3" width="10" height="10" rx="3" fill="currentColor" />
                   </svg>
+                ) : canContinue ? (
+                  <IconRefreshOutlineMedium size={16} aria-hidden />
                 ) : (
                   <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
                     <path d="M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z" fill="currentColor" />

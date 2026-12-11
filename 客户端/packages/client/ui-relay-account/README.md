@@ -28,7 +28,7 @@ The announcement banner needs no configuration. It shows the title, text, and le
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-The component takes plain props and callbacks and never sees `ctx`. The plugin owns the stream subscription and publishes one snapshot to the component. Changing accounts clears the top-up code, shop code drafts and shop results. The signed-in view supplies the user-center link. The browser uses its own website session to read usage.
+The component takes plain props and callbacks and never sees `ctx`. The plugin owns the stream subscription and publishes one snapshot to the component. Changing accounts clears the top-up code, shop code drafts and shop results. A successful shop purchase remains confirmed if catalog or order refresh fails; the panel offers a read-only retry that does not repeat the purchase. The signed-in view supplies the user-center link. The browser uses its own website session to read usage.
 
 The announcement watcher asks the Remote `relay.announcement` as soon as a signed-in session appears and again five seconds after each answer, so checks never overlap. It pauses while the page is hidden and asks at once when the page is shown again. A failed check leaves the banner as it is; a `signed-out` or `unauthorized` answer hides it and stops the checks until another session arrives. The banner registers into `shell.overlay`, and the closed announcement is remembered in the browser's `localStorage`.
 

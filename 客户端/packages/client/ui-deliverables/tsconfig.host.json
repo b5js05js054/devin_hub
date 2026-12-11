@@ -9,7 +9,9 @@
     "src/index.ts",
     "src/changes.ts",
     "src/presented.ts",
-    "src/present-open.ts"
+    "src/present-open.ts",
+    "src/types.ts",
+    "src/client/locales.ts"
   ],
   "references": [
     {
@@ -50,6 +52,12 @@
     },
     {
       "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../store"
+    },
+    {
+      "path": "../ui-slots"
     }
   ]
 }

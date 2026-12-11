@@ -178,9 +178,9 @@ interface ModelSelectionPolicy {
 
 `SubagentTask` contains a `kind` and a `complexity`. `SubagentTaskKind` accepts `implementation`, `execution`, `planning`, `judgment`, `selection`, or `extraction`. `SubagentTaskComplexity` accepts `simple`, `standard`, or `complex`. Model and worker JSON inputs use `task_kind` and `task_complexity` together; a partial or unsupported classification rejects the call. Host callers supply the same classification as `request.task`.
 
-`SmartSubagentRoutingPolicy` contains exact `primaryModel` and `lightweightModel` provider/model pairs, each already authorized by `allowedModels`. The `subagent/model-selection-policy` event stores this optional mapping with that list. `subagentModelSelectionPolicy` projects the route list; `subagentSmartRoutingPolicy` projects the mapping or `null`. A fresh root samples Host settings once, local descendants inherit, and restored logs without the mapping keep their previous behavior. Settings edits do not alter captured policy.
+`SmartSubagentRoutingPolicy` contains `primaryModel: 'session' | AllowedModelRoute` and an exact `lightweightModel` route authorized by `allowedModels`. Fresh roots record `'session'`, including when settings retain a legacy primary route; exact primary routes in historical events remain static and authorized. The `subagent/model-selection-policy` event stores the rule with the route list. `subagentModelSelectionPolicy` projects the list; `subagentSmartRoutingPolicy` projects the rule or `null`. A fresh root samples Host settings once, descendants inherit, and restored logs without smart routing keep their previous behavior. Settings edits do not alter the captured rule.
 
-For a fresh local child with that policy, task classification determines the model:
+For `'session'`, each new local delegation resolves the trusted live root through verified ownership, samples its current model selection once before asynchronous model validation, and treats that route as inherited authority rather than an explicit allowlist choice. A root model switch affects later starts only; light descendants never become the primary source. Existing children and cold restoration retain their recorded descriptor routes. Task classification determines the role:
 
 | Task | Complexity | Model role |
 |---|---|---|
@@ -191,7 +191,7 @@ For a fresh local child with that policy, task classification determines the mod
 
 The Host uses the selected model's advertised reasoning efforts in their declared order. With N efforts, `simple` selects index 0, `standard` selects `floor((N - 1) / 2)`, and `complex` selects N - 1. If no adjustable efforts are advertised, it supplies no `reasoningEffort`. Smart routing replaces provider, model, and effort options while preserving non-route options such as `maxTokens`, then validates the effective LLM call before child startup. Fork and external backends retain their existing routes.
 
-The parent-scoped `subagent/resolve-options` waterfall returns `AgentOptions | undefined` before child preparation or external startup. Local dispatch captures inherited options and delegated permissions and resolves the directory before this asynchronous resolution. Listeners must call `next()`; its fallback returns the captured local options or `spec.request.agentOptions` for an external child. The core validates the exact live parent before dispatch, then rechecks cancellation, unchanged parent and backend identities, and backend option capabilities after option resolution. Ordinary, Team, expert, and workflow starts share this entry. The [settings guide](../../packages/subagent/tool-subagent/README.md#smart-model-routing) owns configuration and model-visible guidance.
+The parent-scoped `subagent/resolve-options` waterfall returns `AgentOptions | undefined` before child preparation or external startup. Local dispatch captures inherited options and delegated permissions, enters option resolution before its first asynchronous wait, and resolves the directory concurrently with option validation. Listeners must call `next()`; its fallback returns the captured local options or `spec.request.agentOptions` for an external child. The core validates the exact live parent before dispatch, then rechecks cancellation, unchanged parent and backend identities, and backend option capabilities after option resolution. Ordinary, Team, expert, and workflow starts share this entry. The [settings guide](../../packages/subagent/tool-subagent/README.md#smart-model-routing) owns configuration and model-visible guidance.
 
 ## Local children and activations
 
@@ -300,6 +300,14 @@ type SubagentInterruptAuthority =
 ## Durable enumeration
 
 `listChildren` reads the parent-owned catalog of all local children and parent-delivery external children. Caller-delivery external executions leave membership and result collection to their caller; local workflow children remain discoverable after completion. External entries carry `mode: 'external'` and cannot open a child Session or accept follow-ups. Catalog entries record membership at creation without execution status. `list_agents` exposes direct continuable children with `running` or `inactive` activity; see the [control tool](../../packages/subagent/tool-subagent-control/README.md#list_agents).
+
+<a id="delegation-annotations"></a>
+
+## Delegation annotations and turn outcomes
+
+The [timing projection](../../packages/subagent/subagent/src/projection-types.ts) exposes optional `lastTurnOutcome`: `completed`, `failed`, `cancelled`, `interrupted`, or `stopped`. An open turn or a child with no closed turn has no outcome. `lastTurnCompleted` remains a normal-completion boolean for existing readers; neither field establishes that a multi-turn task is finished. The Client combines these durable facts with live running state and pending user interactions rather than deriving terminal success from inactivity.
+
+The [Client's type-only `delegation.identity` Factory](../../packages/client/ui-subagent/src/types.ts) accepts branded `parentSessionId`, optional `childSessionId`, and optional `jobId` as lookup coordinates. An installed provider may annotate child and job rows with its own resolved identity; the generic UI neither parses labels nor supplies an expert source. No provider renders nothing, and missing provider metadata remains unknown. These annotations grant no continuation authority and do not establish formal [Team membership](agent-team.md).
 
 ## Results and backend handles
 

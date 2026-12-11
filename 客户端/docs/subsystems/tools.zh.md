@@ -179,6 +179,18 @@ interface ToolRestriction {
 }
 ```
 
+<a id="tool-availability"></a>
+
+## `ToolAvailability`：当前作用域准入
+
+`ToolRuntime.availability(scope?)` 从查询、模型展示和执行共用的内部 `view` 解析器返回当前时点的事实。传入实时 Agent 可检查其 preset 与祖先限制、作用域遮蔽、延迟激活和实际展示模式；省略 `scope` 读取的是全局视图，而非选中的 Session。声明与解析器位于 [`dsh-tools`](../../packages/core/tools/src/index.ts)。
+
+`visible` 列出已激活且获准的名称，不含保留的 `run_code` 传输工具。`discoverable` 仅在生成的发现执行器获准使用时列出获准但尚未激活的延迟名称，而非已经可调用的工具；`restricted` 列出被限制移除的已知名称，也包括存在延迟候选时被显式拒绝的发现执行器。这些集合区分作用域准入与文件安装、profile 启用、Loader fiber 状态。
+
+`direct` 与 `nested` 描述实际调用模式。在 `native` 下，`direct` 等于 `visible`，`nested` 为空，`runtimeDependencies.ptcRuntime` 为 `not-required`。在 `ptc` 下，可用且具有受支持 SDK 渲染器的运行时使 `direct` 仅含 `run_code`，`nested` 则包含已激活的 `visible` 名称。运行时为 `missing` 或 `unsupported-language` 时，两组可运行列表均为空，即使 `visible` 仍有注册项。
+
+可用性不保证调用成功：校验、执行策略、审批、守卫和取消仍然生效。Host 的 [Session 能力记录](boot.zh.md#session-capabilities)额外提供确切的实时 Session 及已组合的 preset，不从包清单或持久历史推测。
+
 ## 执行：可扩展的 waterfall（瀑布式事件）加单调策略
 
 `ctx.tools.execute()` 接受由调用方拥有且包含必需 readonly `signal` 的 `ToolExecutionInput`，将其解析后的 JSON 参数一次性物化为流水线拥有的 `ToolExecution`，然后让调用依次经过 `tools/pre-execute`（可重排的 allow/deny/ask waterfall）→ 已注册的单调 guard → `tools/execute`（环绕分派包装层）→ `projectContent` → `tools/post-execute`（检查/替换结果）→ 可选且由定义拥有的 `finalizeContent` → `tools/result`（不可变的权威结果）。只有 `tools/execute` 视图可以替换必需的 signal。最终产出为 `ToolExecutionResult`。

@@ -8,9 +8,11 @@ kind: "package-reference"
 
 ## 概述
 
-使用本包可通过标准 Slot 钩子公开 Session catalog、retain 信息与统一 UI 状态。它按 `SessionBinding` 物化钩子和 prop，而 `SessionProvider` 可以继承外围 binding 或绑定显式 `SessionReference`。它拥有进程本地的 pending-interaction 与完成提醒策略，但不拥有 Controller transport、历史或 reference。
+使用本包可通过标准 Slot 钩子公开 Session catalog、retain 信息与统一 UI 状态。它按 `SessionBinding` 物化钩子和 prop，而 `SessionProvider` 可以继承外围 binding 或绑定显式 `SessionReference`。它汇总本地待处理交互和 Controller 的阅读提醒。
 
-运行状态来自 Host 列表基线或状态事件。Subagent 目录行和已保留子会话的 fallback 行不会建立运行状态；主视图引用仍会确认完成提醒。
+运行状态来自 Host 列表基线或状态事件。普通 Session 的所有者 Client 使用 Host 共享的[阅读记录](../../api/session-controller/README.zh.md#session-reading)，并在重连过程中隐藏阅读提醒。子会话和 Host 未提供共享阅读基线的 Client 使用本地提醒，离开主视图时观察到运行停止便显示，打开时清除。
+
+`conversation.session.panel.section` 列表为会话信息章节提供当前 Session 的绑定。[Workspace UI](../ui-workspace/README.zh.md#session-information) 负责渲染章节及其标题。
 
 ## 目录
 

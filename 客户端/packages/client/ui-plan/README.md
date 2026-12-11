@@ -37,6 +37,8 @@ When a Turn ends, each submitted plan appears in its final artifact area, using 
 
 A review without a logged invocation also opens automatically. Its complete text lives only in the tab’s navigation memory, and the pending review card can reopen it. Reloading the page loses that text; an expired preview directs the user back to a pending review. Plans opened from an embedded child conversation use the visible sidebar while retaining the child’s address for document reads.
 
+Plan previews compose the [review-comment Factory](../ui-deliverables/README.md#review-comments) only for their originating Session and displayed invocation or temporary review address. Resource failures keep submission unavailable. Feedback is separate from the existing approval buttons.
+
 ### Failures
 
 Admission failures (`matched: false`, business errors, transport faults) surface as an inline error and the chip stays until the projection confirms the exit.

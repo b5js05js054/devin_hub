@@ -1,23 +1,36 @@
 /** Main-process ownership and fixed isolation policy for Sidebar webview guests. */
 import { randomUUID } from 'node:crypto'
-import { LocalTabDebugger, type LocalDebugReply } from '@deepseek-ai/dsh-browser-use'
+import { join } from 'node:path'
+import type { AgentBrowserOutcome, AgentBrowserOutput, AgentBrowserRequest, AgentBrowserStatus, LocalDebugReply } from '@deepseek-ai/dsh-browser-use'
+import { LocalTabDebugger } from '@deepseek-ai/dsh-browser-use'
+import { AgentTabController } from './agent-tab-controller.ts'
 import { app, ipcMain, session, type IpcMainInvokeEvent, type BrowserWindow, type Session, type WebContents } from 'electron'
-import type { DesktopBrowserLeaseId, DesktopBrowserOpenRequest, DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
+import type { DesktopBrowserLeaseId, DesktopBrowserOpenRequest, DesktopBrowserRequestId, DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { DESKTOP_IPC } from './ipc.ts'
 
+type SessionId = AgentBrowserRequest['sessionId']
+type AgentOperation = { readonly abort: AbortController; readonly running: Promise<AgentBrowserOutput> }
+
 interface GuestLease {
+  readonly id: DesktopBrowserLeaseId
   readonly owner: WebContents
   readonly partition: string
   attached: boolean
   guest?: WebContents
   debug?: LocalTabDebugger
   releaseInput?: () => void
+  agent?: { readonly sessionId: SessionId; state: 'active' | 'stopped'; generation: number; readonly operations: Map<DesktopBrowserRequestId, AgentOperation> }
+  agentController?: AgentTabController
+  readonly agentOutputDirectory: string
+  releasing?: Promise<void>
 }
 
 /** Owns workspace storage partitions independently from individual tab guests. */
 export class DesktopBrowserGuests {
   private readonly partitions = new Map<string, string>()
   private readonly leases = new Map<DesktopBrowserLeaseId, GuestLease>()
+  private readonly sessionLeases = new Map<SessionId, DesktopBrowserLeaseId>()
+  private readonly operationOwners = new WeakMap<WebContents, Map<DesktopBrowserRequestId, AgentOperation>>()
 
   /** @param hostUrl - current authenticated DSH Host, which guests cannot request. */
   constructor(private readonly hostUrl: () => string | undefined) {}
@@ -39,7 +52,7 @@ export class DesktopBrowserGuests {
       this.partitions.set(workspace, partition)
     }
     const lease = randomUUID() as DesktopBrowserLeaseId
-    this.leases.set(lease, { owner, partition, attached: false })
+    this.leases.set(lease, { id: lease, owner, partition, attached: false, agentOutputDirectory: join(app.getPath('temp'), 'dsh-browser-agent-' + lease) })
     return { lease, partition }
   }
 
@@ -54,9 +67,15 @@ export class DesktopBrowserGuests {
     const lease = this.leases.get(key)
     if (lease === undefined) return
     if (lease.owner !== owner) throw new Error('desktop browser: guest belongs to another window')
+    lease.releasing ??= this.releaseLease(lease)
+    await lease.releasing
+    this.leases.delete(key)
+  }
+
+  private async releaseLease(lease: GuestLease): Promise<void> {
+    await this.stopLease(lease)
     lease.debug?.dispose()
     lease.releaseInput?.()
-    this.leases.delete(key)
     const guest = lease.guest
     if (guest !== undefined && !guest.isDestroyed()) {
       const destroyed = new Promise<void>((resolve) => { guest.once('destroyed', resolve) })
@@ -69,11 +88,120 @@ export class DesktopBrowserGuests {
   async debug(owner: WebContents, id: unknown, request: unknown): Promise<LocalDebugReply> {
     const lease = typeof id === 'string' ? this.leases.get(id as DesktopBrowserLeaseId) : undefined
     if (!lease || lease.owner !== owner || !lease.debug) return { ok: false, reason: 'expired' }
+    if (lease.agent?.state === 'active') return { ok: false, reason: 'busy' }
     return lease.debug.run(request)
   }
 
+  /** Authorize a Session after a top-frame user gesture. */
+  async authorize(owner: WebContents, id: unknown, sessionId: SessionId): Promise<AgentBrowserStatus> {
+    const lease = this.leaseFor(owner, id)
+    const priorKey = this.sessionLeases.get(sessionId)
+    if (priorKey !== undefined && priorKey !== id) {
+      const prior = this.leases.get(priorKey)?.agent
+      if (prior?.sessionId === sessionId && prior.state === 'active') throw new Error('desktop browser: Agent Session already controls another guest')
+    }
+    if (lease.releasing !== undefined || lease.guest === undefined || lease.guest.isDestroyed() || lease.agentController === undefined) throw new Error('desktop browser: guest is unavailable')
+    if (lease.agentController.busy || (lease.agent?.operations.size ?? 0) > 0) throw new Error('desktop browser: LocalDebug or Agent debugger is busy')
+    if (lease.agent?.state === 'active' && lease.agent.sessionId !== sessionId) throw new Error('desktop browser: another Session controls this guest')
+    lease.agent = { sessionId, state: 'active', generation: (lease.agent?.generation ?? 0) + 1, operations: new Map() }
+    this.sessionLeases.set(sessionId, id as DesktopBrowserLeaseId)
+    this.publishAgentStatus(owner, id as DesktopBrowserLeaseId, lease.agent)
+    return this.statusOf(lease)
+  }
+
+  /** Stop an authorized Agent and await all work owned by its generation. */
+  async stop(owner: WebContents, id: unknown): Promise<AgentBrowserStatus> {
+    const lease = this.leaseFor(owner, id)
+    await this.stopLease(lease)
+    return this.statusOf(lease)
+  }
+
+  /** Execute one Session-scoped Agent batch; stopped bindings never fall back. */
+  async runAgent(owner: WebContents, sessionId: SessionId, requestId: DesktopBrowserRequestId, commands: readonly (readonly string[])[]): Promise<AgentBrowserOutcome> {
+    if (!/^[0-9a-f-]{36}$/iu.test(requestId)) throw new Error('desktop browser: invalid Agent request id')
+    const key = this.sessionLeases.get(sessionId)
+    if (key === undefined) return { kind: 'unbound' }
+    const lease = this.leases.get(key)
+    if (lease === undefined || lease.owner !== owner || lease.agent?.sessionId !== sessionId || lease.agent.state !== 'active' || lease.agentController === undefined) {
+      return { kind: 'handled', output: { results: [{ command: [...(commands[0] ?? [])], success: false, error: 'Agent control is stopped; ask the user to Allow this page again.' }], skipped: Math.max(0, commands.length - 1), files: [] } }
+    }
+    const agent = lease.agent
+    const generation = agent.generation
+    const abort = new AbortController()
+    const byId = this.operationOwners.get(owner) ?? new Map()
+    this.operationOwners.set(owner, byId)
+    if (byId.has(requestId)) throw new Error('desktop browser: duplicate Agent request id')
+    const run = lease.agentController.run(commands, abort.signal).catch((error: unknown): AgentBrowserOutput => ({
+      results: [{ command: [...(commands[0] ?? [])], success: false, error: error instanceof Error ? error.message : 'The browser command failed.' }],
+      skipped: Math.max(0, commands.length - 1), files: [],
+    }))
+    const operation: AgentOperation = { abort, running: run }
+    const running = run.then((output): AgentBrowserOutcome => {
+      if (agent.generation !== generation || agent.state !== 'active' || abort.signal.aborted) return { kind: 'handled', output: { results: [{ command: [...(commands[0] ?? [])], success: false, error: 'Agent control stopped before this command completed.' }], skipped: Math.max(0, commands.length - 1), files: [] } }
+      return { kind: 'handled', output }
+    })
+    agent.operations.set(requestId, operation)
+    byId.set(requestId, operation)
+    try { return await running }
+    finally {
+      agent.operations.delete(requestId)
+      byId.delete(requestId)
+      if (byId.size === 0) this.operationOwners.delete(owner)
+    }
+  }
+
+  /** Abort one owner-window operation and wait until its page commands settle. */
+  async cancelAgent(owner: WebContents, requestId: unknown): Promise<void> {
+    if (typeof requestId !== 'string') throw new Error('desktop browser: invalid Agent request id')
+    const operation = this.operationOwners.get(owner)?.get(requestId as DesktopBrowserRequestId)
+    if (operation === undefined) return
+    operation.abort.abort(new Error('Agent browser request cancelled'))
+    await operation.running
+  }
+
+  /** Read the current grant state for one guest owned by the caller. */
+  agentStatus(owner: WebContents, id: unknown): AgentBrowserStatus | undefined {
+    const lease = this.leaseFor(owner, id)
+    return lease.agent === undefined ? undefined : this.statusOf(lease)
+  }
+
   /** @param assertSender - primary application window and top-frame authorization check. */
+  private leaseFor(owner: WebContents, id: unknown): GuestLease {
+    const lease = typeof id === 'string' ? this.leases.get(id as DesktopBrowserLeaseId) : undefined
+    if (lease === undefined || lease.owner !== owner) throw new Error('desktop browser: guest belongs to another window')
+    return lease
+  }
+
+  private async stopLease(lease: GuestLease): Promise<void> {
+    const agent = lease.agent
+    if (agent === undefined) return
+    agent.state = 'stopped'
+    agent.generation += 1
+    for (const operation of agent.operations.values()) operation.abort.abort(new Error('Agent control stopped by user'))
+    this.publishAgentStatus(lease.owner, lease.id, agent)
+    await Promise.all([...agent.operations.values()].map(operation => operation.running))
+    agent.operations.clear()
+  }
+
+  private statusOf(lease: GuestLease): AgentBrowserStatus {
+    if (lease.agent === undefined) throw new Error('desktop browser: guest has no Agent binding')
+    return { lease: lease.id, sessionId: lease.agent.sessionId, state: lease.agent.state }
+  }
+
+  private publishAgentStatus(owner: WebContents, lease: DesktopBrowserLeaseId, agent: NonNullable<GuestLease['agent']>): void {
+    if (!owner.isDestroyed()) owner.send(DESKTOP_IPC.browserAgentStatus, { lease, sessionId: agent.sessionId, state: agent.state } satisfies AgentBrowserStatus)
+  }
+
   bindDebugIpc(assertSender: (event: IpcMainInvokeEvent) => void): void {
+    ipcMain.handle(DESKTOP_IPC.browserAgentAuthorize, (event, lease: unknown, sessionId: unknown) => { assertSender(event); return this.authorize(event.sender, lease, sessionId as SessionId) })
+    ipcMain.handle(DESKTOP_IPC.browserAgentStop, (event, lease: unknown) => { assertSender(event); return this.stop(event.sender, lease) })
+    ipcMain.handle(DESKTOP_IPC.browserAgentStatus, (event, lease: unknown) => { assertSender(event); return this.agentStatus(event.sender, lease) })
+    ipcMain.handle(DESKTOP_IPC.browserAgentCancel, (event, requestId: unknown) => { assertSender(event); return this.cancelAgent(event.sender, requestId) })
+    ipcMain.handle(DESKTOP_IPC.browserAgentRun, (event, sessionId: unknown, requestId: unknown, commands: unknown) => {
+      assertSender(event)
+      if (typeof sessionId !== 'string' || typeof requestId !== 'string' || !Array.isArray(commands) || !commands.every(row => Array.isArray(row) && row.every(part => typeof part === 'string'))) throw new Error('desktop browser: invalid Agent request')
+      return this.runAgent(event.sender, sessionId as SessionId, requestId as DesktopBrowserRequestId, commands as string[][])
+    })
     ipcMain.handle(DESKTOP_IPC.browserDebug, (event, lease: unknown, request: unknown) => {
       assertSender(event)
       return this.debug(event.sender, lease, request)
@@ -123,9 +251,13 @@ export class DesktopBrowserGuests {
         }
         lease.guest = guest
         lease.debug = new LocalTabDebugger(guest, value => this.allowedNavigation(value))
+        lease.agentController = new AgentTabController(guest, lease.agentOutputDirectory, value => this.allowedNavigation(value))
         attachedLease = id
         lease.releaseInput = attachInput(guest, id)
-        guest.once('destroyed', () => { lease.debug?.dispose(); lease.releaseInput?.(); this.leases.delete(id) })
+        const revoke = (): void => { void this.stopLease(lease).catch((error: unknown) => { console.error('Desktop browser stop failed', error) }) }
+        guest.on('before-input-event', revoke)
+        guest.on('before-mouse-event', (_event, mouse) => { if (mouse.type !== 'mouseMove' && mouse.type !== 'mouseEnter' && mouse.type !== 'mouseLeave') revoke() })
+        guest.once('destroyed', () => { revoke(); lease.debug?.dispose(); lease.releaseInput?.() })
       })
       guest.setWindowOpenHandler(({ url, postBody }) => {
         const lease = attachedLease === undefined ? undefined : this.leases.get(attachedLease)
@@ -137,7 +269,12 @@ export class DesktopBrowserGuests {
         return { action: 'deny' }
       })
       guest.on('will-frame-navigate', (event) => {
-        if (event.isMainFrame && !this.allowedNavigation(event.url)) event.preventDefault()
+        if (!event.isMainFrame) return
+        if (!this.allowedNavigation(event.url)) event.preventDefault()
+        const lease = attachedLease === undefined ? undefined : this.leases.get(attachedLease)
+        if (lease?.agent?.state === 'active' && lease.agent.operations.size === 0) {
+          void this.stopLease(lease).catch((error: unknown) => { console.error('Desktop browser stop failed', error) })
+        }
       })
       guest.on('will-redirect', (event, url, _inPlace, mainFrame) => {
         if (mainFrame && !this.allowedNavigation(url)) event.preventDefault()

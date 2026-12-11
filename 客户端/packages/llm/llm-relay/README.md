@@ -40,7 +40,7 @@ Set `relayURL` to the relay server origin; a trailing `/v1` is accepted. Activat
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-The route wraps `PiAiAdapter`. The license token is supplied as the per-request key and the listing is cached in memory.
+The route wraps `PiAiAdapter`. The license token is supplied as the per-request key and the listing is cached in memory. Model names use the trimmed backend `label`, then `name`; absent names or names equal to the ID retain the adapter fallback. Billing appears only in the separate `badge`: `Free` for free models or ratio zero, otherwise `×N` for a known positive ratio. A missing category does not make a paid model free; request IDs and reasoning settings remain unchanged.
 
 When TypeScript `run_code` is the sole declared tool, a complete relayed `write` call containing `file_path` and `content` is recorded and executed as one `run_code` call with the same ID. The program passes the strings and any `sandbox_permissions` and `justification` fields to `tools.write`, then prints the resulting path. The nested write uses the session’s ordinary file permissions and overwrite checks. Incomplete arguments keep the original call.
 

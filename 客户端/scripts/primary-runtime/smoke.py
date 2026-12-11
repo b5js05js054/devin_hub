@@ -9,47 +9,73 @@ import re
 import subprocess
 import sys
 import tempfile
-
-import numpy
-# NumPy testing helpers require this native extension even without upstream test directories.
-import numpy._core._multiarray_tests
-import pandas
-from docx import Document
-from docx.shared import Inches as DocxInches
-from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font
-from PIL import Image
-from pptx import Presentation
-from pptx.chart.data import CategoryChartData
-from pptx.enum.chart import XL_CHART_TYPE
-from pptx.util import Inches
+import time
 
 
-def check_interpreters():
+def run_interpreter_check(label, command, deadline):
+    """Run one required check against the shared monotonic deadline."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RuntimeError(f"primary runtime smoke: budget exhausted before {label}")
+    print(f"primary runtime smoke: {label} (remaining {remaining:.0f}s)", flush=True)
+    try:
+        subprocess.run(command, check=True, timeout=remaining)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(
+            f"primary runtime smoke: {label} exceeded the check budget; "
+            "inspect the child output or increase DSH_PRIMARY_RUNTIME_SMOKE_TIMEOUT_MS"
+        ) from error
+
+
+def check_interpreters(deadline=None):
     """Exercise command aliases, child execution and a pip-enabled virtual environment."""
+    if deadline is None:
+        deadline = time.monotonic() + 600
     executable = Path(sys.executable)
     names = [executable.name] if sys.platform == "win32" else ["python", "python3", f"python{sys.version_info.major}.{sys.version_info.minor}"]
     for name in names:
         interpreter = executable.with_name(name)
-        subprocess.run([
+        run_interpreter_check(f"interpreter alias {name}", [
             str(interpreter), "-I", "-B", "-c",
             "import subprocess, sys; from pathlib import Path; "
             "assert Path(sys.executable) == Path(sys.argv[1]); "
-            "subprocess.run([sys.executable, '-I', '-B', '-c', 'import ssl, sqlite3, ctypes'], check=True, timeout=30)",
-            str(interpreter),
-        ], check=True, timeout=60)
+            "subprocess.run([sys.executable, '-I', '-B', '-c', 'import ssl, sqlite3, ctypes'], check=True, timeout=float(sys.argv[2]))",
+            str(interpreter), str(max(0.001, deadline - time.monotonic())),
+        ], deadline)
     with tempfile.TemporaryDirectory(prefix="dsh python venv ") as directory:
         environment = Path(directory) / "environment"
-        subprocess.run([str(executable.with_name(names[0])), "-I", "-B", "-m", "venv", str(environment)], check=True, timeout=60)
+        run_interpreter_check("create pip-enabled virtual environment", [
+            str(executable.with_name(names[0])), "-I", "-B", "-m", "venv", str(environment)
+        ], deadline)
         python = environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-        subprocess.run([str(python), "-I", "-B", "-c", "import sys; assert sys.prefix != sys.base_prefix"], check=True, timeout=30)
-        subprocess.run([str(python), "-I", "-B", "-m", "pip", "check"], check=True, timeout=30)
+        run_interpreter_check("virtual environment isolation", [
+            str(python), "-I", "-B", "-c", "import sys; assert sys.prefix != sys.base_prefix"
+        ], deadline)
+        run_interpreter_check("virtual environment pip check", [str(python), "-I", "-B", "-m", "pip", "check"], deadline)
 
 
 def main():
     """Check installed versions and read back editable Office documents."""
+    timeout_ms = int(sys.argv[3]) if len(sys.argv) > 3 else 600_000
+    if not 1 <= timeout_ms <= 3_600_000:
+        raise ValueError("primary runtime smoke timeout must be from 1 to 3600000 milliseconds")
+    deadline = time.monotonic() + timeout_ms / 1000
     assert sys.version_info[:3] == tuple(map(int, sys.argv[2].split("."))), sys.version
-    check_interpreters()
+    check_interpreters(deadline)
+    print("primary runtime smoke: Office imports and document round trips", flush=True)
+    import numpy
+    # NumPy testing helpers require this native extension even without upstream test directories.
+    import numpy._core._multiarray_tests
+    import pandas
+    from docx import Document
+    from docx.shared import Inches as DocxInches
+    from openpyxl import Workbook, load_workbook
+    from openpyxl.styles import Font
+    from PIL import Image
+    from pptx import Presentation
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.util import Inches
     versions = json.loads(sys.argv[1])
     # Only pip belongs to the interpreter baseline; all other distributions must be declared.
     # Each target's native release-host smoke must confirm this baseline.

@@ -75,6 +75,31 @@ extern "C" __declspec(dllexport) DWORD __cdecl UninstallRemoveEmptyParents(LPCWS
     return uninstall_data::RemoveEmptyParents(path, stop);
 }
 
+// Wait only for the process that launched this installer. A newer process can reuse a departed parent's PID.
+extern "C" __declspec(dllexport) DWORD __cdecl InstallerWaitForSender(LPCWSTR requestedPid, DWORD timeout) {
+    InstallerHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+    if (snapshot.value == INVALID_HANDLE_VALUE) return WAIT_FAILED;
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    const DWORD installerPid = GetCurrentProcessId();
+    if (!Process32FirstW(snapshot.value, &entry)) return WAIT_FAILED;
+    while (entry.th32ProcessID != installerPid) {
+        if (!Process32NextW(snapshot.value, &entry)) return WAIT_FAILED;
+    }
+    snapshot.Close();
+    WCHAR parentPid[11]; // Decimal DWORD and terminator.
+    _ultow_s(entry.th32ParentProcessID, parentPid, ARRAYSIZE(parentPid), 10);
+    if (!entry.th32ParentProcessID || wcscmp(parentPid, requestedPid) != 0) return WAIT_OBJECT_0;
+
+    InstallerHandle sender(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ParentProcessID));
+    if (!sender.value) return GetLastError() == ERROR_INVALID_PARAMETER ? WAIT_OBJECT_0 : WAIT_FAILED;
+    FILETIME senderCreated, installerCreated, exited, kernel, user;
+    if (!GetProcessTimes(sender.value, &senderCreated, &exited, &kernel, &user) ||
+        !GetProcessTimes(GetCurrentProcess(), &installerCreated, &exited, &kernel, &user)) return WAIT_FAILED;
+    if (CompareFileTime(&senderCreated, &installerCreated) > 0) return WAIT_OBJECT_0;
+    return WaitForSingleObject(sender.value, timeout);
+}
+
 // Match the affected executable, not another user's or directory's same-named application.
 // Returns 0 while running, 1 when absent, and -1 if the process list cannot be read.
 extern "C" __declspec(dllexport) int __cdecl InstallerFindProcess(LPCWSTR executable) {

@@ -1,10 +1,12 @@
 /** Download, verify, and launch the client package the card-auth backend publishes. */
 
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { createWriteStream } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
@@ -52,7 +54,7 @@ export function parseRelayUpdateLookup(value: unknown): RelayUpdateLookup {
 /**
  * Compare dotted numeric versions of up to four parts.
  * @param candidate - published version.
- * @param installed - running version; a prerelease suffix is ignored.
+ * @param installed - running version; a prerelease precedes its matching stable release.
  * @returns whether the candidate is strictly newer.
  */
 export function isNewerRelease(candidate: string, installed: string): boolean {
@@ -62,7 +64,7 @@ export function isNewerRelease(candidate: string, installed: string): boolean {
     const [x, y] = [a[i] ?? 0, b[i] ?? 0]
     if (x !== y) return x > y
   }
-  return false
+  return installed.split('+', 1)[0]!.includes('-')
 }
 
 /**
@@ -96,4 +98,17 @@ export async function downloadRelayUpdate(
   await pipeline(body, createWriteStream(file, { mode: 0o600 }), ...signal === undefined ? [] : [{ signal }])
   if (update.sha256 !== '' && hash.digest('hex') !== update.sha256) throw new Error('desktop update: package checksum mismatch')
   return file
+}
+
+/**
+ * Launch the Windows installer in its download directory. It waits for this Desktop process before replacing files.
+ * @param file - Downloaded Windows installer path.
+ * @returns once Windows creates the process, or rejects if the installer cannot start.
+ */
+export async function launchWindowsRelayInstaller(file: string): Promise<void> {
+  const installer = spawn(file, ['--updated', `--wait-for-pid=${process.pid}`], {
+    cwd: dirname(file), detached: true, stdio: 'ignore',
+  })
+  await once(installer, 'spawn')
+  installer.unref()
 }

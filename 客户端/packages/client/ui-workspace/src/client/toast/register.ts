@@ -34,6 +34,12 @@ export function registerToasts(
       }),
     }, ToastEntry<PropsRuntime<'workspace.toast', 'sessionIdCopyFailed'>>)
     yield ctx.slots.register({
+      name: 'workspace.toast', key: 'markReadingFailed', locale: 'workspace',
+      inject: (): ToastDisplayInjected<'markReadingFailed'> => ({
+        display: (_notice, t) => ({ text: t('toast.markReadingFailed'), tone: 'warning' }),
+      }),
+    }, ToastEntry<PropsRuntime<'workspace.toast', 'markReadingFailed'>>)
+    yield ctx.slots.register({
       name: 'workspace.toast', key: 'pinFailed', locale: 'workspace',
       inject: (): ToastDisplayInjected<'pinFailed'> => ({
         display: (_notice, t) => ({ text: t('toast.pinFailed'), tone: 'warning' }),

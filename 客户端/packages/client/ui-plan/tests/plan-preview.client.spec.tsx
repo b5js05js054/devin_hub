@@ -285,7 +285,7 @@ describe('plan entry points and document', () => {
     const address = reviewPreviewAddress(target.session.sessionId, 'window:question:1')
     expect(isReviewPreviewAddress(address)).toBe(true)
     expect(isReviewPreviewAddress(planAddress(target))).toBe(false)
-    const props = { t, useResource: () => ({ status: 'none' }),
+    const props = { t, sessionId: target.session.sessionId, renderFactorySlot: () => null, useResource: () => ({ status: 'none' }),
       useTabInfo: () => ({ tab: { title: 'Plan', navigation: { address, params: { planReview: { title: plan.title, markdown } } } } }),
     }
     const view = render(<PlanPreview {...props as unknown as Parameters<typeof PlanPreview>[0]} />)
@@ -308,7 +308,7 @@ describe('plan entry points and document', () => {
   })
   it('shows restored Markdown and its heading as the tab title', () => {
     const props = {
-      t, useTabInfo: () => ({ tab: { title: 'Plan', navigation: { address: planAddress(target) } } }),
+      t, sessionId: target.session.sessionId, renderFactorySlot: () => null, useTabInfo: () => ({ tab: { title: 'Plan', navigation: { address: planAddress(target) } } }),
       useResource: () => ({ status: 'live', value: plan }),
     }
     render(<PlanPreview {...props as unknown as Parameters<typeof PlanPreview>[0]} />)
@@ -317,6 +317,21 @@ describe('plan entry points and document', () => {
     cleanup()
     render(<PlanTitle {...props as unknown as Parameters<typeof PlanTitle>[0]} />)
     expect(screen.getByText(plan.title)).toBeTruthy()
+  })
+  it('addresses feedback to the plan source and blocks a mismatched invocation', () => {
+    const renderFactorySlot = vi.fn<Parameters<typeof PlanPreview>[0]['renderFactorySlot']>(() => null)
+    const props = {
+      t, sessionId: target.session.sessionId, renderFactorySlot,
+      useTabInfo: () => ({ tab: { navigation: { address: planAddress(target) } } }),
+      useResource: () => ({ status: 'live', value: plan }),
+    } as Parameters<typeof PlanPreview>[0]
+    const view = render(<PlanPreview {...props} />)
+    expect(renderFactorySlot).toHaveBeenLastCalledWith('conversation.review.feedback', { artifact: {
+      kind: 'plan', sessionId: 'session / 中文', address: 'dsh-resource://plan/session%20%2F%20%E4%B8%AD%E6%96%87/call%3A1', callId: 'call:1', title: 'Keep this plan',
+    }, unavailable: false })
+    renderFactorySlot.mockClear()
+    view.rerender(<PlanPreview {...props} useResource={(() => ({ status: 'live', value: { ...plan, callId: 'other' }, failure: undefined })) as typeof props.useResource} />)
+    expect(renderFactorySlot.mock.calls.at(-1)?.[1]).toMatchObject({ unavailable: true })
   })
   it('keeps a tab label while history loads', () => {
     const props = { useTabInfo: () => ({ tab: { title: 'Plan', navigation: { address: planAddress(target) } } }), useResource: () => ({ status: 'loading' }) }

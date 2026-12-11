@@ -51,6 +51,8 @@ export interface SubagentTimingProjection {
    * normally; absent while a turn is open or before one closes.
    */
   lastTurnCompleted?: boolean
+  /** Latest settled turn state; absent while active or before the first closed turn. */
+  lastTurnOutcome?: 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'stopped'
 }
 
 /**

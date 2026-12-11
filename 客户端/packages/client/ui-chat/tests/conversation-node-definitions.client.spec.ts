@@ -2443,6 +2443,77 @@ describe('built-in conversation node Definitions', () => {
     expect((node(current, 'tool-call')?.data as ToolChatData).root).not.toHaveProperty('kind')
   })
 
+  it('projects an in-flight retry through the owning Step closure while retaining the final reply', () => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'llm/retry', {
+        retryId: 'retry-answer', turn: 1, step: 1, provider: 'fake', mode: 'normal',
+        policyKey: 'fake-normal', retry: 1, maxRetries: 2, delayMs: 1_200,
+        failure: { code: 'TRANSPORT', message: 'connection reset' },
+      }),
+      at(4, 'llm/retry-started', { retryId: 'retry-answer', turn: 1, step: 1, retry: 1 }),
+    ])
+    expect(node(snapshot(value), 'model-retry')?.data).toMatchObject({
+      current: { retryState: 'started' }, inFlight: true,
+    })
+
+    value.append(at(5, 'assistant/message', {
+      turn: 1, step: 1, message: assistantMessage('retry-answer', 'The recovered answer'),
+    }, { surfaceOp: 'append' }))
+    value.append(at(6, 'step/end', { turn: 1, step: 1 }))
+    value.append(at(7, 'turn/end', { turn: 1, reason: { kind: 'completed' } }))
+    value.flush()
+
+    const current = snapshot(value)
+    expect(node(current, 'model-retry')?.data).toMatchObject({ inFlight: false, failed: false })
+    expect(node(current, 'assistant-step')?.data).toMatchObject({
+      status: 'settled', blocks: [{ kind: 'text', text: 'The recovered answer' }],
+    })
+  })
+
+  it('uses the latest retry location when one chain spans two Turns', () => {
+    const retry = at(3, 'llm/retry', {
+      retryId: 'retry-across-turns', turn: 1, step: 1, provider: 'fake', mode: 'normal',
+      policyKey: 'fake-normal', retry: 1, maxRetries: 2, delayMs: 10,
+      failure: { code: 'TRANSPORT', message: 'first' },
+    })
+    const second = at(9, 'llm/retry', {
+      retryId: 'retry-across-turns', turn: 2, step: 1, provider: 'fake', mode: 'normal',
+      policyKey: 'fake-normal', retry: 2, maxRetries: 2, delayMs: 20,
+      failure: { code: 'TRANSPORT', message: 'second' },
+    })
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      retry,
+      at(4, 'llm/retry-started', { retryId: 'retry-across-turns', turn: 1, step: 1, retry: 1 }),
+      at(5, 'step/end', { turn: 1, step: 1 }),
+      at(6, 'turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'TRANSPORT', message: 'first failed' } } }),
+      at(7, 'turn/start', { turn: 2 }),
+      at(8, 'step/start', { turn: 2, step: 1 }),
+      second,
+    ])
+    expect(node(snapshot(value), 'model-retry')?.data).toMatchObject({
+      current: { turn: 2, retryState: 'scheduled' },
+    })
+
+    value.append(at(10, 'llm/retry-started', { retryId: 'retry-across-turns', turn: 2, step: 1, retry: 2 }))
+    value.flush()
+    expect(node(snapshot(value), 'model-retry')?.data).toMatchObject({ inFlight: true, failed: false })
+
+    value.append(at(11, 'step/end', { turn: 2, step: 1 }))
+    value.append(at(12, 'turn/end', {
+      turn: 2, reason: { kind: 'error', error: { code: 'TRANSPORT', message: 'last failed' } },
+    }))
+    value.flush()
+
+    const current = snapshot(value)
+    expect(node(current, 'model-retry')?.data).toMatchObject({ inFlight: false, failed: true })
+    expect(current.nodes.values().filter(candidate => candidate.kind === 'turn-error').map(candidate => candidate.data))
+      .toContainEqual(expect.objectContaining({ turn: 2, message: 'last failed' }))
+  })
+
   it('assembles retry chains and keeps manual and automatic compaction ownership separate', () => {
     const retry = assembler([
       at(1, 'turn/start', { turn: 1 }),

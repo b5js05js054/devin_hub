@@ -171,9 +171,12 @@ const processBoundTests = [
   'packages/workflow/workflow-ptc/tests/workflow-ptc.spec.ts',
 ]
 
-// JavaScript plugins import their Desktop host peer outside the TS paths resolver.
+// JavaScript plugins import their Desktop host peers outside the TS paths resolver.
 const testAliases = [
+  { find: /^@deepseek-ai\/cordis$/, replacement: fileURLToPath(new URL('./vendor/cordis/src/index.ts', import.meta.url)) },
   { find: /^@deepseek-ai\/dsh-tools$/, replacement: fileURLToPath(new URL('./packages/core/tools/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/dsh-typert-protocol$/, replacement: fileURLToPath(new URL('./packages/typert/protocol/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/dsh-storage-domain$/, replacement: fileURLToPath(new URL('./packages/storage/storage-domain/src/index.ts', import.meta.url)) },
   // Claude Code's test modules are served by the mods bridge's source fixtures.
   { find: 'claude-code/testing', replacement: fileURLToPath(new URL('./packages/experimental/claude-code-mods/tests/support/claude-code-testing.ts', import.meta.url)) },
   { find: 'claude-code', replacement: fileURLToPath(new URL('./packages/experimental/claude-code-mods/tests/support/claude-code.ts', import.meta.url)) },

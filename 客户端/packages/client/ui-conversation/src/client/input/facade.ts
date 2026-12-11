@@ -142,6 +142,8 @@ export class SessionInputShell implements SessionInput {
   readonly state: SnapshotStore<InputState>
   /** Latest surfaced notice (null after clear); the bar renders errors as banners and information inline. */
   readonly notices: SnapshotStore<InputNotice | null> = createSnapshotStore<InputNotice | null>(null)
+  /** The in-flight or accepted continuation of one failed turn. */
+  readonly continuation = createSnapshotStore<{ readonly seq: SessionSeq; readonly pending: boolean } | undefined>(undefined)
   /** The shell-owned editor (text + chip truth); the composer binds its contenteditable to it. */
   get editor(): LexicalEditor {
     return this.draftEditor.editor
@@ -343,6 +345,20 @@ export class SessionInputShell implements SessionInput {
     return this.draftEditor.replaceText({ start: end, end }, text)
   }
 
+  /**
+   * Append an editable Markdown blockquote after all current draft content.
+   * @param text - text selected from an Assistant reply.
+   * @returns whether the plain draft accepted the quote.
+   */
+  appendQuote(text: string): boolean {
+    if (this.snapshot.phase !== 'plain' || text.trim() === '') return false
+    const quote = text.replace(/\r\n?/gu, '\n').split('\n').map(line => `> ${line}`).join('\n')
+    const separator = this.snapshot.draft === '' ? '' : '\n\n'
+    if (!this.appendText(`${separator}${quote}\n\n`)) return false
+    this.focus()
+    return true
+  }
+
   /** Append ordered attachment ids unless an admission transaction is locked. */
   addAttachments(ids: readonly DraftAttachmentId[]): boolean {
     if (this.snapshot.phase === 'adjudicating' || this.snapshot.phase === 'submitting') return false
@@ -467,6 +483,29 @@ export class SessionInputShell implements SessionInput {
     if (phase === 'adjudicating' || phase === 'submitting') {
       this.deps.popup?.()?.dismiss()
       this.deps.inputTriggers?.()?.track(this.projection.detectText, 0, { tier: 'frozen' }, this.rev)
+    }
+  }
+
+  /**
+   * Prompt without changing the editable draft or generating a local message echo.
+   * @param seq - Host-published failure sequence for this Session.
+   * @param prompt - sends the guarded empty prompt and reports whether the Host accepted it.
+   */
+  async continueGeneration(seq: SessionSeq, prompt: () => Promise<boolean>): Promise<void> {
+    const input = this.snapshot
+    const previous = this.continuation.getSnapshot()
+    if (this.draftInitializationBlocked() || input.phase !== 'plain'
+      || input.draft.trim() !== '' || input.attachmentIds.length > 0
+      || previous?.pending || previous?.seq === seq) return
+
+    this.continuation.set({ seq, pending: true })
+    let accepted = false
+    try {
+      accepted = await prompt()
+    } catch (error: unknown) {
+      if (!this.disposed) this.notify('error', error instanceof Error ? error.message : String(error))
+    } finally {
+      if (!this.disposed) this.continuation.set(accepted ? { seq, pending: false } : undefined)
     }
   }
 

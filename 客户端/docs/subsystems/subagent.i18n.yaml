@@ -9,8 +9,8 @@
   en: e43f1ad2b41bfc1b
   zh: f936721d9fdddb40
 /subagents/task-classification-and-model-policy:
-  en: 300f5e28e2cefda5
-  zh: eb9b8c88146536d2
+  en: c1c81bfd97482531
+  zh: 748d55acc01fc1ed
 /subagents/local-children-and-activations:
   en: 6f87231d18d82916
   zh: 9f064b23058f8766
@@ -18,8 +18,11 @@
   en: 03ae77e1d52b3534
   zh: 936cc5551ffb8cfb
 /subagents/durable-enumeration:
-  en: 30c3607a969696ce
-  zh: e6359cdf22b1e235
+  en: 87fd3e4906b9d10d
+  zh: 3b1230f361e18674
+/subagents/delegation-annotations-and-turn-outcomes:
+  en: c56fd63b89b9c842
+  zh: 25d6c70d7147d78c
 /subagents/results-and-backend-handles:
   en: 90daab2151094aaf
   zh: 415a2faba4fc69d0

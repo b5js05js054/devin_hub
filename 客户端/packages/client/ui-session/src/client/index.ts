@@ -62,7 +62,7 @@ export interface SessionStatus {
   readonly running: boolean | undefined
   /** Highest-precedence domain request currently awaiting user interaction. */
   readonly pendingInteraction: SessionPendingInteraction | undefined
-  /** Whether an observed stop outside the main view still needs acknowledgement. */
+  /** Shared owner reminder, or an observed local stop where shared reading is unavailable. */
   readonly completionUnread: boolean
 }
 
@@ -150,6 +150,11 @@ class PendingInteractionDomain<T extends SessionPendingInteractionBase> {
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface SlotMap {
+    /** Independently contributed information about the bound Session. */
+    'conversation.session.panel.section': { kind: 'list'; scope: 'session' }
+  }
+
   interface SlotScopeTargetMap {
     session: SessionReference
   }
@@ -326,6 +331,7 @@ export class UiSession extends Service {
     ctx.effect(() => {
       const disposeList = sessions.list.subscribe(() => { this.publishMain() })
       const disposeStatus = sessions.list.subscribe(() => { this.reconcileStatus() })
+      const disposeReading = sessions.reading?.state.subscribe(() => { this.publishStatus() })
       const disposeRemoteStatus = ctx.remote.$on('api-session/status', (sessionId, running) => {
         this.observeRunning(sessionId, running)
       })
@@ -335,6 +341,7 @@ export class UiSession extends Service {
         this.active = false
         disposeList()
         disposeStatus()
+        disposeReading?.()
         disposeRemoteStatus()
         this.disposeMainRetain()
         const records = [...this.bindings.values]
@@ -525,18 +532,25 @@ export class UiSession extends Service {
   }
 
   private publishStatus(): void {
+    const { byId } = this.sessions.list.getSnapshot()
+    const reading = this.sessions.reading?.state.getSnapshot()
     const ids = new Set<SessionId>([
-      ...(Object.keys(this.sessions.list.getSnapshot().byId) as SessionId[]),
+      ...(Object.keys(byId) as SessionId[]),
       ...this.running.keys(),
       ...this.pendingSnapshot.keys(),
       ...this.completionUnread,
+      ...(reading?.records.keys() ?? []),
     ])
     const next = new Map<SessionId, SessionStatus>()
     for (const id of ids) {
+      const record = reading?.records.get(id)
+      const completionUnread = reading !== undefined && reading.phase !== 'unavailable' && byId[id]?.origin !== 'subagent'
+        ? record !== undefined && (record.manualUnread || record.completedSeq !== record.readSeq)
+        : this.completionUnread.has(id)
       next.set(id, {
         running: this.running.get(id),
         pendingInteraction: this.pendingSnapshot.get(id),
-        completionUnread: this.completionUnread.has(id),
+        completionUnread,
       })
     }
     if (sameSessionStatus(this.statusSnapshot, next)) return

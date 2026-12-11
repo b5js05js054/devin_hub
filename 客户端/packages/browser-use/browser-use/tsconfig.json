@@ -8,6 +8,10 @@
     "src"
   ],
   "references": [
+    { "path": "../../core/session" },
+    { "path": "../../core/agent" },
+    { "path": "../../core/scope" },
+    { "path": "../../util/values" },
     {
       "path": "../../../vendor/cosmokit"
     },

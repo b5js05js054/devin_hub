@@ -35,6 +35,8 @@ The service has no configuration. Provider plugins inject `browserUse` and call 
 
 Desktop also constructs one `LocalTabDebugger` per leased sidebar guest. It requires a matching document URL, a user ownership confirmation and a loopback HTTP(S) origin. Each command rechecks the grant and guest. Main-frame navigation, debugger loss and release invalidate the grant. See the [sidebar controls](../../client/ui-sidebar-browser/README.md#use-this-package).
 
+The `browser/request` waterfall carries Session ownership and local cancellation separately from serializable bridge requests; only an unbound response delegates. The Desktop application owns its private same-page executor and guest lifecycle; see [Desktop authorization](../../../apps/desktop/README.md#installation-ownership).
+
 Providers stop admitting tool calls, close their resources, and await owned work before releasing the registration. `ctx.browserUse.providerName` reports the registered name until release.
 
 -----

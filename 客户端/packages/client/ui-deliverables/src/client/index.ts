@@ -25,6 +25,11 @@ import { PresentedOpenController } from './present-open.ts'
 import { PresentRow } from './PresentRow.tsx'
 import { DeliverablesTail, type DeliverablesInjected } from './Deliverables.tsx'
 import { ReviewTab, type ReviewInjected } from './ReviewTab.tsx'
+import { ReviewFeedback } from './ReviewFeedback.tsx'
+import { createFeedbackStore } from './feedback-store.ts'
+import { sendReviewFeedback, type ReviewArtifact } from './review-feedback.ts'
+
+export type { ReviewArtifact } from './review-feedback.ts'
 import { CHANGES_REVIEW_ID, changesReviewDefinition } from './review-definition.ts'
 import { createReviewStore } from './review-store.ts'
 import { en, NS, zh, type DeliverablesKey } from './locales.ts'
@@ -40,7 +45,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 /** Required services for the tail-slot and tab-type registrations and their dictionaries. */
-export const inject = ['slots', 'locale', 'uiConversation', 'remote', 'remote.session', 'sidebarRightTabs', 'sidebarRight', 'configForms']
+export const inject = ['slots', 'locale', 'uiConversation', 'remote', 'remote.session', 'sessions', 'sidebarRightTabs', 'sidebarRight', 'configForms']
 
 /**
  * Client plugin body: register the dictionaries, the turn-tail entry, and the comparison tab type.
@@ -58,6 +63,18 @@ export function apply(ctx: ClientContext): void {
   })
   ctx.uiConversation.events.register(deliverablesDefinition)
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-deliverables: dictionaries')
+  const t = ctx.locale.bind(NS)
+  const feedbackStore = createFeedbackStore()
+  const sendFeedback = async (artifact: ReviewArtifact, comment: string, location: string): Promise<void> => {
+    const text = location.trim() === '' ? comment : comment + t('feedback.locationText', { location: location.trim() })
+    const binding = ctx.sessions.binding(artifact.sessionId)
+    if (binding === undefined) throw new Error('review feedback target Session is unavailable')
+    await sendReviewFeedback(binding.session, artifact, text, t)
+  }
+  ctx.effect(() => ctx.slots.registerFactory({
+    name: 'conversation.review.feedback', scope: 'session', store: feedbackStore, locale: NS,
+    inject: (): { sendFeedback: typeof sendFeedback } => ({ sendFeedback }),
+  }, ReviewFeedback), 'ui-deliverables: review feedback Factory')
   ctx.slots.inject(
     'conversation.chat.turnTail',
     () => ctx.slots.register({
@@ -90,7 +107,6 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register(
     { name: 'tool.call.toolview', key: 'present', locale: NS }, PresentRow,
   ))
-  const t = ctx.locale.bind(NS)
   ctx.effect(() => ctx.sidebarRightTabs.register(changesReviewDefinition(t)), 'ui-deliverables: changes-review type')
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     {

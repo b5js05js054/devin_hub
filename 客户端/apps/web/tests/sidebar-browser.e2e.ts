@@ -103,6 +103,9 @@ describe.skipIf(MODE === 'record')('web e2e: Sidebar Browser', () => {
 
     await input.fill('file:///work/index.html')
     await input.press('Enter')
+    const agentState = await column.getByText('Agent has not been allowed to control this page', { exact: true }).innerText()
+    expect(await column.getByRole('button', { name: 'Allow Agent to control this page' }).count()).toBe(0)
+    expect(await column.getByRole('button', { name: 'Stop Agent control' }).count()).toBe(0)
     const blocked = await column.getByRole('alert').innerText()
     expect(blocked).toBe('Only HTTP and HTTPS addresses are supported; use Document Preview for local files.')
     expect(tripwire.pageErrors).toEqual([])
@@ -113,6 +116,7 @@ describe.skipIf(MODE === 'record')('web e2e: Sidebar Browser', () => {
       '- HTTPS sandbox: allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox',
       '- Permissions Policy: browser defaults',
       '- Sandbox toggle: per-tab and temporary',
+      `- Agent control: ${agentState}`,
       '- Unknown navigation: marker shown; Back, Forward, and external-open disabled',
       '- HTTPS history: one -> two -> one -> two',
       '- Loopback HTTP: loaded under the default sandbox',

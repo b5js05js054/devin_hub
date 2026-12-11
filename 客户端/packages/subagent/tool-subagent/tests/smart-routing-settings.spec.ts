@@ -8,14 +8,16 @@ const lightweightModel = { provider: 'test', model: 'light' }
 const smartRouting = { enabled: true, primaryModel, lightweightModel }
 
 describe('smart subagent routing settings', () => {
-  it('returns both configured model roles in the Host preference', async () => {
+  it.each([undefined, 'session', primaryModel] as const)('normalizes configured primary %j to session inheritance', async (configuredPrimary) => {
     const ctx = new Context()
     try {
       await ctx.plugin(SubagentModelSelectionConfig, {
-        enabled: true, allowedModels: [primaryModel, lightweightModel], smartRouting,
+        enabled: true, allowedModels: [lightweightModel],
+        smartRouting: { enabled: true, lightweightModel, ...configuredPrimary === undefined ? {} : { primaryModel: configuredPrimary } },
       })
       expect(ctx.subagentModelSelection.current()).toEqual({
-        enabled: true, allowedModels: [primaryModel, lightweightModel], smartRouting,
+        enabled: true, allowedModels: [lightweightModel],
+        smartRouting: { enabled: true, primaryModel: 'session', lightweightModel },
       })
     } finally {
       await ctx.fiber.dispose()

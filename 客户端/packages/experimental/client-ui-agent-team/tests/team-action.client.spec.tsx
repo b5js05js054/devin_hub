@@ -15,6 +15,8 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { TeamAction, type TeamActionInjected, type TeamActionProps } from '../src/client/TeamAction.tsx'
+import { TeamJobs } from '../src/client/TeamJobs.tsx'
+import type { JobView } from '@deepseek-ai/dsh-api-job-controller/client'
 import { en, zh } from '../src/client/locales.ts'
 
 afterEach(() => {
@@ -100,6 +102,7 @@ function bench(options: {
     useSessions,
     useSessionStatus: bindSnapshotSelector(statuses),
     renderSlot: () => null,
+    renderFactorySlot: () => null,
     ...injected,
     t: makeTranslate(zh, commonZh),
   } as TeamActionProps
@@ -126,6 +129,17 @@ function setProjection(sessions: ReturnType<typeof bench>['sessions'], sessionId
 }
 
 describe('TeamAction', () => {
+  it('offers identity for owned Team job rows without changing job statuses', () => {
+    const identity = vi.fn((_name: string, _input: object) => <span>Provider identity</span>)
+    const jobs: JobView[] = ['running', 'completed'].map((status, index) => ({ id: `job-${index}` as JobView['id'],
+      owner: SESSION, label: 'expert:fake', kind: 'expert', status: status as JobView['status'], startedAt: 1, output: { total: 0, earliest: 0 } }))
+    render(<TeamJobs {...bench().props} useJobs={select => select({ rows: { [SESSION]: jobs }, observed: {} })}
+      watchRows={() => () => {}} renderFactorySlot={identity} />)
+    expect(screen.getAllByText('Provider identity')).toHaveLength(2)
+    expect(identity).toHaveBeenCalledWith('delegation.identity', { parentSessionId: SESSION, jobId: 'job-0' })
+    expect(identity).toHaveBeenCalledWith('delegation.identity', { parentSessionId: SESSION, jobId: 'job-1' })
+  })
+
   it('renders the Lead projection and applies later projection frames without any user action', async () => {
     const b = bench()
     render(<TeamAction {...b.props} />)
@@ -578,6 +592,19 @@ describe('ordinary subagents of the Lead', () => {
       },
     }
   }
+
+  it('annotates only actual local children without promoting expert-like labels into members', () => {
+    const b = bench({ projections: leadProjection() })
+    const identity = vi.fn((_name: string, _input: object) => <span>Provider identity</span>)
+    render(<TeamAction {...b.props} renderFactorySlot={identity} />)
+    openPanel()
+    expect(screen.getByRole('heading', { name: '成员2' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '子智能体2' })).toBeTruthy()
+    expect(screen.getByText('Provider identity')).toBeTruthy()
+    expect(identity).toHaveBeenCalledWith('delegation.identity', { parentSessionId: SESSION, childSessionId: EXPERT })
+    expect(identity).not.toHaveBeenCalledWith('delegation.identity', { parentSessionId: SESSION, childSessionId: EXTERNAL })
+    expect(b.sessions.getSnapshot().projectionsBySession[SESSION]?.values.agentTeam?.members).toEqual([lead, worker])
+  })
 
   it('lists children outside the roster under their own heading and opens each by its own mode', () => {
     const b = bench({ projections: leadProjection() })

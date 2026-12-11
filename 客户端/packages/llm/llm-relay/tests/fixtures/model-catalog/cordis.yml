@@ -1,0 +1,10 @@
+- id: llm
+  name: '@deepseek-ai/dsh-llm'
+- id: relay-license
+  name: 'test:relay-license'
+- id: llm-relay
+  name: '@deepseek-ai/dsh-llm-relay'
+  config:
+    relayURL: 'RELAY_URL'
+    displayName: BaiLan
+    modelsPollMs: 0

@@ -56,7 +56,7 @@ describe('image registration', () => {
         return () => { dictionaries.delete(name) }
       },
     } as never)
-    const fiber = ctx.plugin({ apply })
+    const fiber = ctx.plugin({ apply: (scope: Context) => { apply(scope, vi.fn()) } })
     dispose = async () => { await fiber.dispose() }
     await fiber.await()
     for (const extension of IMAGE_EXTENSIONS) {

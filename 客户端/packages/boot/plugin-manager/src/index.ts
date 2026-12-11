@@ -6,10 +6,14 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { Context } from '@deepseek-ai/cordis'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type {} from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/dsh-tools'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import z from '@deepseek-ai/schemastery'
-import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
+import { TypertRemoteService, Remote, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { pluginEntryId, readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
 import {
   readPluginMeta, readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries,
@@ -32,7 +36,7 @@ import { checkGithubConnection } from './github-connection.ts'
 import type {
   BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ManagementError, PackageResult, PluginChange,
   PluginEntryId, PluginInfo, PluginInspectProblem, PluginInstallCancellation, PluginInstallProgress, PluginInstallRequestId,
-  PluginRegistries, PluginSpecInspection, Registry,
+  PluginRegistries, PluginSpecInspection, Registry, PluginSessionCapabilities,
 } from './types.ts'
 export type * from './types.ts'
 export { classifyInstallFailure, type InstallFailureFacts } from './install-failure.ts'
@@ -283,6 +287,32 @@ export class PluginManager extends TypertRemoteService {
       await setProfileVersionExemption(this.profile.dir, packageVersion, runtimeVersion, enabled, acceptRisk === true)
       Object.assign(result, await this.reload())
     }), { stage: 'enable', target: packageVersion, enabled }, 'bundle')
+  }
+
+  /**
+   * Read the current tool resolver view for one live Session. Session identity is
+   * resource-bound by the generated Remote layer; an absent live Agent is not
+   * reconstructed from durable history.
+   * @param sessionId - authenticated Session resource identity.
+   * @param signal - cancellation supplied by the Remote invocation.
+   * @returns current live Agent capability admission, or an explicit unavailable error.
+   */
+  @Remote({ resources: { session: (sessionId: SessionId) => sessionId } })
+  sessionCapabilities(sessionId: SessionId, signal: AbortSignal): PluginSessionCapabilities {
+    signal.throwIfAborted()
+    const agent = this.ctx.get('agents')?.get(sessionId)
+    if (agent === undefined) {
+      throw new RemoteError('plugin-manager/capabilities-unavailable', `Live Session Agent is unavailable: ${sessionId}`, { sessionId, reason: 'agent-unavailable' })
+    }
+    const tools = this.ctx.get('tools')
+    if (tools === undefined) {
+      throw new RemoteError('plugin-manager/capabilities-unavailable', 'Tool registry is unavailable', { sessionId, reason: 'tools-unavailable' })
+    }
+    const registry = this.ctx.get('agentPresets')
+    const presetId = registry?.composedPreset(agent.ctx)
+    const preset: PluginSessionCapabilities['preset'] = registry === undefined
+      ? { status: 'unavailable' } : presetId === undefined ? { status: 'none' } : { status: 'selected', id: presetId }
+    return { sessionId, live: true, preset, ...tools.availability(agent) }
   }
 
   /** Read current plugins, including why a row cannot be changed through the profile patch.

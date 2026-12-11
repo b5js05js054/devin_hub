@@ -1,0 +1,21 @@
+.panel {
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  padding: 16px;
+  box-sizing: border-box;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.panel header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.panel h2, .panel h3, .panel p { margin: 0; }
+.panel h2 { font-size: 15px; font-weight: 500; margin-right: auto; }
+.panel h3 { font-size: 13px; font-weight: 500; }
+.facts { display: grid; gap: 6px; }
+.facts > div { display: flex; flex-wrap: wrap; gap: 12px; }
+.facts dt, .hint { color: var(--dsw-alias-label-tertiary); }
+.facts dd { margin: 0; }
+.groups { display: flex; flex-wrap: wrap; gap: 20px; margin: 12px 0; }
+.groups section { min-width: 140px; flex: 1; }
+.groups ul { padding-left: 18px; margin: 4px 0; }

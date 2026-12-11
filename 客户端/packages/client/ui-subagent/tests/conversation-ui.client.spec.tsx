@@ -8,6 +8,7 @@ import type {
 import type { SubagentAddress, SubagentCatalogEntry } from '@deepseek-ai/dsh-subagent/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+import { PendingQuestion } from '../../ui-user-questions/src/client/contract/slots.ts'
 import {
   SubagentCatalogAction, SubagentHeaderLineage,
   type SubagentCatalogActionProps, type SubagentHeaderLineageProps,
@@ -113,6 +114,7 @@ function props(
   }
   return {
     ...standard,
+    renderFactorySlot: () => null,
     sessionId: PARENT,
     useSessions,
     useSessionStatus: <T,>(select: (snapshot: SessionStatusSnapshot) => T): T => select(statuses),
@@ -160,6 +162,57 @@ function HeaderCatalog(props: SubagentHeaderLineageProps) {
 }
 
 describe('SubagentHeaderLineage', () => {
+  it('offers identity beside exact local live and historical children and the current child header', () => {
+    const input = props(catalog({ entries: [
+      { id: CHILD, mode: 'continuable', label: 'expert:misleading', activity: 'running' },
+      { id: GRANDCHILD, mode: 'one-shot', activity: 'inactive' },
+      { id: 'external' as SessionId, mode: 'external', activity: 'inactive' },
+    ] }))
+    const identity = vi.fn((_name: string, _input: object) => <span>Provider identity</span>)
+    const view = render(<SubagentCatalogAction {...input} renderFactorySlot={identity} />)
+    fireEvent.click(screen.getByRole('button', { name: /子智能体/ }))
+    expect(screen.getAllByText('Provider identity')).toHaveLength(2)
+    expect(identity.mock.calls).toEqual([
+      ['delegation.identity', { parentSessionId: PARENT, childSessionId: CHILD }],
+      ['delegation.identity', { parentSessionId: PARENT, childSessionId: GRANDCHILD }],
+    ])
+    view.unmount()
+    identity.mockClear()
+    render(<SubagentHeaderLineage {...props(undefined, {}, undefined, { parentSessionId: PARENT, childSessionId: CHILD, mode: 'one-shot' })}
+      lineageSessionId={CHILD} renderFactorySlot={identity} />)
+    expect(identity).toHaveBeenCalledWith('delegation.identity', { parentSessionId: PARENT, childSessionId: CHILD })
+  })
+
+  it('shows a running child waiting for user input without claiming completion', () => {
+    const input = props(catalog({ entries: [{ id: CHILD, mode: 'continuable', label: 'worker', activity: 'running' }] }))
+    const statuses: SessionStatusSnapshot = new Map([[CHILD, {
+      running: true, completionUnread: false,
+      pendingInteraction: new PendingQuestion(CHILD, [{ id: 'q1', question: 'Choose the next action' }]),
+    }]])
+    render(<HeaderCatalog {...input} useSessionStatus={select => select(statuses)} />)
+    fireEvent.click(screen.getByRole('button', { name: /1 个子智能体/ }))
+    expect(screen.getByRole('treeitem', { name: /等待用户/ })).toBeTruthy()
+    expect(screen.queryByRole('treeitem', { name: /已完成/ })).toBeNull()
+  })
+
+  it.each([['failed', '失败'], ['cancelled', '已取消'], ['interrupted', '已中断'], ['stopped', '已停止']] as const)(
+    'shows the latest %s turn outcome from current control projections', (outcome, label) => {
+      const input = props(catalog({ entries: [{ id: CHILD, mode: 'continuable', label: 'worker', activity: 'inactive' }] }))
+      const initial = input.useSessions(state => state)
+      const state: SessionListState = { ...initial, projectionsBySession: {
+        ...initial.projectionsBySession,
+        [CHILD]: { state: 'ready', error: null, values: {
+          subagentTiming: { settledMs: 100, lastTurnCompleted: false, lastTurnOutcome: outcome },
+        } },
+      } }
+      render(<HeaderCatalog {...input} useSessions={select => select(state)} />)
+      fireEvent.click(screen.getByRole('button', { name: /1 个子智能体/ }))
+      const row = screen.getByRole('treeitem')
+      expect(row.textContent).toContain(label)
+      expect(row.textContent).not.toContain('已完成')
+    },
+  )
+
   it('shows current catalog-only child status before Host list discovery', () => {
     const input = props(catalog({ entries: [{ id: CHILD, mode: 'continuable', label: 'worker', activity: 'inactive' }] }))
     const initial = input.useSessions(state => state)

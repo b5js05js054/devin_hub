@@ -29,11 +29,15 @@ kind: "package-reference"
 
 本包注册 `dsh-resource://subagentchat/session/<child>?parent=<parent>&mode=<mode>` 资源与 builtin Sidebar tab 类型。资源直接根据地址保留 child 的 `SessionReference`，不刷新 parent 目录，并在 tab 记录关闭时释放 reference。tab 通过 `sidebar.chat.conversation` 渲染共享 `conversation.content` Factory，把局部 View 固定为 Chat，并省略主 Conversation 的 Header 与宽度控制。
 
+**会话信息**展示所选 Session 的子智能体树。行条目与页头目录使用相同的子会话地址、身份注释和右侧栏操作。
+
 ### 浏览目录
 
 悬停触发器 150ms 后打开目录；指针离开触发器和目录后，经过 120ms 关闭。点击后代数量触发器会固定目录，直到点击外部，或在触发器或树内按 Escape 关闭。点击面包屑标题会导航至对应会话。
 
-行显示 mode、活动状态与由日志支撑的可选 title；running 使用共享 ongoing loading，最近一个已结束轮次正常完成的 inactive child 使用共享 success 绿点，其他 inactive child 使用共享 idle 灰点。每行都为状态图标预留相同的 14px 列宽，并将较小的圆点居中，使 title 与 loading 状态对齐。紧凑的页头触发器会垂直居中活动图标与数量，并保留 4px 水平间距。尾随列在上行显示提供方的持久化 token 用量总计，在下行显示活跃轮次耗时。键盘导航：ArrowRight/ArrowLeft 展开和折叠分支；ArrowUp/ArrowDown、Home、End 与 Escape 用于导航或关闭树。没有 label 的 one-shot 行回退到其会话 id。只有一行自身的目录加载为空后，它才是已知叶子。
+行显示 mode、活动状态与由日志支撑的可选 title。待用户响应的交互优先于运行状态和最近已结束轮次结果。其他情况下，运行中使用共享 ongoing loading；未运行的子级根据 `subagentTiming` 显示已完成、失败、已取消、已中断或已停止，缺少结果时保持未运行。每行都为状态图标预留相同的 14px 列宽，并将较小的圆点居中，使 title 与 loading 状态对齐。紧凑的页头触发器会垂直居中活动图标与数量，并保留 4px 水平间距。尾随列在上行显示提供方的持久化 token 用量总计，在下行显示活跃轮次耗时。键盘导航：ArrowRight/ArrowLeft 展开和折叠分支；ArrowUp/ArrowDown、Home、End 与 Escape 用于导航或关闭树。没有 label 的 one-shot 行回退到其会话 id。只有一行自身的目录加载为空后，它才是已知叶子。
+
+本地 child 行（包括一次性历史）和当前 child 页头使用确切的 parent、child Session id 调用可选的 `delegation.identity` Factory。其纯类型声明通过 `@deepseek-ai/dsh-client-ui-subagent/types` 提供；本包不注册默认身份提供方。没有贡献时，这些位置不显示内容。提供方负责身份加载、失败、未知记录和来源元数据；创建 label、title 与预设都不能确立专家身份或正式 Team 成员资格。
 
 ### 续接对话
 
@@ -63,7 +67,7 @@ kind: "package-reference"
 
 ### 耗时、完成状态与 token
 
-每个可见目录层在包含运行中 child 时独立推进时钟；折叠该层或关闭菜单会释放时钟。token 用量总计为四个互不重叠的 `tokenUsage` 桶之和。`subagentTiming` 投影会累加已结束轮次的耗时，并记录最近一个已结束轮次是否以 `completed` 结束；新轮次开始时会清除该完成状态，直到自身的 `turn/end` 到达。耗时仅在运行中 child 存在未结束轮次时每秒递增一次，并在 child 变为 inactive 后冻结；被中断的未结束轮次以其同一切面的 `active.through` 为上界，绝不使用更新的会话元数据。
+每个可见目录层在包含运行中 child 时独立推进时钟；折叠该层或关闭菜单会释放时钟。token 用量总计为四个互不重叠的 `tokenUsage` 桶之和。`subagentTiming` 投影累加已结束轮次的耗时，并分类最近一次 `turn/end`：`completed` → 已完成，`error` → 失败，`aborted` → 已取消，`interrupted` 或 `forked` → 已中断，其他原因 → 已停止。新轮次开始时清除旧结果，直到自身的 `turn/end` 到达；未运行或轮次未结束均不表示成功。耗时仅在运行中 child 存在未结束轮次时每秒递增一次，并在 child 变为 inactive 后冻结；被中断的未结束轮次以其同一切面的 `active.through` 为上界，绝不使用更新的会话元数据。
 
 ### 编辑器选举
 
@@ -114,7 +118,8 @@ one-shot child 始终选用只读编辑器。可继续 child 仅在其确切 par
 
 这些限制定义目录能显示什么、`@` 引用意味着什么；它们是当前包约束。
 
-- **非完成的 inactive 结果仍合并显示**：目录能区分最近一次正常完成与其他 inactive 状态，但不区分失败、取消、拒绝、token 耗尽或尚无已结束轮次的 child；UI 不公开 Activation 身份，停止能力仅限编辑器上针对运行中可继续 child 的当前轮次 Stop。
+- **停止原因仍合并显示**：token 耗尽、轮次被阻止及其他非成功原因共用“已停止”；缺少已结束轮次证据时保持未运行。这些是最近轮次的结果，不证明多轮任务已经完成。UI 不公开 Activation 身份；Stop 仍仅针对运行中的可继续子级的当前轮次。
+- **不推断专家身份**：label、title 或 `expert:` 文本均不建立专家来源或正式 Team 成员 id。只有已安装的 `delegation.identity` 提供方才能为目录添加注释；缺少提供方时不会回退到任何猜测的身份。
 - **`@` 引用仍是显示标题文本**：重复或改名后的 label 会有歧义，因此它们刻意不获得继续执行语义。
 
 <a id="dev-note"></a>

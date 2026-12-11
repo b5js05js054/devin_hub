@@ -14,7 +14,7 @@ export type SubagentSettingsLocaleKey =
   | 'subagentCapacityHelpLabel' | 'subagentCapacityHelp'
   | 'subagentDepthInvalid'
   | 'subagentCapacityInvalid'
-  | 'subagentModelSelectionTitle'
+  | 'subagentModelSelectionTitle' | 'subagentModelSelectionAdvanced'
   | 'subagentModelSelectionToggle' | 'subagentModelSelectionChoose' | 'subagentModelSelectionAllowed'
   | 'subagentModelSelectionLoading' | 'subagentModelSelectionLoadFailed' | 'subagentModelSelectionRetry'
   | 'subagentModelSelectionPartial' | 'subagentModelSelectionUnavailable'
@@ -22,7 +22,8 @@ export type SubagentSettingsLocaleKey =
   | 'subagentModelSelectionRequired' | 'subagentModelSelectionConflict' | 'subagentModelSelectionOff'
   | 'subagentSmartRoutingToggle' | 'subagentSmartRoutingHint' | 'subagentSmartRoutingInactive'
   | 'subagentSmartRoutingPrimary' | 'subagentSmartRoutingLightweight'
-  | 'subagentSmartRoutingChoose' | 'subagentSmartRoutingRequired'
+  | 'subagentSmartRoutingChoose' | 'subagentSmartRoutingRequired' | 'subagentSmartRoutingUnavailable'
+  | 'subagentSmartRoutingSession' | 'subagentSmartRoutingAuthorize' | 'subagentSmartRoutingEffort'
 
 /** English copy. */
 export const en: Record<SubagentSettingsLocaleKey, string> = {
@@ -48,6 +49,7 @@ export const en: Record<SubagentSettingsLocaleKey, string> = {
   subagentDepthInvalid: 'Enter a whole number of 0 or more.',
   subagentCapacityInvalid: 'Enter a whole number of 1 or more.',
   subagentModelSelectionTitle: 'Model selection',
+  subagentModelSelectionAdvanced: 'Advanced: manual model selection',
   subagentModelSelectionToggle: 'Allow agents to choose models for Subagents',
   subagentModelSelectionChoose: 'When enabled, agents can choose a provider, model, and reasoning effort for each Subagent from the authorized models below. Applies only to new sessions.',
   subagentModelSelectionAllowed: 'Models agents may choose',
@@ -62,12 +64,16 @@ export const en: Record<SubagentSettingsLocaleKey, string> = {
   subagentModelSelectionConflict: 'Settings changed elsewhere. Discard your draft and try again.',
   subagentModelSelectionOff: 'Subagents use configured defaults or inherit the parent agent\'s model. Saved model choices are retained.',
   subagentSmartRoutingToggle: 'Choose Subagent models automatically',
-  subagentSmartRoutingHint: 'Use the primary model for code, execution, and planning, and the lightweight model for simple judgment, selection, and extraction. Applies to local fresh Subagents, fresh teammates, experts, and workflows in new sessions; forks and external backends keep their existing model behavior.',
-  subagentSmartRoutingInactive: 'Turn on model authorization above to apply this policy. Smart model choices are retained.',
+  subagentSmartRoutingHint: 'Use the current main session model for code, execution, and planning, and the lightweight model for simple judgment, selection, and extraction. Applies to local fresh Subagents, fresh teammates, experts, and workflows in new sessions; forks and external backends keep their existing model behavior.',
+  subagentSmartRoutingInactive: 'Smart routing is paused because model authorization is off in Advanced settings. Enable authorization or turn smart routing off and on to resume. The lightweight model is retained.',
   subagentSmartRoutingPrimary: 'Primary model',
   subagentSmartRoutingLightweight: 'Lightweight model',
-  subagentSmartRoutingChoose: 'Choose an authorized model',
-  subagentSmartRoutingRequired: 'Choose an available model from the authorized models above.',
+  subagentSmartRoutingSession: 'Follow the current main session model',
+  subagentSmartRoutingChoose: 'Choose a lightweight model',
+  subagentSmartRoutingAuthorize: 'Selecting a lightweight model also authorizes that exact provider/model route for Subagents when saved.',
+  subagentSmartRoutingEffort: 'Reasoning effort is selected automatically for each task.',
+  subagentSmartRoutingRequired: 'Choose a lightweight model before saving.',
+  subagentSmartRoutingUnavailable: 'The lightweight model is unavailable or no longer authorized. Choose an available model before saving.',
 }
 
 /** Simplified Chinese copy. */
@@ -94,6 +100,7 @@ export const zh: Record<SubagentSettingsLocaleKey, string> = {
   subagentDepthInvalid: '请输入不小于 0 的整数。',
   subagentCapacityInvalid: '请输入不小于 1 的整数。',
   subagentModelSelectionTitle: '模型选择',
+  subagentModelSelectionAdvanced: '高级：手动选择模型',
   subagentModelSelectionToggle: '允许 Agent 为子智能体选择模型',
   subagentModelSelectionChoose: '开启后，Agent 可以从下方授权模型中，为每个子智能体选择提供方、模型和推理强度。仅影响新会话。',
   subagentModelSelectionAllowed: 'Agent 可选择的模型',
@@ -108,12 +115,16 @@ export const zh: Record<SubagentSettingsLocaleKey, string> = {
   subagentModelSelectionConflict: '设置已在其他位置更新。请放弃修改后重试。',
   subagentModelSelectionOff: '关闭后，子智能体使用配置的默认模型或继承父 Agent 的模型；已选模型会保留。',
   subagentSmartRoutingToggle: '智能选择子智能体模型',
-  subagentSmartRoutingHint: '代码、执行和规划使用主力模型，简单判断、筛选和信息提取使用轻量模型。仅影响新会话中的本地独立子智能体、全新队友、专家和工作流；Fork 和外部后端保持原模型行为',
-  subagentSmartRoutingInactive: '开启上方的模型授权后，此策略才会生效；智能模型配置会保留',
+  subagentSmartRoutingHint: '代码、执行和规划跟随当前主会话模型，简单判断、筛选和信息提取使用轻量模型。仅影响新会话中的本地独立子智能体、全新队友、专家和工作流；Fork 和外部后端保持原模型行为。',
+  subagentSmartRoutingInactive: '智能模式已暂停：高级设置中的模型授权已关闭。开启授权或关闭后重新开启智能模式即可恢复；轻量模型会保留。',
   subagentSmartRoutingPrimary: '主力模型',
   subagentSmartRoutingLightweight: '轻量模型',
-  subagentSmartRoutingChoose: '选择已授权的模型',
-  subagentSmartRoutingRequired: '请从上方授权模型中选择当前可用的模型',
+  subagentSmartRoutingSession: '跟随当前主会话模型',
+  subagentSmartRoutingChoose: '选择轻量模型',
+  subagentSmartRoutingAuthorize: '选择轻量模型并保存时，也会授权子智能体使用该提供方和模型。',
+  subagentSmartRoutingEffort: '思考强度根据任务自动选择。',
+  subagentSmartRoutingRequired: '保存前请选择轻量模型。',
+  subagentSmartRoutingUnavailable: '轻量模型当前不可用或已取消授权，保存前请重新选择可用模型。',
 }
 
 /**

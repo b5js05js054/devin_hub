@@ -141,7 +141,7 @@ declare module '@deepseek-ai/cordis' {
 
   interface Events {
     /**
-     * Resolve child execution options before any child resources are acquired.
+     * Enter local child-option resolution before directory resolution; await both before acquiring child resources.
      * @param spec - Authorized activation, including its parent and task.
      * @param provider - Exact backend that will prepare the child.
      * @param next - Remaining resolvers, initially returning captured inherited local options or caller-owned external options.

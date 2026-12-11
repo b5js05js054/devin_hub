@@ -3,8 +3,8 @@
  *
  * 宿主装载契约（对照 dsh-client-modules 校验与 MichengAI/dsh-agency-agents 先例）：
  *   - CJS 包裹：banner `window.__ModuleLoader__.load({ id, factory: (require) => {`，
- *     footer `return module.exports; } });`；externals 限平台冻结模块表（此处 require react，
- *     以及仅供浮层 portal 用、取不到即降级的 react-dom）。
+ *     footer `return module.exports; } });`; platform externals: react,
+ *     @deepseek-ai/dsh-client-ui-primitives, and optional react-dom for portals.
  *   - 入口导出 `inject`（宿主客户端服务名数组）与 `apply(ctx) => disposer`。
  *   - 面板注册：`ctx.slots.inject('settings.section', () => ctx.slots.register({name,id,order,label,locale,icon}, render))`。
  *   - 输入框芯片：`ctx.slots.inject('conversation.input.left', () => ctx.slots.register({name,id,order,locale,inject}, render))`
@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
 		var module = { exports: {} };
 		var exports = module.exports;
 
-		//#region 外部模块（平台冻结表内：react）
+		//#region Platform externals (React and shared UI primitives)
 		var reactModule = require("react");
 		var React = reactModule != null && typeof reactModule.createElement === "function"
 			? reactModule
@@ -460,7 +460,43 @@ window.__ModuleLoader__.load({
 			sourceMethod("snapshot", [boardSession, jsonParameter("board", "string", boardId)],
 				vObject({ board: boardId, revision: vInt(0), total: vInt(0), tasks: vArray(boardRow) }), "expertBoards"),
 		];
-		var TYPERT_REMOTE = { package: PLUGIN_ID, descriptors: EXPERT_SOURCES_DESCRIPTORS.concat(IMPORT_DESCRIPTORS, BOARD_DESCRIPTORS) };
+		/** Identity records are Host-resolved metadata, never a source-catalog lookup. */
+		function identityText(value) {
+			if (typeof value !== "string" || value.length === 0) throw new TypeError("expected nonempty identity text");
+			return value;
+		}
+		var identityIdSchema = { parse: identityText };
+		var identityEntrySchema = { parse(value) {
+			var required = ["parentId", "childId", "source", "file", "name", "title"];
+			var optional = ["layer", "path", "callId", "rootCallId", "jobId"];
+			if (value === null || typeof value !== "object" || Array.isArray(value)) throw new TypeError("expected identity entry");
+			if (Object.keys(value).some(key => !required.includes(key) && !optional.includes(key))) throw new TypeError("unexpected identity field");
+			var out = {};
+			for (var key of required) {
+				if (key === "name" || key === "title") {
+					if (value[key] !== null && typeof value[key] !== "string") throw new TypeError("expected nullable identity text");
+					out[key] = value[key];
+				} else out[key] = identityText(value[key]);
+			}
+			for (var key of optional) if (value[key] !== undefined) out[key] = identityText(value[key]);
+			if (out.parentId === out.childId) throw new TypeError("identity child must differ from parent");
+			return out;
+		} };
+		var identitySnapshotSchema = { parse(value) {
+			if (value === null || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => key !== "entries")) throw new TypeError("expected identity snapshot");
+			return { entries: vArray(identityEntrySchema).parse(value.entries) };
+		} };
+		function identityMethod(method, parameter, schema, stream) {
+			var descriptor = sourceMethod(method, [jsonParameter(parameter, "@deepseek-ai/dsh-session/types#SessionId", identityIdSchema)], schema, "expertIdentity");
+			descriptor.result = strictCodec("bailan-expert-orchestrator#ExpertIdentity" + (stream ? "Snapshot" : "Entry|null"), schema);
+			descriptor.result.decode = value => schema.parse(value);
+			descriptor.cancellation = { parameter: "signal" };
+			if (stream) descriptor.mode = "stream";
+			return descriptor;
+		}
+		var IDENTITY_DESCRIPTORS = [identityMethod("watch", "parentSessionId", identitySnapshotSchema, true),
+			identityMethod("read", "childSessionId", vNullable(identityEntrySchema), false)];
+		var TYPERT_REMOTE = { package: PLUGIN_ID, descriptors: EXPERT_SOURCES_DESCRIPTORS.concat(IMPORT_DESCRIPTORS, BOARD_DESCRIPTORS, IDENTITY_DESCRIPTORS) };
 		//#endregion
 
 		//#region 双语词条（zh 为 key 集真相源，en 逐 key 对齐；占位符用平台 {word} 形式）
@@ -945,15 +981,16 @@ window.__ModuleLoader__.load({
 
 		//#region 面板样式（一次注入，随插件卸载移除；类名前缀 eso-）
 		var CSS = [
+			".bailan-delegation-identity{display:inline-flex;flex-wrap:wrap;gap:2px 8px;min-width:0;max-width:100%;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1.4;overflow-wrap:anywhere;white-space:normal}.bailan-delegation-expert{min-width:0;max-width:100%}",
 			".eso-board select{display:block;max-width:100%;margin-block:6px}.eso-board ul{padding-inline-start:1.25em;overflow-wrap:anywhere}",
 			".eso-import{display:grid;gap:8px;justify-items:start}.eso-import input,.eso-section select{max-width:100%}.eso-import-review{max-width:100%;overflow-wrap:anywhere}.eso-import-review pre{max-height:16rem;overflow:auto;white-space:pre-wrap}.eso-import-review dd{margin-inline-start:1em}",
 			".eso-config-claim{display:grid;gap:6px;margin-block-end:22px}",
 			".eso-config-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:14px;font-weight:500}",
 			".eso-config-hint{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}",
-			".eso-panel{display:flex;flex-direction:column;gap:16px;font-size:14px;line-height:1.5}",
+			".eso-panel{box-sizing:border-box;width:100%;max-width:100%;min-width:0;display:flex;flex-direction:column;gap:16px;font-size:14px;line-height:1.5;overflow-wrap:anywhere}",
 			".eso-title{font-size:16px;font-weight:600;margin:0}",
 			".eso-desc{opacity:.72;margin:4px 0 0}",
-			".eso-toolbar{display:flex;align-items:center;gap:8px}",
+			".eso-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}",
 			".eso-spacer{flex:1}",
 			".eso-error{border:1px solid #e5484d;background:rgba(229,72,77,.08);color:#e5484d;border-radius:8px;padding:8px 12px}",
 			".eso-alert[role=alert]{white-space:pre-wrap}",
@@ -963,15 +1000,15 @@ window.__ModuleLoader__.load({
 			".eso-conflicts ul{margin:4px 0 0;padding-left:18px}",
 			".eso-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}",
 			".eso-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border:1px solid rgba(128,128,128,.25);border-radius:8px;padding:10px 12px}",
-			".eso-row-main{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;min-width:260px;flex:2}",
+			".eso-row-main{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;min-width:0;flex:2 1 260px}",
 			".eso-name{font-weight:600}",
 			".eso-badge{font-size:11px;border:1px solid rgba(128,128,128,.4);border-radius:999px;padding:0 8px;opacity:.8}",
 			".eso-link{color:inherit;text-decoration:underline;text-underline-offset:2px;opacity:.85}",
 			".eso-meta{opacity:.72;font-size:12px}",
-			".eso-status{font-size:12px;min-width:140px;flex:1}",
+			".eso-status{font-size:12px;min-width:0;flex:1}.eso-row>.eso-status{flex:1 1 140px}",
 			".eso-status.red{color:#e5484d;font-weight:600}",
 			".eso-status-detail{display:block;opacity:.8}",
-			".eso-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}",
+			".eso-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:0;max-width:100%}",
 			".eso-btn{cursor:pointer;border:1px solid rgba(128,128,128,.4);border-radius:6px;background:transparent;color:inherit;padding:4px 10px}",
 			".eso-btn:hover:not(:disabled){border-color:currentColor}",
 			".eso-btn:disabled{opacity:.45;cursor:not-allowed}",
@@ -999,7 +1036,19 @@ window.__ModuleLoader__.load({
 			".eso-form{display:flex;flex-direction:column;gap:8px}",
 			".eso-form-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}",
 			".eso-form-label{font-size:12px;opacity:.8;min-width:140px}",
-			".eso-files{list-style:none;margin:4px 0 0;padding:0 0 0 14px;display:flex;flex-direction:column;gap:4px;border-left:2px solid rgba(128,128,128,.2)}",
+			".eso-custom-actions{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0}",
+			".eso-custom-actions .eso-btn{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}",
+			".eso-custom-copy{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;width:100%;min-width:0}",
+			".eso-custom-source{display:flex;flex-direction:column;gap:4px;flex:1 1 24ch;min-width:0}",
+			".eso-custom-source-label{font-size:12px;opacity:.8;overflow-wrap:anywhere}",
+			".eso-custom-source-anchor{display:flex;width:100%;min-width:0}",
+			".eso-custom-source-trigger{display:flex;align-items:center;gap:8px;min-width:0;text-align:left;cursor:pointer}",
+			".eso-custom-source-trigger:disabled{opacity:.45;cursor:not-allowed}",
+			".eso-custom-source-trigger svg{flex:none}",
+			".eso-custom-source-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+			".eso-custom-source-menu{max-width:min(360px,calc(100vw - 24px))}",
+			".eso-custom-source-menu [role=menuitem]>span{white-space:normal;overflow-wrap:anywhere}",
+			".eso-files{box-sizing:border-box;flex:1 1 100%;width:100%;min-width:0;list-style:none;margin:4px 0 0;padding:0 0 0 14px;display:flex;flex-direction:column;gap:4px;border-left:2px solid rgba(128,128,128,.2)}",
 			".eso-file-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px dashed rgba(128,128,128,.2);padding:4px 0}",
 			".eso-file-row.disabled{opacity:.5}",
 			// ── 输入框专家选择器：芯片与宿主权限/模型芯片同一套尺寸与令牌（令牌缺失时退回中性色）──
@@ -1307,6 +1356,9 @@ window.__ModuleLoader__.load({
 		 *        remote 为挂载后的 `remote.expertSources` API。
 		 */
 		function ExpertSourcesSettings(props) {
+			var uiPrimitives = require("@deepseek-ai/dsh-client-ui-primitives");
+			var Menu = uiPrimitives.Menu;
+			var IconChevronDownOutlineRegular = uiPrimitives.IconChevronDownOutlineRegular;
 			var t = props.t;
 			var remote = props.remote;
 			var state = React.useState(null);
@@ -1355,6 +1407,10 @@ window.__ModuleLoader__.load({
 			var copyPickState = React.useState(null);
 			var copyPick = copyPickState[0];
 			var setCopyPick = copyPickState[1];
+			var copyMenuState = React.useState(false);
+			var copyMenuOpen = copyMenuState[0];
+			var setCopyMenuOpen = copyMenuState[1];
+			var copyPickInputId = React.useId();
 
 			var accept = React.useCallback(function (next) {
 				setSnapshot(next);
@@ -1736,6 +1792,19 @@ window.__ModuleLoader__.load({
 			var customDegraded = snapshot.customExpertsError != null ? String(snapshot.customExpertsError) : null;
 			var CUSTOM_QUOTA_MAX = 200;
 			var customQuota = customList.length;
+			var copyOptions = [{ id: "", label: "—" }];
+			for (var item of sources) {
+				if (item.custom === true) continue;
+				var list = Array.isArray(item.files) ? item.files : [];
+				for (var entry of list) {
+					var label = sourceNameOf(item.id) + " / " + (entry.name != null && entry.name !== "" ? entry.name : entry.file);
+					copyOptions.push({ id: JSON.stringify({ sourceId: item.id, file: entry.file }), label: label });
+				}
+			}
+			var copyPickId = copyPick == null ? "" : JSON.stringify(copyPick);
+			var copyOption = copyOptions.find(function (option) { return option.id === copyPickId; });
+			var copyPickLabel = copyOption == null ? "—" : copyOption.label;
+			var copyMenuVisible = copyMenuOpen && !busy && copyOptions.length > 1;
 			var customErrorText = function (cause) {
 				var key = errorKeyOf(cause);
 				return key != null ? t("custom.err." + key) : messageOf(cause);
@@ -1819,6 +1888,7 @@ window.__ModuleLoader__.load({
 			/** 从来源专家复制：元数据预填 + getExpertContent 读取正文预填 prompt
 			 *  （读取失败按 Error.key 双语提示，表单保留可手填）。 */
 			var openCopyForm = function (source, fileEntry) {
+				setCopyMenuOpen(false);
 				var baseName = fileEntry.file.split("/").pop().replace(/\.md$/, "");
 				var ref = { sourceId: source.id, file: fileEntry.file };
 				setCustomForm({
@@ -2046,49 +2116,50 @@ window.__ModuleLoader__.load({
 					React.createElement("p", { className: "eso-hint" }, t("custom.desc")),
 					customDegraded === null ? null : React.createElement("p", { className: "eso-status red", role: "alert" },
 						format(t("status.error"), {}) + "：" + customDegraded),
-					customForm === null ? React.createElement("div", { className: "eso-form-row" },
+					// Keep the source label and trigger grouped when the copy controls wrap.
+					customForm === null ? React.createElement("div", { className: "eso-custom-actions" },
 						React.createElement("button", {
 							type: "button", className: "eso-btn",
 							disabled: busy || customQuota >= CUSTOM_QUOTA_MAX,
 							title: customQuota >= CUSTOM_QUOTA_MAX ? format(t("custom.limitReached"), { max: CUSTOM_QUOTA_MAX }) : undefined,
 							onClick: function () {
+								setCopyMenuOpen(false);
 								setCustomForm({ slug: null, name: "", description: "", prompt: "", division: "", emoji: "", enabled: true, copyFrom: null });
 							},
 						}, t("custom.new")),
-						React.createElement("span", { className: "eso-form-label" }, t("custom.copyPick")),
-						React.createElement("select", {
-							className: "eso-input", style: { maxWidth: "320px" },
-							value: copyPick == null ? "" : JSON.stringify(copyPick),
-							onChange: function (event) {
-								if (event.target.value === "") { setCopyPick(null); return; }
-								try { setCopyPick(JSON.parse(event.target.value)); } catch (_cause) { setCopyPick(null); }
-							},
-						},
-							React.createElement("option", { value: "" }, "—"),
-							(function () {
-								var options = [];
-								for (var item of sources) {
-									if (item.custom === true) continue;
-									var list = Array.isArray(item.files) ? item.files : [];
-									for (var entry of list) {
-										var label = sourceNameOf(item.id) + " / " + (entry.name != null && entry.name !== "" ? entry.name : entry.file);
-										options.push({ value: JSON.stringify({ sourceId: item.id, file: entry.file }), label: label });
-									}
-								}
-								return options.map(function (opt, index) {
-									return React.createElement("option", { key: index, value: opt.value }, opt.label);
-								});
-							})()),
-						React.createElement("button", {
-							type: "button", className: "eso-btn", disabled: busy || copyPick == null,
-							onClick: function () {
-								var source = sources.find(function (item) { return item.id === copyPick.sourceId; });
-								var entry = source == null || Array.isArray(source.files) === false ? null
-									: source.files.find(function (item) { return item.file === copyPick.file; });
-								if (source == null || entry == null) { setCopyPick(null); return; }
-								openCopyForm(source, entry);
-							},
-						}, t("custom.copy"))) : React.createElement("form", { className: "eso-form", onSubmit: function (event) { event.preventDefault(); runSubmitCustom(); } },
+						React.createElement("div", { className: "eso-custom-copy" },
+							React.createElement("div", { className: "eso-custom-source" },
+								React.createElement("label", { className: "eso-custom-source-label", htmlFor: copyPickInputId }, t("custom.copyPick")),
+								React.createElement(Menu, {
+									className: "eso-custom-source-anchor",
+									listClassName: "eso-custom-source-menu",
+									open: copyMenuVisible, portal: true, autoFocus: true,
+									items: copyOptions, selectedId: copyPickId,
+									onClose: function () { setCopyMenuOpen(false); },
+									onSelect: function (id) {
+										setCopyPick(id === "" ? null : JSON.parse(id));
+										setCopyMenuOpen(false);
+									},
+									anchor: React.createElement("button", {
+										id: copyPickInputId, type: "button",
+										className: "eso-input eso-custom-source-trigger",
+										"aria-label": t("custom.copyPick"), "aria-haspopup": "menu", "aria-expanded": copyMenuVisible,
+										disabled: busy || copyOptions.length === 1, title: copyPickLabel,
+										onClick: function () { setCopyMenuOpen(!copyMenuVisible); },
+									},
+										React.createElement("span", { className: "eso-custom-source-value" }, copyPickLabel),
+										React.createElement(IconChevronDownOutlineRegular, null)),
+								})),
+							React.createElement("button", {
+								type: "button", className: "eso-btn", disabled: busy || copyPick == null,
+								onClick: function () {
+									var source = sources.find(function (item) { return item.id === copyPick.sourceId; });
+									var entry = source == null || Array.isArray(source.files) === false ? null
+										: source.files.find(function (item) { return item.file === copyPick.file; });
+									if (source == null || entry == null) { setCopyPick(null); return; }
+									openCopyForm(source, entry);
+								},
+							}, t("custom.copy")))) : React.createElement("form", { className: "eso-form", onSubmit: function (event) { event.preventDefault(); runSubmitCustom(); } },
 						customForm.slug != null && customForm.slug !== "" ? React.createElement("div", { className: "eso-form-row" },
 							React.createElement("span", { className: "eso-form-label" }, t("custom.form.slug")),
 							React.createElement("span", { className: "eso-meta" }, customForm.slug)) : null,
@@ -3030,9 +3101,77 @@ window.__ModuleLoader__.load({
 			})), "expert deployment settings");
 		}
 
+		/** @type {import("@deepseek-ai/dsh-client-ui-slots").LocaleDictOf<"delegation-identity">} */
+		var identityEn = { loading: "Loading identity…", failed: "Identity unavailable", unknown: "Identity unknown", unnamed: "Unnamed expert" };
+		/** @type {import("@deepseek-ai/dsh-client-ui-slots").LocaleDictOf<"delegation-identity">} */
+		var identityZh = { loading: "正在读取身份…", failed: "身份暂不可用", unknown: "身份未知", unnamed: "未命名专家" };
+
+		/** @param {import("@deepseek-ai/dsh-client-ui-slots").FactoryComponentPropsOf<"delegation.identity">} props */
+		function DelegationIdentity(props) {
+			var snapshot = props.useResource("dsh-resource://expert-identity/parent/" + encodeURIComponent(props.parentSessionId));
+			var state = snapshot.status === "live" ? "unknown" : snapshot.status === "failed" ? "failed" : "loading";
+			var entries = snapshot.status === "live" ? snapshot.value.entries.filter(entry => entry.parentId === props.parentSessionId
+				&& (props.childSessionId !== undefined ? entry.childId === props.childSessionId : props.jobId !== undefined && entry.jobId === props.jobId)) : [];
+			if (entries.length > 0) state = "known";
+			return React.createElement("span", { "data-delegation-identity": "", "data-identity-state": state,
+				"data-parent-session-id": props.parentSessionId, "data-child-session-id": props.childSessionId, "data-job-id": props.jobId,
+				className: "bailan-delegation-identity" }, entries.length === 0 ? props.t(state) : entries.map(function (entry) {
+				var names = [entry.name, entry.title].filter((name, index, all) => name !== null && name !== "" && all.indexOf(name) === index);
+				var label = (names.length > 0 ? names.join(" · ") : props.t("unnamed")) + " · " + entry.source + "/" + entry.file + (entry.layer === undefined ? "" : " · " + entry.layer);
+				return React.createElement("span", { key: entry.childId, "data-expert-child-id": entry.childId, title: entry.path, className: "bailan-delegation-expert" }, label);
+			}));
+		}
+
+		function identityFailure(error) {
+			return { ok: false, error: { code: "gateway/internal", message: error instanceof Error ? error.message : String(error), details: {} } };
+		}
+
+		/** ResourceRegistry owns caching; Gateway owns transport generations and reconnect timing. */
+		function identityProvider(remote, identity) {
+			return { protocol: "expert-identity", async *open(address, context) {
+				var parsed;
+				try { parsed = new URL(address); } catch (error) { yield identityFailure(error); return; }
+				var segments = parsed.pathname.split("/");
+				if (parsed.protocol !== "dsh-resource:" || parsed.hostname !== "expert-identity" || segments.length !== 3 || segments[1] !== "parent" || segments[2] === "" || parsed.search !== "" || parsed.hash !== "") {
+					yield identityFailure(new Error("Unsupported identity resource address")); return;
+				}
+				var parentId;
+				try { parentId = decodeURIComponent(segments[2]); } catch (error) { yield identityFailure(error); return; }
+				var stream = remote.$stream({ name: "expertIdentity/watch",
+					async *open(signal) {
+						try {
+							for await (var snapshot of identity.watch(parentId, signal)) {
+								var value = identitySnapshotSchema.parse(snapshot);
+								if (value.entries.some(entry => entry.parentId !== parentId)) throw new TypeError("Foreign parent in identity snapshot");
+								yield { ok: true, value: value };
+							}
+						} catch (error) {
+							if (!signal.aborted) yield identityFailure(error);
+							throw error;
+						}
+					},
+					ended: () => new Error("Expert identity stream ended"),
+				});
+				var abort = () => { void stream.dispose(); };
+				context.signal.addEventListener("abort", abort, { once: true });
+				if (context.signal.aborted) { abort(); return; }
+				try {
+					for await (var item of stream) {
+						if (item.value.ok) item.accept();
+						if (!context.signal.aborted) yield item.value;
+					}
+				} catch (error) {
+					if (!context.signal.aborted) yield identityFailure(error);
+				} finally {
+					context.signal.removeEventListener("abort", abort);
+					await stream.dispose();
+				}
+			} };
+		}
+
 		//#region 入口
 		/** 宿主客户端服务依赖：slots（面板注册）、locale（双语词条）、remote（Typert 通道）。 */
-		var inject = ["slots", "locale", "remote"];
+		var inject = ["slots", "locale", "remote", "resources"];
 
 		/**
 		 * 客户端入口：注入样式与词条、挂载 Typert Remote、注册设置面板。
@@ -3056,6 +3195,11 @@ window.__ModuleLoader__.load({
 			// 直接读 ctx.remote.expertSources 会要求预先注入并死锁（先例同款注释）。
 			var disposeRemote = await ctx.remote.$mount(TYPERT_REMOTE);
 			var remote = ctx.get("remote." + REMOTE_NS);
+			var identity = ctx.get("remote.expertIdentity");
+			if (identity === undefined) throw new Error("expertIdentity Remote unavailable after mount");
+			ctx.effect(() => ctx.locale.register("delegation-identity", { zh: identityZh, en: identityEn }), "expert identity: dictionaries");
+			ctx.effect(() => ctx.resources.register(identityProvider(ctx.remote, identity)), "expert identity: resource");
+			ctx.effect(() => ctx.slots.registerFactory({ name: "delegation.identity", scope: "session", locale: "delegation-identity" }, DelegationIdentity), "expert identity: Factory");
 			var imports = ctx.get("remote.expertImports");
 			var boards = ctx.get("remote.expertBoards");
 			var listBoards = sessionId => boards.list(sessionId).then(unwrap);

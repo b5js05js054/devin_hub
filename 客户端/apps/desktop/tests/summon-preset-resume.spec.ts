@@ -12,6 +12,7 @@ import SessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
 import Subagents from '@deepseek-ai/dsh-subagent'
 import { afterEach, expect, it, vi } from 'vitest'
 import { maxTokensResponse, MockAdapter, textResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
+import { mountExpertIdentityFixture } from './expert-identity-fixture.ts'
 
 interface Recipe {
   persona: string
@@ -79,6 +80,7 @@ it.each([notice, 'Sample reviewed.'])('returns a cold-resumed expert result only
   const ctx = new Context()
   try {
     await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await mountExpertIdentityFixture(ctx, join(root, 'identity'))
     await ctx.plugin(Persistence, { root: join(root, 'sessions') })
     await ctx.plugin(SessionQuery, { path: join(root, 'query.sqlite'), openAt: 'never' })
     await ctx.plugin(AgentLoop, { agents: [] })

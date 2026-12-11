@@ -1,4 +1,5 @@
 /** Public plugin management records shared with clients. */
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
 import type { PluginInventoryEntry } from '@deepseek-ai/dsh-host-plugin-inventory/types'
@@ -252,6 +253,28 @@ export interface PluginInstallLogChunk {
 export interface PluginChange {
   /** The operation that changed it. */
   readonly reason: 'plugin' | 'bundle' | 'install' | 'remove'
+}
+
+/** Tool capability facts for one live Agent Session. */
+export interface PluginSessionCapabilities {
+  readonly sessionId: SessionId
+  readonly live: true
+  /** Live composition, or explicit absence of a preset binding or registry. */
+  readonly preset: { readonly status: 'selected'; readonly id: string } | { readonly status: 'none' | 'unavailable' }
+  readonly mode: 'native' | 'ptc'
+  readonly visible: readonly string[]
+  readonly discoverable: readonly string[]
+  readonly restricted: readonly string[]
+  readonly direct: readonly string[]
+  readonly nested: readonly string[]
+  readonly runtimeDependencies: { readonly ptcRuntime: 'available' | 'missing' | 'unsupported-language' | 'not-required' }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    /** Current admission cannot be read without a live Agent and tool registry. */
+    'plugin-manager/capabilities-unavailable': { readonly sessionId: SessionId; readonly reason: 'agent-unavailable' | 'tools-unavailable' }
+  }
 }
 
 declare module '@deepseek-ai/cordis' {

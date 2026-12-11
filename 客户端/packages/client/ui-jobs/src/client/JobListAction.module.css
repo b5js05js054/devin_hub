@@ -373,6 +373,12 @@
   --dsl-terminal-gutter: 12px;
 }
 
+.panelActions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
 .notice {
   margin: 0 8px 6px;
   color: var(--dsw-alias-label-tertiary);
@@ -382,4 +388,32 @@
 
 .noticeError {
   color: var(--dsw-alias-state-error-primary);
+}
+
+.panelRows {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panelRows .item {
+  min-inline-size: 0;
+}
+
+.panelRows .secondary,
+.panelRows .rowSettled {
+  flex-wrap: wrap;
+}
+
+.panelRows .label,
+.panelRows .status {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.panelRows .rowSettled .label {
+  flex-basis: 60%;
 }

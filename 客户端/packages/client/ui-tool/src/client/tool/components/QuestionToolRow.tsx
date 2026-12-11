@@ -37,7 +37,7 @@ export function QuestionToolRow({
             <span className={css.summary}><TextShimmer active={state === 'running'}>{summary}</TextShimmer></span>
           </>}
           <button type="button" className={questionCss.panelButton}
-            onClick={(event) => { event.stopPropagation(); if (!openPanel()) toggle() }}
+            onClick={(event) => { event.stopPropagation(); if (!openPanel() && !open && expandable) toggle() }}
             onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() }}>
             <IconQuestionOutlineRegular />{panelLabel}
           </button>

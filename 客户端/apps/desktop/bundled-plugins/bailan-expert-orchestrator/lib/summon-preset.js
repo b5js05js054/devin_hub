@@ -131,7 +131,10 @@ export function summonPresetBasePlugins(env = process.env) {
     { id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user' },
     { id: 'tool-todo', name: '@deepseek-ai/dsh-tool-todo', config: { allowParallelInProgress: true } },
     { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true, searchTimeoutMs: 60000 } },
-    { id: 'tool-browser', name: '@deepseek-ai/dsh-tool-browser', config: { headed: process.platform === 'win32' } },
+    { id: 'tool-browser', name: '@deepseek-ai/dsh-tool-browser', config: {
+      headed: process.platform === 'win32',
+      unbound: { __jsExpr: "ctx.get('profileContext')?.name === 'desktop' ? 'refuse' : 'cli'" },
+    } },
   ]
 }
 

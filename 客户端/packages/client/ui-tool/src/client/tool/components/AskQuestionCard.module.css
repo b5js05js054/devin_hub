@@ -27,8 +27,14 @@
   line-height: calc(24px + var(--dsh-content-font-delta, 0px));
 }
 
+.item + .item {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--dsw-alias-border-l2);
+}
+
 .question {
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
 }
 
 .answer {

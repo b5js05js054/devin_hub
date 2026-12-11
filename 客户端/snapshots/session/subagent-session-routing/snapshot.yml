@@ -1,0 +1,10 @@
+version: 1
+scenario: subagent-session-routing
+profile: headless
+composition: default
+recording: authored
+header:
+  class: subagent-session-routing
+  pin: true
+  childSystemPrompts: [1, 2]
+  childToolSchemas: [1, 2]

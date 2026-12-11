@@ -68,6 +68,14 @@ export interface OneShotSubagentDescriptorData extends SubagentDescriptorBase {
   readonly label?: string
 }
 
+/** Provider-owned origin identity; task descriptions and labels are not identity. */
+export interface SubagentOriginMetadata {
+  /** Stable capability identifier. */
+  readonly kind: string
+  /** Stable identity within the capability, such as a source/file expert id. */
+  readonly id: string
+}
+
 /** A session-backed subagent whose declared composition supports cold resume. */
 export interface ContinuableSubagentDescriptorData extends SubagentDescriptorBase {
   readonly mode: 'continuable'
@@ -83,6 +91,8 @@ export interface ContinuableSubagentDescriptorData extends SubagentDescriptorBas
   readonly persona?: string
   /** Child tool scoping reapplied on resume. */
   readonly toolFilter?: ToolRestriction
+  /** Typed business identity supplied by its owner at creation. */
+  readonly origin?: SubagentOriginMetadata
 }
 
 /** The supported durable subagent identity and optional continuation composition. */
@@ -107,6 +117,7 @@ const CONTINUABLE_DESCRIPTOR_KEYS = new Set([
   'agentReasoningEffort',
   'persona',
   'toolFilter',
+  'origin',
 ])
 const TOOL_FILTER_KEYS = new Set(['allow', 'deny'])
 
@@ -131,6 +142,16 @@ function optionalString(value: Record<string, unknown>, key: string): string | u
     throw new Error(`persisted subagent descriptor ${key} must be a string`)
   }
   return field
+}
+
+/** Validate one optional origin object. */
+function parseOrigin(value: unknown): SubagentOriginMetadata {
+  if (!isRecord(value)) throw new Error('persisted subagent descriptor origin must be an object')
+  assertKnownKeys(value, new Set(['kind', 'id']), 'origin')
+  const kind = optionalString(value, 'kind')
+  const id = optionalString(value, 'id')
+  if (kind === undefined || id === undefined) throw new Error('persisted subagent descriptor origin requires kind and id')
+  return { kind, id }
 }
 
 /** Read one optional string-array field from a persisted tool restriction. */
@@ -208,6 +229,7 @@ function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undef
   const toolFilter = Object.hasOwn(value, 'toolFilter')
     ? parseToolFilter(value['toolFilter'])
     : undefined
+  const origin = Object.hasOwn(value, 'origin') ? parseOrigin(value['origin']) : undefined
   return {
     version: SUBAGENT_DESCRIPTOR_VERSION,
     mode,
@@ -218,6 +240,7 @@ function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undef
     ...agentReasoningEffort !== undefined ? { agentReasoningEffort } : {},
     ...persona !== undefined ? { persona } : {},
     ...toolFilter !== undefined ? { toolFilter } : {},
+    ...origin !== undefined ? { origin } : {},
   }
 }
 
@@ -240,6 +263,7 @@ export function snapshotSubagentDescriptor(
     ...input.agentReasoningEffort !== undefined ? { agentReasoningEffort: input.agentReasoningEffort } : {},
     ...input.persona !== undefined ? { persona: input.persona } : {},
     ...input.toolFilter !== undefined ? { toolFilter: input.toolFilter } : {},
+    ...input.origin !== undefined ? { origin: input.origin } : {},
   }
   const snapshot = snapshotJsonValue(candidate)
   if (snapshot === undefined) {

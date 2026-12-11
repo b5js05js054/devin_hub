@@ -9,15 +9,17 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
   IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconRefreshOutlineRegular, StateDot, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRenderFactories, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import { NS } from './locales.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-token-meter/client'
+import type {} from '../types.ts'
 import css from './SubagentHeaderLineage.module.css'
 
 type SubagentCatalogSnapshot = Omit<SessionProjectionSnapshot, 'values' | 'state'> & {
   state: 'loading' | 'ready' | 'migration-required' | 'error'
-  entries: (SessionProjectionMap['subagentCatalog'][number] & { activity: 'running' | 'inactive' })[]
+  entries: (SessionProjectionMap['subagentCatalog'][number] & { activity: 'running' | 'inactive'; awaitingUser: boolean; outcome: SessionProjectionMap['subagentTiming']['lastTurnOutcome'] })[]
 }
 type Catalogs = Readonly<Record<SessionId, SubagentCatalogSnapshot>>
 
@@ -30,9 +32,9 @@ export interface SubagentCatalogInjected {
 
 /** Full props for the session-header lineage renderer. */
 export type SubagentHeaderLineageProps =
-  PropsRuntime<'conversation.session.header.lineage'> & SubagentCatalogInjected & PropsLocale<typeof NS>
+  PropsRuntime<'conversation.session.header.lineage'> & PropsRenderFactories & SubagentCatalogInjected & PropsLocale<typeof NS>
 
-interface CatalogRowsProps {
+interface CatalogRowsProps extends PropsRenderFactories {
   parentSessionId: SessionId
   currentSessionId: SessionId | undefined
   catalog: SubagentCatalogSnapshot
@@ -44,7 +46,7 @@ interface CatalogRowsProps {
   openChildAside: (address: SubagentAddress) => void
   refreshProjection: (parentSessionId: SessionId) => void
   toggleBranch: (childSessionId: SessionId) => void
-  closeCatalog: () => void
+  closeCatalog: (() => void) | undefined
 }
 
 function treeItems(root: HTMLDivElement | null): HTMLElement[] {
@@ -200,7 +202,7 @@ function isKnownLeaf(catalog: SubagentCatalogSnapshot | undefined): boolean {
 /** Render one catalog level and recurse only through explicitly expanded rows. */
 function CatalogRows({
   parentSessionId, currentSessionId, catalog, catalogs, summaries, expanded, level,
-  openChild, openChildAside, refreshProjection, toggleBranch, closeCatalog, t,
+  openChild, openChildAside, refreshProjection, toggleBranch, closeCatalog, renderFactorySlot, t,
 }: CatalogRowsProps & { t: TranslateNS<typeof NS> }) {
   const [now, setNow] = useState(() => Date.now())
   const running = catalog.entries.some(entry => entry.activity === 'running')
@@ -247,13 +249,11 @@ function CatalogRows({
         const label = entry.label ?? entry.id
         const mode = external ? t('mode.external') : entry.mode === 'unknown' ? t('mode.unknown')
           : entry.mode === 'one-shot' ? t('mode.oneShot') : t('mode.continuable')
-        const completed = !external && entry.activity === 'inactive'
-          && summary?.projectionValues?.subagentTiming?.lastTurnCompleted === true
-        const activity = external ? undefined : entry.activity === 'running'
-          ? t('activity.running')
-          : completed
-            ? t('activity.completed')
-            : t('activity.inactive')
+        const outcome = entry.activity === 'inactive' ? entry.outcome : undefined
+        const completed = !external && outcome === 'completed'
+        const activity = external ? undefined : entry.awaitingUser ? t('activity.awaitingUser')
+          : entry.activity === 'running' ? t('activity.running')
+            : t(outcome === undefined ? 'activity.inactive' : `activity.${outcome}`)
         const secondary = [summary?.title, requiresOpening ? t('catalog.migrationRequired') : mode, activity]
           .filter(value => value !== undefined)
           .join(' · ')
@@ -283,7 +283,7 @@ function CatalogRows({
             childSessionId: entry.id,
             mode: entry.mode,
           })
-          closeCatalog()
+          closeCatalog?.()
         }
         const handleKey = (event: KeyboardEvent<HTMLDivElement>): void => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -334,11 +334,13 @@ function CatalogRows({
                 )}
               <div className={css.clickarea}>
                 <span className={css.rowActivitySlot}>
-                  <StateDot state={entry.activity === 'running' ? 'ongoing' : completed ? 'done' : 'idle'} />
+                  <StateDot state={entry.awaitingUser ? 'warning' : entry.activity === 'running' ? 'ongoing'
+                    : outcome === 'failed' ? 'error' : completed ? 'done' : outcome === undefined ? 'idle' : 'warning'} />
                 </span>
                 <span className={css.content}>
                   <span className={`${css.label} ${isCurrent ? css.currentLabel : ''}`}>{label}</span>
                   <span className={css.summary}>{secondary}</span>
+                  {!external && renderFactorySlot('delegation.identity', { parentSessionId, childSessionId: entry.id })}
                 </span>
                 {metrics !== '' && (
                   <span className={css.metrics}>
@@ -363,7 +365,7 @@ function CatalogRows({
                         event.preventDefault()
                         event.stopPropagation()
                         openChildAside({ parentSessionId, childSessionId: entry.id, mode: entry.mode })
-                        closeCatalog()
+                        closeCatalog?.()
                       }}
                       onKeyDown={(event) => { event.stopPropagation() }}
                     >
@@ -395,6 +397,7 @@ function CatalogRows({
                       refreshProjection={refreshProjection}
                       toggleBranch={toggleBranch}
                       closeCatalog={closeCatalog}
+                      renderFactorySlot={renderFactorySlot}
                       t={t}
                     />
                   )}
@@ -407,7 +410,7 @@ function CatalogRows({
   )
 }
 
-interface CatalogDropdownSharedProps extends SubagentCatalogInjected {
+interface CatalogDropdownSharedProps extends SubagentCatalogInjected, PropsRenderFactories {
   /** Session whose direct catalog roots the tree. */
   rootSessionId: SessionId
   useSessions: SubagentHeaderLineageProps['useSessions']
@@ -450,12 +453,7 @@ function catalogMenuPosition(trigger: HTMLButtonElement): CSSProperties {
   }
 }
 
-/** One trigger-plus-tree dropdown over the catalog rooted at `rootSessionId`. */
-function CatalogDropdown({
-  rootSessionId, currentSessionId, displayTitle, openTitle, variant,
-  useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, t,
-}: CatalogDropdownProps) {
-  const ancestorSwitcher = variant === 'switcher' && openTitle !== undefined
+function useCatalogData({ useSessions, useSessionStatus }: Pick<CatalogDropdownSharedProps, 'useSessions' | 'useSessionStatus'>) {
   const projections = useSessions(state => state.projectionsBySession)
   const summaries = useSessions(state => state.byId)
   const statuses = useSessionStatus(value => value)
@@ -470,12 +468,25 @@ function CatalogDropdown({
         error: snapshot.error,
         entries: (projected ?? []).map(entry => ({
           ...entry,
+          awaitingUser: statuses.get(entry.id)?.pendingInteraction !== undefined,
+          outcome: (projections[entry.id]?.values.subagentTiming ?? summaries[entry.id]?.projectionValues?.subagentTiming)?.lastTurnOutcome
+            ?? ((projections[entry.id]?.values.subagentTiming ?? summaries[entry.id]?.projectionValues?.subagentTiming)?.lastTurnCompleted === true ? 'completed' : undefined),
           activity: (statuses.get(entry.id)?.running ?? summaries[entry.id]?.running) === true
             ? 'running' as const : 'inactive' as const,
         })),
       } satisfies SubagentCatalogSnapshot]
     }))
   }, [projections, summaries, statuses])
+  return { catalogs, projections, summaries }
+}
+
+/** One trigger-plus-tree dropdown over the catalog rooted at `rootSessionId`. */
+function CatalogDropdown({
+  rootSessionId, currentSessionId, displayTitle, openTitle, variant,
+  useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, renderFactorySlot, t,
+}: CatalogDropdownProps) {
+  const ancestorSwitcher = variant === 'switcher' && openTitle !== undefined
+  const { catalogs, projections, summaries } = useCatalogData({ useSessions, useSessionStatus })
   const catalog = catalogs[rootSessionId]
   const [open, setOpen] = useState(false)
   const [menuPosition, setMenuPosition] = useState<CSSProperties>()
@@ -735,6 +746,7 @@ function CatalogDropdown({
               openChildAside={openChildAside}
               refreshProjection={refreshProjection}
               toggleBranch={toggleBranch}
+              renderFactorySlot={renderFactorySlot}
               closeCatalog={() => { changeOpen(false) }}
               t={t}
             />
@@ -745,9 +757,81 @@ function CatalogDropdown({
   )
 }
 
+type SubagentPanelProps = PropsRuntime<'conversation.session.panel.section'> & PropsRenderFactories
+  & SubagentCatalogInjected & PropsLocale<typeof NS>
+
+/**
+ * Render the bound Session's catalog using the same rows and routes as the header.
+ * @param props - bound Session reads, catalog actions and localized labels.
+ * @returns The child catalog or its current load state.
+ */
+export function SubagentPanelSection({
+  sessionId, useSession, useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, renderFactorySlot, t,
+}: SubagentPanelProps) {
+  const { catalogs, projections, summaries } = useCatalogData({ useSessions, useSessionStatus })
+  const openState = useSession(session => session.openState)
+  const [expanded, setExpanded] = useState<ReadonlySet<SessionId>>(() => new Set())
+  const catalog = catalogs[sessionId]
+
+  if (catalog?.state === 'migration-required') return <p className={css.notice}>{t('catalog.migrationRequired')}</p>
+  const idle = catalog === undefined || projections[sessionId]?.state === 'idle'
+  if (idle && openState === 'open' && !catalog?.entries.length) return <p className={css.notice}>{t('panel.empty')}</p>
+  if (catalog === undefined || (catalog.state === 'loading' && catalog.entries.length === 0)) {
+    if (openState === 'error') return <p className={css.notice} role="status">{t('load.error')}</p>
+    return <CatalogLoadingRows t={t} />
+  }
+  if (catalog.state === 'ready' && catalog.entries.length === 0) return <p className={css.notice}>{t('panel.empty')}</p>
+
+  const toggleBranch = (childSessionId: SessionId): void => {
+    const next = new Set(expanded)
+    if (next.delete(childSessionId)) {
+      setExpanded(next)
+      return
+    }
+    next.add(childSessionId)
+    setExpanded(next)
+    refreshProjection(childSessionId)
+  }
+  const navigate = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const items = treeItems(event.currentTarget)
+    const current = items.findIndex(item => item === event.target)
+    let target: HTMLElement | undefined
+    switch (event.key) {
+      case 'Home': target = items[0]; break
+      case 'End': target = items.at(-1); break
+      case 'ArrowUp': target = items[Math.max(0, current - 1)]; break
+      case 'ArrowDown': target = items[current + 1]; break
+      default: return
+    }
+    if (current < 0 || target === undefined) return
+    event.preventDefault()
+    target.focus()
+  }
+  return (
+    <div className={css.panelTree} role="tree" aria-label={t('tree.aria')} onKeyDown={navigate}>
+      <CatalogRows
+        parentSessionId={sessionId}
+        currentSessionId={undefined}
+        catalog={catalog}
+        catalogs={catalogs}
+        summaries={summaries}
+        expanded={expanded}
+        level={1}
+        openChild={openChild}
+        openChildAside={openChildAside}
+        refreshProjection={refreshProjection}
+        toggleBranch={toggleBranch}
+        closeCatalog={undefined}
+        renderFactorySlot={renderFactorySlot}
+        t={t}
+      />
+    </div>
+  )
+}
+
 /** Full props for the root-session catalog entry in the header actions band. */
 export type SubagentCatalogActionProps =
-  PropsRuntime<'conversation.session.header.actions'> & SubagentCatalogInjected & PropsLocale<typeof NS>
+  PropsRuntime<'conversation.session.header.actions'> & PropsRenderFactories & SubagentCatalogInjected & PropsLocale<typeof NS>
 
 /**
  * Session-header catalog action for root sessions: the descendant count and
@@ -758,7 +842,7 @@ export type SubagentCatalogActionProps =
  * @returns The count dropdown, or null on a child session.
  */
 export function SubagentCatalogAction({
-  sessionId, useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, t,
+  sessionId, useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, renderFactorySlot, t,
 }: SubagentCatalogActionProps) {
   const isChild = useSessions(state => state.byId[sessionId]?.origin === 'subagent')
   if (isChild) return null
@@ -772,6 +856,7 @@ export function SubagentCatalogAction({
       openChild={openChild}
       openChildAside={openChildAside}
       refreshProjection={refreshProjection}
+      renderFactorySlot={renderFactorySlot}
       t={t}
     />
   )
@@ -784,7 +869,7 @@ export function SubagentCatalogAction({
  */
 export function SubagentHeaderLineage({
   lineageSessionId, displayTitle, openTitle,
-  useSessions, useSession, useSessionStatus, openChild, openChildAside, refreshProjection, t,
+  useSessions, useSession, useSessionStatus, openChild, openChildAside, refreshProjection, renderFactorySlot, t,
 }: SubagentHeaderLineageProps) {
   const address = useSession(session => session.subagent?.address)
   const parentId = useSessions((state) => {
@@ -795,7 +880,7 @@ export function SubagentHeaderLineage({
     const summary = state.byId[lineageSessionId]
     return summary?.origin === 'subagent' ? summary.parentId : undefined
   })
-  const shared = { useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, t }
+  const shared = { useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, renderFactorySlot, t }
   // Root sessions carry no breadcrumb; their descendant count lives in the
   // header actions band (SubagentCatalogAction).
   if (parentId === undefined) return null
@@ -810,6 +895,7 @@ export function SubagentHeaderLineage({
         {...openTitle === undefined ? {} : { openTitle }}
         {...shared}
       />
+      {openTitle === undefined && renderFactorySlot('delegation.identity', { parentSessionId: parentId, childSessionId: lineageSessionId })}
       {openTitle === undefined && (
         <CatalogDropdown
           key={`children:${lineageSessionId}`}

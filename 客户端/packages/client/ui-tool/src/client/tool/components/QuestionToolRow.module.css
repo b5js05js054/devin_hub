@@ -24,6 +24,11 @@
   height: 13px;
 }
 
+.panelButton:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
 .panelButton:hover {
   background: var(--dsw-alias-button-floating-hover);
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
+import { QuoteSelection } from './QuoteSelection.tsx'
 import type { ConversationContentProps, ConversationViewsProps, InputZone } from '../contract/slots.ts'
 import { HeroShell, WorkspaceChip, workspaceLabel } from './EmptyHero.tsx'
 import css from './ConversationRoot.module.css'
@@ -23,7 +24,7 @@ export function ConversationContent(props: ConversationContentProps) {
   const {
     sessionId, phase, hero, useSession, useSessions, useSessionStatus,
     useWorkspaces, useInput, useComposerBlock, renderSlot, renderSlotChain,
-    selectWorkspace, t, useFactorySlot,
+    appendQuote, selectWorkspace, t, useFactorySlot,
   } = props
   const session = useSession(snapshot => snapshot)
   const Views = useFactorySlot('views', ConversationSessionView)
@@ -144,8 +145,13 @@ export function ConversationContent(props: ConversationContentProps) {
   // one disabled textarea, never a second tree. The no-workspace state wins
   // when both hold — picking a workspace is the earlier prerequisite.
   const blocked = !inert && composerBlock !== undefined
+  const mainActive = props.variant === 'main' && phase === 'active' && pendingInteraction === undefined
+  const canQuote = mainActive && !inert && !blocked && session?.openState === 'open'
+    && !session.removed && session.subagent === null && inputState?.phase === 'plain'
   const inputBar = renderSlot('conversation.composer.bar', {
     variant: hero ? 'hero' : 'composer',
+    allowContinuation: mainActive,
+    allowPreviewImageDrop: props.variant === 'main' && phase !== 'settling' && !inert && pendingInteraction === undefined,
     ...(inert
       ? {
         disabled: true,
@@ -166,6 +172,7 @@ export function ConversationContent(props: ConversationContentProps) {
       {hero && <HeroShell t={t} renderSlot={renderSlot} />}
       {hero && heroWorkspaceRow}
       {zone !== undefined && renderSlot('conversation.input.dock', zone)}
+      {canQuote && body !== null ? <QuoteSelection key={sessionId} body={body} appendQuote={appendQuote} t={t} /> : null}
       {inputBar}
     </div>
   )

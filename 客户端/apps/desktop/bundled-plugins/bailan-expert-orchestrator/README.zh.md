@@ -53,15 +53,15 @@ Find the project's documented startup command and trace it to its entry file. Ci
 
 ### 检查本地网页
 
-在 Windows 桌面客户端，编排者或新召唤且获准使用 `browser` 的专家首次调用它时，默认会打开可见的 Chrome 或 Microsoft Edge 窗口。桌面的 `standard`、`ptc`、`cordis` 预设首次调用时也默认显示窗口。本机需安装其中一个浏览器。可以说「打开已启动的本地预览页，点击帮助链接，再给我截图」。每个会话分别控制自己的窗口，你的个人标签页和桌面侧栏标签页各自独立。
+在桌面客户端，先打开侧栏浏览器，明确允许将要调用 `browser` 的那个 Session。编排者和每位召唤专家都需要各自授权，子会话不继承父会话同意。`standard`、`ptc`、`cordis` 预设同样如此。未授权时，桌面拒绝浏览器命令，不会另开 Chrome 或 Edge 窗口。停止、关闭标签页或销毁视图会撤销该 Session；只有再次明确允许才能恢复。可以说「打开已启动的本地预览页，点击帮助链接，再给我截图」。
 
-要从开始就无头运行，请在第一次 `browser` 调用时指定 `headed: false`。若本地预览已经运行在示例地址，可用以下参数打开页面并截图。
+允许调用方桌面 Session 后，若本地预览已经运行在示例地址，可用以下参数打开页面并截图。同样的命令也可在 Web 或 headless profile 的独立浏览器 CLI 中运行。
 
 ```json
-{"commands":[["open","http://127.0.0.1:5173"],["screenshot","preview.png"]],"headed":false}
+{"commands":[["open","http://127.0.0.1:5173"],["screenshot","preview.png"]]}
 ```
 
-省略 `headed` 会沿用当前模式。指定 `headed: true` 可显示窗口。切换模式会重启该会话的浏览器并关闭它的页面。截图成功后，结果中有图片的绝对路径。
+已授权的桌面目标保持在侧栏中，`headed` 不切换这个目标。Web 或 headless profile 使用独立浏览器 CLI 时，`headed: false` 选择无头模式，`headed: true` 显示窗口，省略则沿用当前模式；切换 CLI 模式会重启该 Session 的浏览器并关闭它的页面。截图成功后，结果中有图片的绝对路径。
 
 ### 导航代码或编辑 Notebook 单元
 
@@ -163,7 +163,19 @@ Find the project's documented startup command and trace it to its entry file. Ci
 
 安装后出厂只含 **11 个 bundled core 专家**（`skills/expert-orchestration/experts/`）。四个上游专家来源包**不随包分发**——在插件设置页的**「专家来源」**面板下载并启用：host 侧经 GitHub 直连或 CDN 镜像双通道拉取，解包前先做 sha256（pinned archive 哈希）验签。安装时安全扫描（凭据泄漏 + 指令注入模式）按来源分两档执行：**注册表来源**（pinned sha256）扫描命中 → 发出警告，由用户确认后放行，不自动拒收；**注册表外自定义/本地路径来源**扫描命中 → 硬拒；符号链接一律跳过并记录，不因此拒包。
 
-专家管理支持专家粒度：已安装来源中的任一专家可单独停用（文件保留，可随时恢复）；并可在设置页创建/编辑/软删除最多 **200 位自定义专家**——custom 来源 rank 仅次于 bundled-core，作为去重代表时优先于来源包重名者；内置与来源包专家为只读引用（修改需复制为自定义副本）；自定义 prompt 为用户自写，不经第三方来源扫描，受长度限额约束。
+专家管理支持专家粒度：已安装来源中的任一专家可单独停用（文件保留，可随时恢复）；并可在设置页创建/编辑/软删除最多 **200 位自定义专家**——custom 来源 rank 仅次于 bundled-core，作为去重代表时优先于来源包重名者；内置与来源包专家为只读引用（修改需复制为自定义副本）；自定义 prompt 为用户自写，不经第三方来源扫描，受长度限额约束。复制来源选择器使用统一主题菜单，列表高度受视口限制并在内部滚动；长专家名和来源 URL 不会撑出设置内容列。
+
+### 创建时专家身份与只读访问
+
+根级 `expert-identity` 行持有 `expertIdentity` 服务和独立的 `bailan_expert_identity` Storage domain（版本 1）。每次新召唤只快照解析器实际选中的定义：`source`、`file`、可空的 `name`/`title`，以及文件层实际提供的 `layer`/`path`。文件专家保留 `.file-layer` 来源、权威文件名和解析后的路径；别名或显示标签不作为身份。激活返回确切 `childId`（或旧式 `id`）后，插件提交实际父 Session 和宿主提供的工具调用、作业编号。同一个批量作业可对应多个子会话。直接结果和后台回执都等待身份写入受理完成；受理后后台工作继续执行。
+
+只读命名空间提供 `read(childSessionId, signal)`，返回记录或 `null`；`watch(parentSessionId, signal)` 先返回完整 `{ entries }` 快照，再返回提交后的完整快照。每次发布都按当前调用者检查父、子 Session 的访问权，并用实际 Session 元数据或父会话的外部子代理目录核对已保存的关联。访问权失效也会从空闲 watch 中移除已撤销的条目。断开连接和卸载服务会释放订阅。此身份不是 Agent Teams 正式成员资格，不增加模型提示或 Session 事件。
+
+### 身份限制与持久化
+
+续跑和历史读取不重新解析创建身份。取消、拒绝和执行失败都保留已提交的绑定；相同重复写入不落盘，冲突身份拒绝覆盖。历史会话、缺少记录和未返回确切子会话编号的 provider 保持未知。激活回执到 sidecar 提交之间若进程崩溃，身份仍为未知，不反推历史。当前 activation 宿主缺失身份服务时拒绝召唤；缺少此能力的旧式 `start` 宿主明确报告身份未知。绑定写入失败会停止并释放已启动子代理，报告写入错误；回收也失败时同时报告回收错误。
+
+该 domain 自行拥有严格记录校验和版本，与核心 Session、子代理 descriptor 格式分离。损坏记录或不支持的版本拒绝打开，不覆盖、删除或迁移原文档。Session 生命周期已被替换时不返回旧记录；不从 preset、标签或后续专家文件内容推断身份。既有 Session 格式代际保持不变。
 
 ### 本地源码自部署（可选）
 
@@ -198,7 +210,7 @@ Find the project's documented startup command and trace it to its entry file. Ci
 
 省略 `background` 时，原生调用等待结果，PTC `run_code` 调用返回后台任务编号 `jobId`。正常完成时两种模式都以完整 JSON 交付：单专家含 `expert`、`answer` 与 `execution`，批量以 `results` 保留逐项答复/失败；所有结果都带 `delivery` 字节信息。宿主启用 Git 工作树隔离时，可在单专家回执或对应的批量条目中读取 `diagnostic`，获得该专家的检出路径、分支与清理结果。这个字段也计入回执字节预算。两种模式都可指定 `background: true` 让主会话先继续独立工作，或指定 `background: false` 等待完整结果。后台方式需要宿主启用 jobs 与取结果工具；缺少服务会明确报错。主会话在派工回合内可接受插话或停止，收到完成通知后用 `job_output({ job_id: jobId })` 领取结果，使用 `job_kill` 取消任务。取消结算后，仍可用 `job_output` 领取宿主已生成的工作树诊断和批量任务中已完成的条目。如果程序在显示编号前超时，先用 `job_list` 找回已接受的任务，不要重复派工。收到独立的安全检查中断或拒绝时，停止该项委派，不改写重试或转派。
 
-`expertTools.maxResultBytes` 限制插件整次结果 JSON 的 UTF-8 字节数（含元数据）：默认 32 KiB，最小 4096。PTC `run_code` 显示返回的对象时会另加排版。在程序里返回 `JSON.stringify(result)` 可显示紧凑 JSON 原文。`delivery.truncated` 为 true 时，按 `delivery.spill.retrievalHint` 领取保存的完整结果后再验收；存储不可用或保存失败会明确报错。`execution` 报告产生此次结果的子会话请求头及字段来源，冷恢复时取续跑这一轮的值。`null`/`unknown` 表示未观察到，不能据此确认服务端的思考预算。普通专家通过自己的预设明确选择父会话工具模式；导入的 Claude 格式专家保持受限的 native 工具。
+`expertTools.maxResultBytes` 限制插件整次结果 JSON 的 UTF-8 字节数（含元数据）：默认 32 KiB，最小 4096。PTC `run_code` 显示返回的对象时会另加排版。在程序里返回 `JSON.stringify(result)` 可显示紧凑 JSON 原文。`delivery.truncated` 为 true 时，按 `delivery.spill.retrievalHint` 领取保存的完整结果后再验收；可选的逐行回读副本保存失败时保留原始结果引用，原始结果保存失败仍会明确报错。`execution` 报告产生此次结果的子会话请求头及字段来源，冷恢复时取续跑这一轮的值。`null`/`unknown` 表示未观察到，不能据此确认服务端的思考预算。普通专家通过自己的预设明确选择父会话工具模式；导入的 Claude 格式专家保持受限的 native 工具。
 
 **在哪里看被召唤的专家**：专家以普通子智能体的身份运行（会话标题为 `expert:<名称>`），不是客户端「智能体团队」功能里的 teammate，所以不会出现在该面板的“成员”名单里。启用了「智能体团队」的 BaiLan 客户端会在面板的“成员”之外另列一栏“子智能体”，显示本会话召唤过的专家及其运行状态，点击可打开对应会话。本地专家可以读取根会话的团队任务板。需要补充信息时，用团队的 `list_agents` 查到可续写专家的 `target`，再用 `send_message` 发送。
 

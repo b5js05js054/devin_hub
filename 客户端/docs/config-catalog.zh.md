@@ -2567,7 +2567,7 @@ export interface PlanModeConfig {
 ## `@deepseek-ai/dsh-plugin-manager`
 
 - `inject`: `loader` · `profileContext`
-- `source`: [`packages/boot/plugin-manager/src/index.ts:42`](../packages/boot/plugin-manager/src/index.ts)
+- `source`: [`packages/boot/plugin-manager/src/index.ts:46`](../packages/boot/plugin-manager/src/index.ts)
 
 ```ts config-catalog
 /** The pnpm executable, registries, and limits for diagnostics, lookups and connection checks. */
@@ -3573,7 +3573,7 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 - `inject`: `workingDirectory`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/subagent/subagent/src/index.ts:210`](../packages/subagent/subagent/src/index.ts)
+- `source`: [`packages/subagent/subagent/src/index.ts:209`](../packages/subagent/subagent/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration for continuable subagent capacity. */
@@ -4048,7 +4048,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-browser`
 
 - `inject`: `tools` · `systemPrompt` · `subprocess`
-- `source`: [`packages/browser-use/tool-browser/src/index.ts:51`](../packages/browser-use/tool-browser/src/index.ts)
+- `source`: [`packages/browser-use/tool-browser/src/index.ts:55`](../packages/browser-use/tool-browser/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the browser to drive, its default visibility, state persistence, and per-call bounds. */
@@ -4066,13 +4066,15 @@ export interface Config {
    * agent-browser directory.
    */
   restore?: BrowserRestore
+  /** Whether an unbound request may launch the CLI or must refuse without same-page authorization. */
+  unbound?: 'cli' | 'refuse'
   /** Maximum commands accepted by one call. */
   maxCommands?: number
   /** Cooperative timeout budget (ms) of one call, enforced through `exec.signal`. */
   timeoutMs?: number
   /** Maximum characters of one command's rendered result. */
   maxResultChars?: number
-  /** Maximum bytes of CLI output one call will parse. */
+  /** Maximum CLI output bytes parsed or serialized same-page result bytes accepted per call. */
   maxOutputBytes?: number
   /** Maximum bytes retained from the CLI's diagnostic output. */
   stderrMaxBytes?: number

@@ -1,0 +1,68 @@
+{
+  "initial": [
+    {
+      "name": "list_subagent_models",
+      "description": "Discover LLM routes for subagents without changing the current Agent. Call with no arguments to list registered providers, with `provider` to list its advertised models, or with `provider` and `model` to inspect that exact model and its reasoning efforts. Catalog membership is advisory: an adapter may accept an unlisted model id. Use the returned ids with a delegation tool's `provider`, `model`, and `reasoning_effort` fields.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "Registered LLM provider id. Omit to list providers."
+          },
+          "model": {
+            "type": "string",
+            "description": "Exact model id to inspect. Requires provider; omit to list that provider's advertised models."
+          }
+        }
+      }
+    },
+    {
+      "name": "subagent",
+      "description": "Delegate a self-contained task to a subagent (a separate agent that works in its own context) to offload focused, independent work — research, a scoped implementation, an analysis — so it does not consume this conversation's context. The subagent returns its result, not its intermediate steps. This tool starts an independently managed subagent and immediately returns its id. The runtime notifies you when it finishes. The child reports results with `send_message`; use `send_message` to steer it while running or continue its conversation after it finishes. Smart subagent model routing is enabled. Decompose independent work before delegation and classify each task by kind and complexity. Keep code changes, refactoring, core execution, complex planning, and mixed or uncertain work on the primary model. Use lightweight tasks for simple judgment, selection, or extraction. Classify the actual work and difficulty rather than keywords; do not start a separate classification model call. The host selects the authorized model and its supported reasoning effort for fresh local children; forked and external children retain their configured model. Do not override provider, model, or reasoning effort. Missing task metadata conservatively uses the primary model.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "description": "Initial child working directory. Relative paths use your current directory; omitted inherits it. Later directory changes in either agent are independent."
+          },
+          "description": {
+            "type": "string",
+            "description": "A short (3-5 word) description of the delegated task, for display."
+          },
+          "prompt": {
+            "type": "string",
+            "description": "The complete, self-contained task for the subagent. It does not share this conversation's context, so include everything it needs."
+          },
+          "task_kind": {
+            "type": "string",
+            "description": "Delegated work category. Supply together with task_complexity. Code changes, core execution, and planning use the primary model; simple judgment, selection, and extraction can use the lightweight model.",
+            "enum": [
+              "implementation",
+              "execution",
+              "planning",
+              "judgment",
+              "selection",
+              "extraction"
+            ]
+          },
+          "task_complexity": {
+            "type": "string",
+            "description": "Task difficulty: simple, standard, or complex. Supply together with task_kind. Complex tasks use the primary model; difficulty also selects a supported reasoning effort.",
+            "enum": [
+              "simple",
+              "standard",
+              "complex"
+            ]
+          }
+        },
+        "required": [
+          "description",
+          "prompt"
+        ]
+      }
+    }
+  ],
+  "changes": []
+}

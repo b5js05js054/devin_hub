@@ -8,6 +8,9 @@
     "src"
   ],
   "references": [
+    { "path": "../../core/session" },
+    { "path": "../browser-use" },
+    { "path": "../../core/scope" },
     {
       "path": "../../../vendor/cosmokit"
     },

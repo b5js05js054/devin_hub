@@ -195,71 +195,46 @@
   line-height: calc(24px + var(--dsh-content-font-delta, 0px));
 }
 
-.retryRow {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: var(--dsh-content-font-size-secondary, 13px);
-  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
-}
-
-.retrySummary {
-  display: inline-flex;
-  align-items: center;
-  width: fit-content;
-  max-width: 100%;
-  padding: 2px 0;
-  gap: 7px;
-  border-radius: var(--dsw-radius-sm);
-  color: inherit;
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
-}
-
-.retrySummary::-webkit-details-marker {
-  display: none;
-}
-
-.retrySummary::after {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-right: 2px;
-  border-right: 1.5px solid currentcolor;
-  border-bottom: 1.5px solid currentcolor;
-  content: '';
-  transform: rotate(-45deg);
-  transition: transform 120ms ease;
-}
-
-.retrySummary:hover {
-  color: var(--dsw-alias-label-secondary);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .compactionButton {
     transition: none;
   }
 }
 
-.retrySummary:focus-visible {
+.retryRow:focus-visible {
   outline: 1.5px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
+  outline-offset: -1.5px;
 }
 
-.retryText {
+.retryTitle {
+  flex: 0 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.retryRow[open] .retrySummary::after {
-  transform: rotate(45deg);
+.retrySeparator {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  margin: 0 8px;
+  border-radius: 1px;
+  background: var(--dsw-alias-label-caption);
+}
+
+.retryProgress {
+  flex: none;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
 }
 
 .retryDetails {
   display: grid;
   gap: 2px;
   margin-top: 3px;
-  padding-left: 14px;
+  padding-left: calc(22px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-tertiary);
   overflow-wrap: anywhere;
   font-size: var(--dsh-content-font-size-secondary, 13px);
   line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));

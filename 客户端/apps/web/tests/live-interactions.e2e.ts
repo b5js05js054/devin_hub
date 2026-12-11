@@ -475,6 +475,58 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(tripwire.warnings).toEqual([])
   }, 120_000)
 
+  it.skipIf(MODE === 'record')('continues the latest exhausted turn once and quotes the recovered answer', async () => {
+    const [success] = deriveReplayScript(parseSessionLog(await readFile(FIXTURE, 'utf8')))
+    if (success === undefined) throw new Error('missing successful replay entry')
+    const failure: ReplayEntry = { kind: 'throw', chunks: [], message: 'upstream 503', code: 'SERVER' }
+    await launch(() => [failure, failure, success], {
+      mode: 'normal', maxRetries: 1, retryableCodes: ['SERVER'],
+      backoff: { initialDelayMs: 25, maxDelayMs: 25, jitterRatio: 0 },
+    })
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-continue-generating'))
+    const first = await sendPrompt(60_000)
+    const sessionId = await first.settled
+    const continued = page.getByRole('button', { name: 'Continue generating', exact: true })
+    await continued.waitFor({ timeout: 15_000 })
+    expect(turnEndReasons(sessionEvents).at(-1)).toBe('error')
+    const next = scaffold!.whenTurnSettled(60_000)
+    await continued.click()
+    expect(await next).toBe(sessionId)
+    expect(turnEndReasons(sessionEvents).slice(-2)).toEqual(['error', 'completed'])
+    expect(sessionEvents.filter(event => event.type === 'user/message' && event.data.source.kind === 'retry')).toHaveLength(1)
+    const answer = page.locator('[data-chat-flow-kind="assistant-step"] p').filter({ hasText: 'event sourcing' }).last()
+    await answer.waitFor({ timeout: 15_000 })
+    const selected = await answer.innerText()
+    await answer.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+    })
+    await page.getByRole('button', { name: 'Quote selected text', exact: true }).click()
+    await expect.poll(() => page.locator('[data-composer-input]').first().innerText()).toContain('> ' + selected)
+    expect(await continued.count()).toBe(0)
+    const composer = page.locator('[data-composer-input]').first()
+    const panelToggle = page.getByRole('button', { name: 'Session information', exact: true })
+    const info = page.getByRole('complementary', { name: 'Session information', exact: true })
+    await panelToggle.click()
+    await info.getByRole('heading', { name: 'Environment' }).waitFor()
+    const disjoint = async (): Promise<boolean> => {
+      const [input, aside] = await Promise.all([composer.boundingBox(), info.boundingBox()])
+      if (input === null || aside === null) return false
+      return input.x + input.width <= aside.x + 1 || input.y + input.height <= aside.y + 1
+    }
+    await expect.poll(disjoint).toBe(true)
+    await page.setViewportSize({ width: 390, height: 740 })
+    await expect.poll(disjoint).toBe(true)
+    await info.getByRole('button', { name: 'Close session information' }).press('Escape')
+    await info.waitFor({ state: 'hidden' })
+    expect(await panelToggle.evaluate(element => element === document.activeElement)).toBe(true)
+    expect(await composer.innerText()).toContain('> ' + selected)
+    expect(tripwire.pageErrors).toEqual([])
+  }, 120_000)
+
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'session.v3.jsonl', 'cancel.expected.md', 'cancel-expanded.expected.md',

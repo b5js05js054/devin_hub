@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { unknownExecution } from '../lib/summon-execution.js'
 import { registerExpertTools } from '../lib/tools.js'
+import { identityFixture } from './identity-fixture.mjs'
 
 const notice = '[Automated safety check interrupted this reply — please rephrase slightly and retry.]'
 const task = { expert: 'receipt-reviewer', task: 'Review the sample.', readOnly: true }
 const text = value => [{ type: 'text', text: value }]
 
-function register(t, host) {
+async function register(t, host, childIds = []) {
   const root = mkdtempSync(join(tmpdir(), 'summon-interruption-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const identity = await identityFixture(t, root)
+  for (const id of childIds) identity.child(id)
   for (const [key, value] of Object.entries({ DSH_HOME: root, CLAUDE_CONFIG_DIR: join(root, '.claude'), DSH_EXPERT_RESUME: '1' })) {
     const previous = process.env[key]
     process.env[key] = value
@@ -24,17 +26,17 @@ function register(t, host) {
   const core = [task.expert, 'receipt-peer'].map(name => ({ name, file: name + '.md' }))
   writeFileSync(join(merged, 'roster.json'), JSON.stringify({ core }))
   const tools = new Map()
-  registerExpertTools({ ...host, tools: { register: tool => tools.set(tool.name, tool) } }, {
+  registerExpertTools({ ...host, get: name => host.get?.(name) ?? identity.ctx.get(name), tools: { register: tool => tools.set(tool.name, tool) } }, {
     dst: root, autoClaim: false, getExpertContentImpl: () => ({ content: 'Review the sample.' }),
   })
-  const exec = { agent: { id: 'parent', session: { header: { cwd: root } } }, signal: new AbortController().signal }
-  return { tools, exec }
+  const exec = { agent: identity.parent, signal: new AbortController().signal }
+  return { tools, exec, identity }
 }
 
 const provider = { capabilities: { persona: true, toolFilter: true } }
 
 test('a one-shot summon rejects a completed reply containing only the relay interruption notice', async t => {
-  const { tools, exec } = register(t, { subagents: {
+  const { tools, exec } = await register(t, { subagents: {
     getProvider: () => provider,
     start: () => ({ result: Promise.resolve({ stopReason: 'completed', output: text(notice) }) }),
   } })
@@ -42,7 +44,7 @@ test('a one-shot summon rejects a completed reply containing only the relay inte
 })
 
 // Earlier hosts put the final text in output; current activations publish lastAssistantMessage.
-function continuable(t, first, second) {
+async function continuable(t, first, second) {
   const events = new EventEmitter()
   const id = 'reviewer-child'
   const start = () => {
@@ -53,19 +55,19 @@ function continuable(t, first, second) {
     assert.ok(second, 'Unexpected continuation after safety interruption')
     events.emit('subagent/end', { id, ...second })
   })
-  const { tools, exec } = register(t, {
+  const { tools, exec } = await register(t, {
     on(event, fn) { events.on(event, fn); return () => events.off(event, fn) },
     subagents: {
       getProvider: () => ({ ...provider, prepareContinuable() {} }),
       ...('output' in first ? { start, startContinuable: start } : { startActivation: start }),
       sendMessage,
     },
-  })
+  }, [id])
   return { run: () => tools.get('summon_expert').execute(task, exec), sendMessage }
 }
 
 test('a missing spill store still reports why an oversized single expert receipt stopped', async t => {
-  const { tools, exec } = register(t, { subagents: {
+  const { tools, exec } = await register(t, { subagents: {
     getProvider: () => provider,
     start: () => ({ result: Promise.resolve({ stopReason: 'completed', output: text(notice), diagnostic: '目录'.repeat(10000) }) }),
   } })
@@ -78,7 +80,7 @@ test('a missing spill store still reports why an oversized single expert receipt
 
 test('keeps the one-shot checkout diagnostic separate from the expert answer', async t => {
   const diagnostic = 'Subagent worktree retained: checkout-A; branch branch-A.'
-  const { tools, exec } = register(t, { subagents: {
+  const { tools, exec } = await register(t, { subagents: {
     getProvider: () => provider,
     start: () => ({ result: Promise.resolve({ stopReason: 'completed', output: text('Review complete.'), diagnostic }) }),
   } })
@@ -89,7 +91,7 @@ test('keeps the one-shot checkout diagnostic separate from the expert answer', a
 
 test('a continuable expert receipt includes the diagnostic of the settled activation', async t => {
   const diagnostic = 'Subagent worktree retained: checkout-B; branch branch-B.'
-  const child = continuable(t, { stopReason: 'completed', lastAssistantMessage: text('Review complete.'), diagnostic })
+  const child = await continuable(t, { stopReason: 'completed', lastAssistantMessage: text('Review complete.'), diagnostic })
   const result = await child.run()
   assert.equal(result.answer, 'Review complete.')
   assert.equal(result.diagnostic, diagnostic)
@@ -97,14 +99,14 @@ test('a continuable expert receipt includes the diagnostic of the settled activa
 
 for (const [reason, field] of [['completed', 'lastAssistantMessage'], ['error', 'output'], ['max-tokens', 'lastAssistantMessage']]) {
   test(`a continuable ${reason} settlement with only the safety notice sends no follow-up (${field})`, async t => {
-    const child = continuable(t, { stopReason: reason, [field]: text(notice) })
+    const child = await continuable(t, { stopReason: reason, [field]: text(notice) })
     await assert.rejects(child.run(), /已中断/u)
     assert.equal(child.sendMessage.mock.callCount(), 0)
   })
 }
 
 test('an aborted settlement reports cancellation even if it retained the safety notice', async t => {
-  const child = continuable(t, { stopReason: 'aborted', lastAssistantMessage: text(notice) })
+  const child = await continuable(t, { stopReason: 'aborted', lastAssistantMessage: text(notice) })
   await assert.rejects(child.run(), error => {
     assert.match(error.message, /已取消/u)
     assert.doesNotMatch(error.message, /安全检查|rephrase|重跑/u)
@@ -114,7 +116,7 @@ test('an aborted settlement reports cancellation even if it retained the safety 
 })
 
 test('an explicit refusal on the resumed turn stops without proposing another expert', async t => {
-  const child = continuable(t,
+  const child = await continuable(t,
     { stopReason: 'error', lastAssistantMessage: text('Temporary transport failure.') },
     { stopReason: 'refusal', lastAssistantMessage: text('I decline this task.') },
   )
@@ -141,7 +143,7 @@ for (const stopReason of ['completed', 'refusal']) {
       events.emit('subagent/result', { id, parent: exec.agent, session: closed }, () => Promise.resolve(result))
       events.emit('subagent/end', { id, ...result })
     }
-    const { tools, exec } = register(t, {
+    const { tools, exec } = await register(t, {
       get: name => name === 'agents' ? { get: () => resident } : undefined,
       on(event, fn) { events.on(event, fn); return () => events.off(event, fn) },
       subagents: {
@@ -155,7 +157,7 @@ for (const stopReason of ['completed', 'refusal']) {
           settle(stopReason, 'Resumed report.')
         },
       },
-    })
+    }, [id])
     const result = await tools.get('summon_experts').execute({ experts: [task] }, exec)
     const [item] = result.results
     assert.equal(item.ok, stopReason === 'completed')
@@ -176,7 +178,7 @@ for (const [label, output, expected] of [
   ['empty legacy output', [], ''],
 ]) {
   test(`preserves the expert answer with ${label}`, async t => {
-    const child = continuable(t, { stopReason: 'completed', lastAssistantMessage: output })
+    const child = await continuable(t, { stopReason: 'completed', lastAssistantMessage: output })
     const result = await child.run()
     assert.deepEqual({ expert: result.expert, answer: result.answer, execution: result.execution }, { expert: task.expert, answer: expected, execution: unknownExecution() })
     assert.equal(result.delivery.truncated, false)
@@ -186,14 +188,14 @@ for (const [label, output, expected] of [
 
 test('tool-call metadata cannot make a standalone safety notice a deliverable or permit a retry', async t => {
   const output = [{ type: 'tool-call', id: 'action', name: 'read', arguments: '{}' }, ...text(notice)]
-  const child = continuable(t, { stopReason: 'error', lastAssistantMessage: output })
+  const child = await continuable(t, { stopReason: 'error', lastAssistantMessage: output })
   await assert.rejects(child.run(), /已中断/u)
   assert.equal(child.sendMessage.mock.callCount(), 0)
 })
 
 test('identifies the complete visible notice split into text blocks and surrounded by whitespace', async t => {
   const output = [{ type: 'reasoning', text: 'fixture' }, ...text(' \n' + notice.slice(0, 20)), ...text(notice.slice(20) + '\n')]
-  const child = continuable(t, { stopReason: 'completed', lastAssistantMessage: output })
+  const child = await continuable(t, { stopReason: 'completed', lastAssistantMessage: output })
   await assert.rejects(child.run(), /已中断/u)
   assert.equal(child.sendMessage.mock.callCount(), 0)
 })
@@ -208,14 +210,13 @@ test('keeps a finished expert’s spill reference when cancellation arrives duri
     if (saved.length === 1) job.cancel('Withdrawn during result storage')
     return { locator: 'spill-' + saved.length, bytes: Buffer.byteLength(content), retrievalHint: 'Read the saved receipt.' }
   } }
-  const { tools, exec } = register(t, {
+  const { tools, exec } = await register(t, {
     get: name => ({ jobs, spillStore })[name],
     subagents: {
       getProvider: () => provider,
       start: () => ({ result: Promise.resolve({ stopReason: 'completed', output: text('Review complete.'), diagnostic }) }),
     },
   })
-  exec.agent.session.header.id = exec.agent.id
   await tools.get('summon_expert').execute({ ...task, background: true }, { ...exec, callId: 'summon-D' })
   const outcome = await job.done
   assert.equal(outcome.status, 'killed')
@@ -229,25 +230,25 @@ test('keeps a finished expert’s spill reference when cancellation arrives duri
 for (const batch of [false, true]) {
   test('jobs can collect the checkout after cancelling a ' + (batch ? 'batch' : 'single expert'), async t => {
     const events = new EventEmitter()
-    const started = Promise.withResolvers()
     const diagnostic = 'Subagent worktree retained: checkout-C; branch branch-C.'
     let job
-    const { tools, exec } = register(t, {
+    const { tools, exec, identity } = await register(t, {
       on(event, fn) { events.on(event, fn); return () => events.off(event, fn) },
       get: name => name === 'jobs' ? { start(spec) { job = spec.run(); return 'job-C' } } : undefined,
       subagents: {
         getProvider: () => ({ ...provider, prepareContinuable() {} }),
-        startActivation() { started.resolve(); return { childId: 'child-C' } },
+        startActivation() { return { childId: 'child-C' } },
         sendMessage() { assert.fail('a cancelled expert must not resume') },
         drainChildren(_parent, [id]) {
           events.emit('subagent/end', { id, stopReason: 'aborted', lastAssistantMessage: text('unfinished output'), diagnostic })
         },
       },
-    })
+    }, ['child-C'])
     const tool = tools.get(batch ? 'summon_experts' : 'summon_expert')
     const receipt = await tool.execute({ ...(batch ? { experts: [task] } : task), background: true }, exec)
     assert.equal(receipt.jobId, 'job-C')
-    await started.promise
+    const binding = { parentId: 'parent', childId: 'child-C', source: 'bundled-core', file: 'receipt-reviewer.md', name: 'receipt-reviewer', title: null }
+    assert.deepEqual(await identity.read('child-C'), binding, 'the receipt must wait for committed child identity')
     job.cancel('Withdrawn')
     const outcome = await job.done
     assert.equal(outcome.status, 'killed')
@@ -259,12 +260,13 @@ for (const batch of [false, true]) {
     assert.equal(item.answer, undefined)
     assert.equal(result.delivery.bytes, Buffer.byteLength(outcome.result))
     assert.equal(events.listenerCount('subagent/end'), 0)
+    assert.deepEqual(await identity.read('child-C'), binding, 'cancellation must retain the admitted creation identity')
   })
 }
 
 test('a nested single summon settles its job as failed and a team preserves its other answer', async t => {
   const runs = new Map()
-  const { tools, exec } = register(t, {
+  const { tools, exec } = await register(t, {
     get: name => name === 'jobs' ? {
       start(spec) {
         const id = `job-${runs.size + 1}`

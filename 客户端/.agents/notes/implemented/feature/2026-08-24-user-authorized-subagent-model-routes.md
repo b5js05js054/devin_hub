@@ -40,4 +40,4 @@ Model selection has no unrestricted static mode. The default-off Host setting is
 
 ## Related decisions
 
-The route arguments, adapter preflight, discovery tool, and fork cache restriction remain owned by [model-selected subagent routes](../../../../packages/subagent/tool-subagent/README.md).
+The route arguments, adapter preflight, discovery tool, and fork cache restriction remain owned by [model-selected subagent routes](../../../../packages/subagent/tool-subagent/README.md). [Main-Session primary routing](2026-12-07-subagent-session-primary.md) distinguishes trusted primary inheritance from explicit model selection without expanding manual authorization.

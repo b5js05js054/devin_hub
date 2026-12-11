@@ -7,7 +7,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import { TeamAction, type TeamActionInjected, type TeamSubagentMode } from './TeamAction.tsx'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import { SharedTasks, TeamAction, type TeamActionInjected, type TeamSubagentMode } from './TeamAction.tsx'
 import { TeamJobs, type TeamJobsInjected } from './TeamJobs.tsx'
 import { en, NS, zh, type TeamKey } from './locales.ts'
 import { teamRoot } from './team-root.ts'
@@ -85,6 +86,11 @@ export function registerAgentTeamUi(ctx: ClientContext): void {
       inject: () => actions,
     }, TeamAction),
   )
+  const t = ctx.locale.bind(NS)
+  ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register({
+    name: 'conversation.session.panel.section', id: 'shared-team-tasks', order: 200,
+    label: () => t('tasks'), locale: NS,
+  }, SharedTasks))
   ctx.inject(['jobs'], (scope) => {
     const jobs = scope.jobs
     scope.slots.inject('conversation.agent-team.jobs', () => scope.slots.register({

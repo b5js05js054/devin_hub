@@ -274,6 +274,11 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
+.tool[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .tool[data-textpreview-tool='auto-refresh'][aria-pressed='true'] {
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);

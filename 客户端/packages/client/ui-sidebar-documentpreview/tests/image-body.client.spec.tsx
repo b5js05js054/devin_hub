@@ -2,7 +2,8 @@
 /** Image Blob ownership, media types, pane-contained rendering, and failure states. */
 import { useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { ImageBody, imageMediaType, type ImageBodyProps } from '../src/client/image/ImageBody.tsx'
@@ -32,6 +33,7 @@ afterEach(() => {
     if (revokeDescriptor === undefined) Reflect.deleteProperty(URL, 'revokeObjectURL')
     else Object.defineProperty(URL, 'revokeObjectURL', revokeDescriptor)
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   }
 })
 
@@ -47,11 +49,13 @@ function props(path = 'asset.png', data: Uint8Array<ArrayBuffer> = new Uint8Arra
     content: { kind: 'bytes', data },
     wrap: false,
     sessionId: 'image' as SessionId,
-    useTabInfo: () => ({ tab: { id: 'image-tab' as TabId, signal: controller.signal } }),
-    useResource: () => ({ value: undefined }),
+    useTabInfo: () => ({ tab: { id: 'image-tab' as TabId, signal: controller.signal, visible: true } }),
+    useResource: () => ({ status: 'live', value: { absolutePath: path, bytes: data.length, version: 'v1' }, failure: undefined }),
+    readOriginal: async () => ({ ok: true, value: { absolutePath: path, version: 'v1', offset: 0, data, bytes: data.length, eof: true } }),
     useStore,
     actions: instance.actions,
     retainTab: vi.fn(),
+    renderFactorySlot: () => null,
     scrollportRef: vi.fn(),
     t: (key, params) => {
       const value = translations.get(key) ?? key
@@ -59,6 +63,37 @@ function props(path = 'asset.png', data: Uint8Array<ArrayBuffer> = new Uint8Arra
         .reduce((text, [name, replacement]) => text.replace(`{${name}}`, String(replacement)), value)
     },
   } as ImageBodyProps
+}
+
+function stubCanvasContext(drawImage: CanvasRenderingContext2D['drawImage'] = vi.fn()) {
+  const context: Partial<CanvasRenderingContext2D> = { drawImage }
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as CanvasRenderingContext2D)
+}
+
+function browserClipboard() {
+  class ClipboardImage {
+    constructor(readonly data: Record<string, Blob | Promise<Blob>>) {}
+  }
+  const paste: Blob[] = []
+  const write = vi.fn(async ([item]: ClipboardImage[]) => {
+    const data = item?.data['image/png']
+    if (data !== undefined) paste.push(await data)
+  })
+  vi.stubGlobal('ClipboardItem', ClipboardImage)
+  vi.stubGlobal('navigator', new Proxy(navigator, {
+    has: (target, key) => key === 'clipboard' || Reflect.has(target, key),
+    get(target, key): unknown {
+      return key === 'clipboard' ? { write } : Reflect.get(target, key, target)
+    },
+  }))
+  return { paste, write }
+}
+
+function decodedImage(): HTMLImageElement {
+  const image = screen.getByRole<HTMLImageElement>('img', { hidden: true })
+  Object.defineProperties(image, { naturalWidth: { value: 40 }, naturalHeight: { value: 20 } })
+  fireEvent.load(image)
+  return image
 }
 
 describe('ImageBody', () => {
@@ -83,8 +118,196 @@ describe('ImageBody', () => {
     expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:https://preview.invalid/1')
   })
 
+  it('offers feedback only after the displayed bitmap decodes and passes those exact bytes', async () => {
+    const initial = props()
+    const renderFactorySlot = vi.fn<ImageBodyProps['renderFactorySlot']>(() => null)
+    const view = render(<ImageBody {...initial} renderFactorySlot={renderFactorySlot} />)
+    const image = await screen.findByRole('img', { hidden: true })
+    expect(renderFactorySlot).not.toHaveBeenCalled()
+    fireEvent.load(image)
+    expect(renderFactorySlot).toHaveBeenLastCalledWith('conversation.review.feedback', { artifact: {
+      kind: 'screenshot', sessionId: 'image', address: 'dsh-resource://file/session/image/asset.png',
+      path: 'asset.png', mediaType: 'image/png', bytes: new Uint8Array([1, 2, 3]),
+    } })
+    const bytes = initial.content.kind === 'bytes' ? initial.content.data : undefined
+    expect(renderFactorySlot.mock.calls.at(-1)?.[1]).toMatchObject({ artifact: { bytes } })
+    renderFactorySlot.mockClear()
+    view.rerender(<ImageBody {...props('asset.png', new Uint8Array([9]))} renderFactorySlot={renderFactorySlot} />)
+    const replaced = await screen.findByRole('img', { hidden: true })
+    expect(renderFactorySlot).not.toHaveBeenCalled()
+    fireEvent.error(replaced)
+    expect(renderFactorySlot).not.toHaveBeenCalled()
+  })
+
+  it.each(['svg', 'bmp', 'ico'])('does not offer feedback for unsupported prompt images: %s', async (extension) => {
+    const renderFactorySlot = vi.fn<ImageBodyProps['renderFactorySlot']>(() => null)
+    render(<ImageBody {...props(`asset.${extension}`)} renderFactorySlot={renderFactorySlot} />)
+    fireEvent.load(await screen.findByRole('img', { hidden: true }))
+    expect(renderFactorySlot).not.toHaveBeenCalled()
+  })
+
+  it('copies a decoded non-PNG preview as a pasteable PNG', async () => {
+    const png = new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: 'image/png' })
+    const drawImage = vi.fn()
+    stubCanvasContext(drawImage)
+    const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (this: HTMLCanvasElement, callback) {
+      expect([this.width, this.height]).toEqual([40, 20])
+      callback(png)
+    })
+    const { paste } = browserClipboard()
+    render(<ImageBody {...props('photo.jpg')} />)
+    expect(screen.queryByRole('button', { name: 'Copy image' })).toBeNull()
+    const image = decodedImage()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy image' }))
+
+    await waitFor(() => { expect(paste).toEqual([png]) })
+    expect(drawImage).toHaveBeenCalledExactlyOnceWith(image, 0, 0)
+    expect(encode).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 'image/png')
+  })
+
+  it('reports refusal from the current file reader without copying previously displayed bytes', async () => {
+    const { paste } = browserClipboard()
+    const preview = props('photo.jpg')
+    render(<ImageBody {...preview} readOriginal={async () => ({ ok: false,
+      error: new RemoteError('workspace-file/not-found', 'Gone', { path: 'photo.jpg' }),
+    })} />)
+    const image = decodedImage()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy image' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(en.imageCopyFailed)
+    expect(paste).toEqual([])
+    expect(screen.getByRole('img')).toBe(image)
+  })
+
+  it('does not copy pixels from a preview whose original bytes have changed', async () => {
+    const { paste } = browserClipboard()
+    const preview = props('photo.jpg')
+    const newer = props('photo.jpg', new Uint8Array([1, 2, 4]))
+    render(<ImageBody {...preview} readOriginal={newer.readOriginal} />)
+    decodedImage()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy image' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(en.imageCopyFailed)
+    expect(paste).toEqual([])
+  })
+
+  it('reports clipboard denial and keeps the decoded image available', async () => {
+    const { paste, write } = browserClipboard()
+    write.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'))
+    stubCanvasContext()
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => { callback(new Blob(['png'], { type: 'image/png' })) })
+    render(<ImageBody {...props('photo.jpg')} />)
+    const image = decodedImage()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy image' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(en.imageCopyFailed)
+    expect(paste).toEqual([])
+    expect(screen.getByRole('img')).toBe(image)
+  })
+
+  it.each(['close', 'switch'] as const)('does not publish a PNG produced after %s', async (action) => {
+    const { paste, write } = browserClipboard()
+    stubCanvasContext()
+    const encoding = Promise.withResolvers<BlobCallback>()
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => { encoding.resolve(callback) })
+    const controller = new AbortController()
+    const initial = props('first.jpg', undefined, undefined, controller)
+    const view = render(<ImageBody {...initial} />)
+    decodedImage()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy image' }))
+    const encoded = await encoding.promise
+    const failures: unknown[] = []
+    const writing = write.mock.results[0]
+    if (writing?.type !== 'return') throw new Error('Clipboard write did not start')
+    void writing.value.catch((error: unknown) => { failures.push(error) })
+
+    try {
+      if (action === 'close') {
+        controller.abort()
+        view.unmount()
+      } else {
+        view.rerender(<ImageBody {...props('second.jpg', new Uint8Array([4, 5, 6]))} />)
+        decodedImage()
+      }
+      await waitFor(() => { expect(failures).toEqual([expect.objectContaining({ name: 'AbortError' })]) })
+    } finally {
+      await act(async () => { encoded(new Blob(['retired'], { type: 'image/png' })) })
+    }
+    expect(paste).toEqual([])
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each(['version', 'bytes', 'denied', 'unchanged'] as const)(
+    'rereads the displayed original for a drop with %s source', async (change) => {
+      const data = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+      const initial = props('photo.png', data)
+      const current = props('photo.png', change === 'bytes' ? new Uint8Array([...data, 1]) : data)
+      const readOriginal: ImageBodyProps['readOriginal'] = async (file, signal) => {
+        expect(file).toEqual({ sessionId: 'image', path: 'photo.png' })
+        if (change === 'denied') return { ok: false, error: new RemoteError('workspace-file/not-found', 'Gone', { path: 'photo.png' }) }
+        const result = await current.readOriginal(file, signal)
+        return result.ok && change === 'version' ? { ok: true, value: { ...result.value, version: 'v2' } } : result
+      }
+      const offered = Promise.withResolvers<{ read(signal: AbortSignal): Promise<{ file: File } | undefined> }>()
+      const beginImageDrag = (_transfer: DataTransfer, source: Parameters<typeof offered.resolve>[0]) => {
+        offered.resolve(source)
+        return { end() {} }
+      }
+      const preview = { ...initial, content: { kind: 'bytes' as const, data, version: 'v1' }, readOriginal, beginImageDrag }
+      render(<ImageBody {...preview} />)
+      const node = decodedImage()
+      expect(node.draggable).toBe(true)
+      fireEvent.dragStart(node, { dataTransfer: {} })
+      const source = await offered.promise
+      const image = await source.read(new AbortController().signal)
+      if (change !== 'unchanged') expect(image).toBeUndefined()
+      else {
+        expect(image?.file).toMatchObject({ name: 'photo.png', type: 'image/png', size: 8 })
+        const file = image!.file
+        const contents = await new Promise<ArrayBuffer>((resolve) => {
+          const reader = new FileReader()
+          reader.onload = () => { resolve(reader.result as ArrayBuffer) }
+          reader.readAsArrayBuffer(file)
+        })
+        expect([...new Uint8Array(contents)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10])
+      }
+    },
+  )
+
+  it('retires the displayed source when the preview is hidden during its reread', async () => {
+    const data = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    const initial = props('photo.png', data)
+    const original = Promise.withResolvers<Awaited<ReturnType<ImageBodyProps['readOriginal']>>>()
+    const beginImageDrag = vi.fn<NonNullable<ImageBodyProps['beginImageDrag']>>(() => ({ end() {} }))
+    const preview = {
+      ...initial, content: { kind: 'bytes' as const, data, version: 'v1' },
+      readOriginal: () => original.promise, beginImageDrag,
+    }
+    const view = render(<ImageBody {...preview} />)
+    const node = decodedImage()
+    fireEvent.dragStart(node, { dataTransfer: {} })
+    const [, source] = beginImageDrag.mock.calls[0]!
+    const read = source.read(new AbortController().signal)
+    const useTabInfo: ImageBodyProps['useTabInfo'] = () => {
+      const info = initial.useTabInfo()
+      return { ...info, tab: { ...info.tab, visible: false } }
+    }
+    view.rerender(<ImageBody {...preview} useTabInfo={useTabInfo} />)
+    expect(node.draggable).toBe(false)
+    expect(source.signal.aborted).toBe(true)
+    original.resolve(await initial.readOriginal({ sessionId: initial.sessionId, path: 'photo.png' }, new AbortController().signal))
+    await expect(read).resolves.toBeUndefined()
+  })
+
   it('keeps the image non-draggable, then shows it after decoding succeeds', async () => {
-    render(<ImageBody {...props('photo.svg')} />)
+    const initial = props('photo.svg')
+    const data = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>')
+    const offer = vi.fn()
+    render(<ImageBody {...initial} content={{ kind: 'bytes', data, version: 'v1' }} beginImageDrag={offer} />)
     const image = await screen.findByRole('img', { hidden: true })
     Object.defineProperty(image, 'naturalWidth', { configurable: true, value: 50 })
     expect(image.getAttribute('alt')).toBe('Image preview: photo.svg')
@@ -94,6 +317,9 @@ describe('ImageBody', () => {
     expect(image.parentElement?.hasAttribute('hidden')).toBe(true)
     fireEvent.load(image)
     expect(image.parentElement?.hasAttribute('hidden')).toBe(false)
+    expect(image.draggable).toBe(false)
+    fireEvent.dragStart(image, { dataTransfer: {} })
+    expect(offer).not.toHaveBeenCalled()
     expect(screen.queryByRole('status')).toBeNull()
     expect(screen.getByRole('button', { name: 'Choose zoom' }).textContent).toContain('100%')
   })

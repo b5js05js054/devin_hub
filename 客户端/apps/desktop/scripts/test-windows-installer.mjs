@@ -86,7 +86,7 @@ Section
 SectionEnd
 `)
   const compiler = await getMakeNsisPath()
-  await execute(compiler.path, ['/V2', payloadSource], { ...childOptions, env: { ...childOptions.env, ...compiler.env } })
+  await execute(compiler.path, ['/V2', '-INPUTCHARSET', 'UTF8', payloadSource], { ...childOptions, env: { ...childOptions.env, ...compiler.env } })
   if (sign) await sign({ path: join(payload, `${productName}.exe`), hash: 'sha256', isNest: false })
   const sourceStrings = await readFile(join(appRoot, 'installer', 'strings.nsh'), 'utf8')
   for (const language of ['en_US', 'zh_CN']) {

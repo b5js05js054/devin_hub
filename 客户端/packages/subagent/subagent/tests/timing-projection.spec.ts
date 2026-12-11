@@ -1,5 +1,15 @@
 import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import Include from '@deepseek-ai/cordis-plugin-include'
+import FileSystem from '@deepseek-ai/dsh-fs-sandbox'
+import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { Context } from '@deepseek-ai/cordis'
 import SessionStore from '@deepseek-ai/dsh-session'
 import type { SessionEvent, TurnEndReason } from '@deepseek-ai/dsh-session'
@@ -66,7 +76,7 @@ describe('subagent timing projection', () => {
       event('turn/end', 5, 4_100),
       event('turn/start', 6, 10_000),
       event('turn/end', 7, 12_000),
-    ])).toEqual({ settledMs: 5_100, lastTurnCompleted: true })
+    ])).toEqual({ settledMs: 5_100, lastTurnCompleted: true, lastTurnOutcome: 'completed' })
   })
 
   it('exposes an open turn start and never subtracts time for reversed boundaries', () => {
@@ -79,21 +89,75 @@ describe('subagent timing projection', () => {
     ])).toEqual({ settledMs: 0, active: { since: 2_000, through: 2_500 } })
   })
 
-  it('publishes only the latest closed turn completion and clears it when another turn opens', () => {
-    expect(fold([
-      event('turn/start', 0, 100),
-      event('subagent/descriptor', 1, 110),
-      event('turn/end', 2, 200),
-      event('turn/start', 3, 300),
-      event('turn/end', 4, 400, { kind: 'interrupted' }),
-    ])).toEqual({ settledMs: 200, lastTurnCompleted: false })
+  it('projects successful, failed, cancelled, and interrupted outcomes without closing an open turn', () => {
+    const prefix = [event('turn/start', 0, 100), event('subagent/descriptor', 1, 110)]
+    expect(fold([...prefix, event('turn/end', 2, 200)])).toEqual({
+      settledMs: 100, lastTurnCompleted: true, lastTurnOutcome: 'completed',
+    })
+    expect(fold([...prefix, event('turn/end', 2, 200, { kind: 'error', error: { message: 'failed', code: 'UNKNOWN' } })]))
+      .toEqual({ settledMs: 100, lastTurnCompleted: false, lastTurnOutcome: 'failed' })
+    expect(fold([...prefix, event('turn/end', 2, 200, { kind: 'aborted', reason: { kind: 'user' } })]))
+      .toEqual({ settledMs: 100, lastTurnCompleted: false, lastTurnOutcome: 'cancelled' })
+    expect(fold([...prefix, event('turn/end', 2, 200, { kind: 'interrupted' })]))
+      .toEqual({ settledMs: 100, lastTurnCompleted: false, lastTurnOutcome: 'interrupted' })
+    expect(fold([...prefix, event('turn/end', 2, 200), event('turn/start', 3, 300)]))
+      .toEqual({ settledMs: 100, active: { since: 300, through: 300 } })
+  })
 
-    expect(fold([
-      event('turn/start', 0, 100),
-      event('subagent/descriptor', 1, 110),
-      event('turn/end', 2, 200),
-      event('turn/start', 3, 300),
-    ])).toEqual({ settledMs: 100, active: { since: 300, through: 300 } })
+  it.each([
+    [{ kind: 'forked' }, 'interrupted'],
+    [{ kind: 'blocked' }, 'stopped'],
+    [{ kind: 'max-tokens' }, 'stopped'],
+  ] satisfies [TurnEndReason, string][])('does not claim success for %j', (reason, outcome) => {
+    expect(fold([event('turn/start', 0, 100), event('subagent/descriptor', 1, 110), event('turn/end', 2, 200, reason)]))
+      .toEqual({ settledMs: 100, lastTurnCompleted: false, lastTurnOutcome: outcome })
+  })
+
+  it('publishes committed turn outcomes and clears the previous outcome through a real Loader composition', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'subagent-outcome-loader-'))
+    const ctx = new Context()
+    onTestFinished(async () => {
+      await ctx.fiber.dispose()
+      // Only this test owns the directory returned by mkdtemp.
+      await rm(directory, { recursive: true, force: true })
+    })
+    const path = join(directory, 'cordis.yml')
+    await writeFile(path, JSON.stringify([
+      { name: 'cordis:sessions' },
+      { name: 'cordis:projections' },
+      { name: 'cordis:prompt' },
+      { name: 'cordis:policy', config: { mode: 'danger-full-access', workspaceRoot: directory } },
+      { name: 'cordis:fs', config: { cwd: directory } },
+      { name: 'cordis:directory', config: { defaultDirectory: directory } },
+      { name: 'cordis:subagents' },
+    ]))
+    await ctx.plugin(Loader)
+    Object.assign(ctx.loader.builtins, { include: Include, sessions: SessionStore, projections: SessionProjectionRegistry,
+      prompt: SystemPrompt, policy: SandboxPolicy, fs: FileSystem, directory: WorkingDirectory, subagents: SubagentRuntime })
+    await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(path).href } })
+    await ctx.loader.await()
+    const child = ctx.sessions.create()
+    child.append('turn/start', { turn: 1 })
+    child.append('subagent/descriptor', { version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'continuable', provider: 'spawn', label: 'worker' })
+    expect(ctx.sessionProjections.snapshot(child).values.subagentTiming?.lastTurnOutcome).toBeUndefined()
+    const settlements: readonly [TurnEndReason, string][] = [
+      [{ kind: 'completed' }, 'completed'],
+      [{ kind: 'error', error: { message: 'provider unavailable', code: 'UNKNOWN' } }, 'failed'],
+      [{ kind: 'aborted', reason: { kind: 'user' } }, 'cancelled'],
+      [{ kind: 'interrupted' }, 'interrupted'],
+      [{ kind: 'blocked' }, 'stopped'],
+    ]
+    for (const [index, [reason, outcome]] of settlements.entries()) {
+      if (index > 0) child.append('turn/start', { turn: index + 1 })
+      expect(ctx.sessionProjections.snapshot(child).values.subagentTiming?.lastTurnOutcome).toBeUndefined()
+      child.append('turn/end', { turn: index + 1, reason })
+      expect(ctx.sessionProjections.snapshot(child).values.subagentTiming).toMatchObject({
+        lastTurnCompleted: outcome === 'completed', lastTurnOutcome: outcome,
+      })
+    }
+    const entry = [...ctx.loader.entries()].find(entry => entry.options.name === 'cordis:subagents')!
+    await entry.fiber!.dispose()
+    expect(ctx.sessionProjections.snapshot(child).values.subagentTiming).toBeUndefined()
   })
 
   it('ignores completed pre-descriptor turns and unrelated events', () => {

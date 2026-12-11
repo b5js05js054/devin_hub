@@ -670,7 +670,7 @@ describe('QueueDock', () => {
     expect(button).toHaveProperty('disabled', false)
     fireEvent.click(button)
     await waitFor(() => {
-      expect(updateQueue).toHaveBeenCalledWith(iid('i-steer'), { kind: 'steer' })
+      expect(updateQueue).toHaveBeenCalledWith(iid('i-steer'), { kind: 'steer', interrupt: true })
     })
 
     act(() => { source.push({ ...running, running: false }) })

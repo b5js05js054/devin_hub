@@ -3,7 +3,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
 import { readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   app,
@@ -44,7 +44,7 @@ import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashRep
 import { openWelcomeWindow } from './welcome-window.ts'
 import { WELCOME_IPC, needsWelcome } from './welcome-api.ts'
 import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-backend.ts'
-import { downloadRelayUpdate } from './relay-update.ts'
+import { downloadRelayUpdate, launchWindowsRelayInstaller } from './relay-update.ts'
 import { DesktopRelayUpdateFlow } from './relay-update-flow.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
@@ -664,6 +664,12 @@ async function main(): Promise<void> {
     },
     download: update => downloadRelayUpdate(update, (input, init) => net.fetch(input, init), () => undefined),
     install: async (file) => {
+      if (process.platform === 'win32' && extname(file).toLowerCase() === '.exe') {
+        if (!await quitConfirmation.confirm() || quitting || shellInstallerOwnsQuit || sessionEnding) return
+        await launchWindowsRelayInstaller(file)
+        finishQuit()
+        return
+      }
       const failure = await shell.openPath(file)
       if (failure !== '') throw new Error(failure)
       app.quit()
@@ -1291,6 +1297,7 @@ async function main(): Promise<void> {
   })
   if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { sessionEnding = true })
   const finishQuit = (): void => {
+    if (quitting || shellInstallerOwnsQuit) return
     quitting = true
     shuttingDown = true
     updateJournal?.action('quit-requested')

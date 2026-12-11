@@ -169,7 +169,7 @@ export function harness(script: Record<number, RemoteResult<WorkspaceFileText>> 
     loadPage: face.loadPage,
     reloadPages: face.reloadPages,
     prepareRenderer: face.prepareRenderer, loadAll: face.loadAll,
-    reloadAll: face.reloadAll,
+    reloadAll: face.reloadAll, readOriginal: face.readOriginal,
     addResource: face.addResource, setResources: face.setResources,
     useDocumentPreviews: () => definitions,
     renderSlot,

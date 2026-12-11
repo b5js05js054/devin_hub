@@ -959,7 +959,7 @@ describe('workspace browser rows', () => {
     }
   })
 
-  it('completed hover card shows the Completed status line', () => {
+  it('shows an unread reminder in the row and hover card', () => {
     vi.useFakeTimers()
     try {
       const node: SessionNode = {
@@ -970,7 +970,7 @@ describe('workspace browser rows', () => {
       fireEvent.pointerEnter(screen.getByRole('treeitem').parentElement as HTMLElement)
       act(() => { vi.advanceTimersByTime(800) })
       // Row's visually-hidden reminder label plus the hover card's status line.
-      expect(screen.getAllByText('已完成')).toHaveLength(2)
+      expect(screen.getAllByText('未读')).toHaveLength(2)
     } finally {
       vi.useRealTimers()
     }

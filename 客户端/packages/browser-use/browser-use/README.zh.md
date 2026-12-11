@@ -35,6 +35,8 @@ kind: "package-reference"
 
 Desktop 为每个已租用的侧栏客体创建一个 `LocalTabDebugger`。用户须确认自己开发此页，文档地址须匹配，且源须为回环 HTTP(S) 地址。每次操作都会重新检查授权和客体。主框架导航、调试器断开和释放租约都会使授权失效。操作入口见[侧栏控件](../../client/ui-sidebar-browser/README.zh.md#use-this-package)。
 
+`browser/request` 瀑布事件携带会话归属和本地取消信号，与可序列化桥接请求分离；只有未绑定响应才会委派。Desktop 应用管理自己的私有同页执行器和客体生命周期，见 [Desktop 授权](../../../apps/desktop/README.zh.md#installation-ownership)。
+
 提供方 在释放注册前停止接收工具调用、关闭资源并等待自己拥有的工作结束。`ctx.browserUse.providerName` 在释放之前持续报告已注册名称。
 
 -----

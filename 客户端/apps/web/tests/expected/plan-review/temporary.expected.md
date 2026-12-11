@@ -5,3 +5,10 @@
   - list:
     - listitem: Keep the complete document readable.
     - listitem: Ask before implementation.
+  - form "Send review feedback":
+    - paragraph: "Target Session: session-{{uuid}}"
+    - text: Artifact location or identifier
+    - textbox "Artifact location or identifier"
+    - text: Review comment
+    - textbox "Review comment"
+    - button "Send feedback" [disabled]

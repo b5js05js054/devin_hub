@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-07-subagent-session-primary.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-07-subagent-session-primary.md
+/agent-note-main-session-primary-routing-for-subagents:
+  en: 3373ad4b799ee6de
+  zh: db8c354fdec76001
+/agent-note-main-session-primary-routing-for-subagents/problem:
+  en: 93a934c92a2b2caa
+  zh: b8eea0efe4a6d560
+/agent-note-main-session-primary-routing-for-subagents/decision:
+  en: 0bd7e24557e72bb2
+  zh: c98ee7d75ae5f37d
+/agent-note-main-session-primary-routing-for-subagents/alternatives-considered:
+  en: 051bc48f771545de
+  zh: 5e2d94907bc25d83
+/agent-note-main-session-primary-routing-for-subagents/consequences:
+  en: 9e9e7c2808337e3a
+  zh: 172f7ca51c656269

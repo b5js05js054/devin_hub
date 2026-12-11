@@ -16,6 +16,11 @@ export function apply(ctx) {
   const calls = [0, 0, 0]
   let delegated = 0
 
+  // Preserve the pre-inheritance durable policy while new settings normalize primary to session.
+  ctx.on('agent/created', ({ agent }) => {
+    if (agent.session.header.parentSession === undefined) agent.session.append('subagent/model-selection-policy', policy)
+  }, { prepend: true })
+
   ctx.on('agent/created', async ({ agent }) => {
     if (agent.session.header.parentSession === undefined) await ctx.agentPresets.select(agent, 'parent')
     const descriptor = agent.session.snapshotEvents().find(event => event.type === 'subagent/descriptor')

@@ -35,3 +35,10 @@
     - listitem:
       - strong: No tests or config changes
       - text: unless they already exist and directly validate the flag's presence.
+  - form "Send review feedback":
+    - paragraph: "Target Session: session-{{uuid}}"
+    - text: Artifact location or identifier
+    - textbox "Artifact location or identifier"
+    - text: Review comment
+    - textbox "Review comment"
+    - button "Queue feedback" [disabled]

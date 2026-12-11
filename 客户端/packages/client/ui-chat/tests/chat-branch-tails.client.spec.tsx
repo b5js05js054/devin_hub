@@ -48,10 +48,12 @@ interface MessageItemProps {
   readonly t: ChatNodeViewProps['t']
   readonly referenceLabels?: readonly string[]
   readonly skillNames?: readonly string[]
+  readonly retryInFlight?: boolean
+  readonly retryFailed?: boolean
 }
 
 /** Legacy-node fixture adapter for the independently registered renderers. */
-function MessageItem({ node, t: translate, referenceLabels, skillNames }: MessageItemProps) {
+function MessageItem({ node, t: translate, referenceLabels, skillNames, retryInFlight = false, retryFailed = false }: MessageItemProps) {
   const kind = node.kind === 'assistant' ? 'assistant-step' : node.kind
   const viewNode: ChatConversationViewNode = {
     key: `fixture:${node.kind}:${node.seq}`,
@@ -62,7 +64,7 @@ function MessageItem({ node, t: translate, referenceLabels, skillNames }: Messag
     location: { kind: 'session' },
     visibility: 'visible',
     data: node.kind === 'model-retry'
-      ? { attempts: [node], current: node }
+      ? { attempts: [node], current: node, inFlight: retryInFlight, failed: retryFailed }
       : (node.kind === 'user' || node.kind === 'steering') && (referenceLabels !== undefined || skillNames !== undefined)
         ? {
           ...node,
@@ -204,20 +206,23 @@ describe('MessageItem arms', () => {
       value: undefined,
     })
     const exec = vi.fn().mockReturnValue(true)
-    Object.defineProperty(document, 'execCommand', {
-      configurable: true,
-      value: exec,
-    })
-    render(
-      <MessageItem t={t} node={{
-        kind: 'user', seq: 1, time: 1_000,
-        content: [{ type: 'text', text: 'fallback body' }] as never,
-        source: null,
-      }}
-      />,
-    )
-    fireEvent.click(screen.getByRole('button', { name: '复制' }))
-    expect(exec).toHaveBeenCalledWith('copy')
+    const previousExec = Object.getOwnPropertyDescriptor(document, 'execCommand')
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: exec })
+    try {
+      render(
+        <MessageItem t={t} node={{
+          kind: 'user', seq: 1, time: 1_000,
+          content: [{ type: 'text', text: 'fallback body' }] as never,
+          source: null,
+        }}
+        />,
+      )
+      fireEvent.click(screen.getByRole('button', { name: '复制' }))
+      expect(exec).toHaveBeenCalledWith('copy')
+    } finally {
+      if (previousExec === undefined) Reflect.deleteProperty(document, 'execCommand')
+      else Object.defineProperty(document, 'execCommand', previousExec)
+    }
   })
 
   it('user copy never claims success when the host rejects the write', async () => {
@@ -877,132 +882,58 @@ describe('MessageItem arms', () => {
     expect(row.getAttribute('aria-expanded')).toBeNull()
   })
 
-  it('collapses retry details behind the durable model retry status', () => {
+  it('counts down only while a retry is waiting and keeps the current count visible in flight', () => {
     vi.useFakeTimers()
     vi.setSystemTime(10_000)
-    const view = render(
-      <MessageItem
-        t={t}
-        node={{
-          kind: 'model-retry',
-          retryId: RETRY_ID,
-          seq: 5,
-          time: 10_000,
-          retryState: 'scheduled',
-          turn: 1,
-          step: 0,
-          provider: 'mock',
-          mode: 'normal',
-          policyKey: 'mock-normal',
-          retry: 1,
-          maxRetries: 2,
-          delayMs: 2_500.4,
-          failure: { code: 'TRANSPORT', message: '连接被重置' },
-        }}
-      />,
-    )
-    const details = view.container.querySelector('details')
-    const summary = view.container.querySelector('summary')
-    expect(details?.open).toBe(false)
-    expect(details?.dataset.active).toBe('true')
-    expect(view.getByRole('status').textContent).toBe('正在重试模型请求（1/2） · 3s')
-    expect(view.getByText('重试延迟：').parentElement?.textContent).toBe('重试延迟：2500毫秒')
-    expect(view.getByText('失败原因：').parentElement?.textContent).toBe('失败原因：连接被重置')
-
+    const first = {
+      kind: 'model-retry', retryId: RETRY_ID, seq: 5, time: 10_000, turn: 1, step: 1,
+      retryState: 'scheduled', provider: 'mock', mode: 'normal', policyKey: 'mock-normal',
+      retry: 1, maxRetries: 2, delayMs: 2_500.4, failure: { code: 'TRANSPORT', message: '连接被重置' },
+    } as const
+    const view = render(<MessageItem t={t} node={first} />)
+    const status = view.getByRole('status')
+    expect(status.textContent).toMatch(/正在重试模型请求（1\/2） · 3(?:s|秒)$/)
     act(() => { vi.advanceTimersByTime(1_100) })
-    expect(view.getByRole('status').textContent).toBe('正在重试模型请求（1/2） · 2s')
+    expect(status.textContent).toMatch(/ · 2(?:s|秒)$/)
     act(() => { vi.advanceTimersByTime(1_000) })
-    expect(view.getByRole('status').textContent).toBe('正在重试模型请求（1/2） · 1s')
+    expect(status.textContent).toMatch(/ · 1(?:s|秒)$/)
 
-    view.rerender(
-      <MessageItem
-        t={t}
-        node={{
-          kind: 'model-retry',
-          retryId: RETRY_ID,
-          seq: 6,
-          time: 12_100,
-          retryState: 'scheduled',
-          turn: 2,
-          step: 0,
-          provider: 'mock',
-          mode: 'normal',
-          policyKey: 'mock-normal',
-          retry: 2,
-          maxRetries: 2,
-          delayMs: 3_500.4,
-          failure: { code: 'TRANSPORT', message: '再次断开' },
-        }}
-      />,
-    )
-    expect(view.getByRole('status').textContent).toBe('正在重试模型请求（2/2） · 4s')
+    const second = { ...first, seq: 6, time: 12_100, retry: 2, delayMs: 3_500.4 }
+    view.rerender(<MessageItem t={t} node={second} />)
+    expect(status.textContent).toMatch(/正在重试模型请求（2\/2） · 4(?:s|秒)$/)
 
-    if (summary === null) throw new Error('retry summary missing')
-    fireEvent.click(summary)
-    expect(details?.open).toBe(true)
+    const started = { ...second, retryState: 'started' } as const
+    view.rerender(<MessageItem t={t} node={started} retryInFlight />)
+    expect(status.textContent).toBe('正在重试模型请求（2/2）')
+    act(() => { vi.advanceTimersByTime(1_000) })
+    expect(status.textContent).toBe('正在重试模型请求（2/2）')
 
-    view.rerender(
-      <MessageItem t={t} node={{
-        kind: 'model-retry',
-        retryId: RETRY_ID,
-        seq: 6,
-        time: 12_100,
-        retryState: 'started',
-        turn: 2,
-        step: 0,
-        provider: 'mock',
-        mode: 'normal',
-        policyKey: 'mock-normal',
-        retry: 2,
-        maxRetries: 2,
-        delayMs: 3_500.4,
-        failure: { code: 'TRANSPORT', message: '再次断开' },
-      }}
-      />,
-    )
-    expect(details?.dataset.active).toBeUndefined()
-    expect(view.getByRole('status').textContent).toBe('已重试模型请求（2/2） · 4s')
+    view.rerender(<MessageItem t={t} node={started} />)
+    expect(status.textContent).toBe('已重试模型请求（2/2） · 4秒')
 
-    view.rerender(
-      <MessageItem t={t} node={{
-        kind: 'model-retry',
-        retryId: RETRY_ID,
-        seq: 7,
-        time: 12_100,
-        retryState: 'started',
-        turn: 3,
-        step: 0,
-        provider: 'mock',
-        mode: 'always',
-        policyKey: 'mock-always',
-        retry: 3,
-        delayMs: 3_500.4,
-        failure: { code: 'TRANSPORT', message: '继续重试' },
-      }}
-      />,
-    )
-    expect(view.getByRole('status').textContent).toBe('已重试模型请求（3/∞） · 4s')
+    view.rerender(<MessageItem t={t} node={{ ...started, mode: 'always', retry: 3 }} />)
+    expect(status.textContent).toBe('已重试模型请求（3/∞） · 4秒')
 
-    view.rerender(
-      <MessageItem t={t} node={{
-        kind: 'model-retry',
-        retryId: RETRY_ID,
-        seq: 8,
-        time: 12_100,
-        retryState: 'cancelled',
-        turn: 4,
-        step: 0,
-        provider: 'mock',
-        mode: 'normal',
-        policyKey: 'mock-normal',
-        retry: 1,
-        maxRetries: 2,
-        delayMs: 3_500.4,
-        failure: { code: 'TRANSPORT', message: '用户取消' },
-      }}
-      />,
-    )
-    expect(view.getByRole('status').textContent).toBe('模型请求重试已取消（1/2） · 4s')
+    view.rerender(<MessageItem t={t} node={{ ...first, retryState: 'cancelled' }} />)
+    expect(status.textContent).toBe('模型请求重试已取消（1/2） · 3秒')
+  })
+
+  it('distinguishes an empty answer from an unsuccessful final retry in the disclosure', () => {
+    const retry = {
+      kind: 'model-retry', retryId: RETRY_ID, seq: 5, time: 10_000, turn: 1, step: 1,
+      retryState: 'started', provider: 'mock', mode: 'normal', policyKey: 'mock-normal',
+      retry: 2, maxRetries: 2, delayMs: 125, failure: { code: 'TRANSPORT', message: '连接被重置' },
+    } as const
+    const view = render(<MessageItem t={t} node={retry} retryFailed />)
+    expect(view.getByRole('status').textContent).toContain('重试后本轮运行失败（2/2）')
+    fireEvent.click(view.getByRole('button', { name: /重试后本轮运行失败/ }))
+    expect(view.getByText('连接被重置')).toBeTruthy()
+
+    view.rerender(<MessageItem t={t} node={{
+      ...retry, failure: { code: 'EMPTY_RESPONSE', message: 'provider sent no content' },
+    }} />)
+    expect(view.getByRole('status').textContent).toContain('已重试模型请求（2/2）')
+    expect(view.getByText(/模型返回了空回复/).textContent).toContain('provider sent no content')
   })
 
 })

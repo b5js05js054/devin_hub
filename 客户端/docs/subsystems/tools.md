@@ -179,6 +179,18 @@ interface ToolRestriction {
 }
 ```
 
+<a id="tool-availability"></a>
+
+## `ToolAvailability` — current scoped admission
+
+`ToolRuntime.availability(scope?)` returns point-in-time facts from the same internal `view` resolver used by lookup, model presentation, and execution. Pass the live Agent to inspect its preset and ancestor restrictions, scoped shadowing, deferred activation, and effective presentation mode; omitting `scope` reads the global view, not a selected Session. The declaration and resolver live in [`dsh-tools`](../../packages/core/tools/src/index.ts).
+
+`visible` lists active, admitted names without the reserved `run_code` transport. `discoverable` lists admitted deferred names not yet active only when the generated discovery executor is admitted, not tools already callable; `restricted` lists known names removed by restrictions, including an explicitly denied discovery executor when deferred candidates exist. These sets distinguish scope admission from installed files, profile enablement, and Loader fiber state.
+
+`direct` and `nested` describe the effective calling mode. In `native`, `direct` equals `visible`, `nested` is empty, and `runtimeDependencies.ptcRuntime` is `not-required`. In `ptc`, an available runtime with a supported SDK renderer yields only `run_code` in `direct` and the active `visible` names in `nested`. A `missing` runtime or `unsupported-language` leaves both runnable lists empty even when `visible` still contains registrations.
+
+Availability is not a guarantee that a call succeeds: validation, execution policy, approval, guards, and cancellation still apply. The Host's [Session capability record](boot.md#session-capabilities) adds the exact live Session and composed preset; it does not infer them from package inventory or durable history.
+
 ## Execution: extensible waterfalls plus monotonic policy
 
 `ctx.tools.execute()` accepts a caller-owned `ToolExecutionInput` with a required readonly `signal`, materializes its parsed JSON arguments once into a pipeline-owned `ToolExecution`, and runs that call through `tools/pre-execute` (the reorderable allow/deny/ask waterfall) → registered monotonic guards → `tools/execute` (around-dispatch wrappers) → `projectContent` → `tools/post-execute` (inspect/replace the result) → optional definition-owned `finalizeContent` → `tools/result` (the immutable authoritative outcome). Only the `tools/execute` view may replace the required signal. The outcome is a `ToolExecutionResult`.

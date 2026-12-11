@@ -43,6 +43,8 @@
 #   scripts/gen-preset-declaration.mjs; an empty roster reproduces this patch
 #   WITHOUT the gesture line (and without this note), byte for byte.
 - insert:
+  - id: expert-identity
+    name: ./lib/agent-identity.js
   - id: dsh-expert-orchestrator
     name: bailan-expert-orchestrator
   # Typert Remote root service for expert source management: exposes the
@@ -271,4 +273,5 @@
           name: '@deepseek-ai/dsh-tool-browser'
           config:
             headed: !!js process.platform === 'win32'
+            unbound: !!js "ctx.get('profileContext')?.name === 'desktop' ? 'refuse' : 'cli'"
 

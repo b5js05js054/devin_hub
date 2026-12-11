@@ -5,6 +5,43 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ConversationKey } from './locales.ts'
 
 /**
+ * Check projected image count and encoded byte limits for an entire intake batch.
+ * @param t - conversation locale.
+ * @param limits - live Host limits, when published.
+ * @param existing - sizes of images already in the draft.
+ * @param files - candidate files; only Host-listed image types count.
+ * @returns localized failure, or null when intake can continue.
+ */
+export function imageBatchLimitError(
+  t: Translate<ConversationKey>, limits: ImageAttachmentLimits | undefined,
+  existing: readonly number[], files: readonly File[],
+): string | null {
+  if (limits === undefined) return null
+  const mediaTypes: readonly string[] = limits.mediaTypes
+  const incoming = files.filter(file => mediaTypes.includes(file.type))
+  if (existing.length + incoming.length > limits.maxImagesPerMessage) return attachmentErrorText(t, 'TOO_MANY_IMAGES', limits)
+  if (incoming.some(file => file.size > limits.maxImageBytes)) return attachmentErrorText(t, 'IMAGE_TOO_LARGE', limits)
+  const bytes = existing.reduce((sum, size) => sum + size, 0) + incoming.reduce((sum, file) => sum + file.size, 0)
+  return bytes > limits.maxMessageImageBytes ? attachmentErrorText(t, 'IMAGES_TOO_LARGE', limits) : null
+}
+
+/**
+ * Check the displayed raster's intrinsic dimensions against the current Host limits.
+ * @param t - conversation locale.
+ * @param limits - live Host limits.
+ * @param width - decoded image width.
+ * @param height - decoded image height.
+ * @returns localized failure, or null within the image limits.
+ */
+export function previewImageDimensionError(
+  t: Translate<ConversationKey>, limits: ImageAttachmentLimits, width: number, height: number,
+): string | null {
+  if (width * height > limits.maxImagePixels) return attachmentErrorText(t, 'IMAGE_TOO_MANY_PIXELS', limits)
+  if (Math.max(width, height) > limits.maxImageDimension) return attachmentErrorText(t, 'IMAGE_DIMENSION_TOO_LARGE', limits)
+  return null
+}
+
+/**
  * Byte count as user-facing megabytes (`10MB`, `2.5MB`).
  * @param bytes - the byte count.
  * @returns the rounded megabyte text.

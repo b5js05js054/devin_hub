@@ -16,7 +16,12 @@ export interface DocumentTextPage {
  */
 export type DocumentContent =
   | { readonly kind: 'text'; readonly text: string; readonly pages: readonly DocumentTextPage[]; readonly eof: boolean }
-  | { readonly kind: 'bytes'; readonly data: Uint8Array<ArrayBuffer> }
+  | {
+    readonly kind: 'bytes'
+    readonly data: Uint8Array<ArrayBuffer>
+    /** Host file version, when these bytes are a complete original resource read. */
+    readonly version?: string
+  }
   | {
     readonly kind: 'renderer'
     /** Changes on reload or implementation replacement; retained contents belong to one revision. */

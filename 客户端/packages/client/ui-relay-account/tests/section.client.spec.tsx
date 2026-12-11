@@ -39,6 +39,24 @@ function mount(view: RelaySnapshot['view'], overrides: Partial<Omit<RelayAccount
   return { ...actions, changeAccount: (view: RelaySnapshot['view']) => { snapshot = { view, failed: false }; rendered.rerender(element()) } }
 }
 
+it('preserves purchase confirmation and retries only the shop reads after a refresh failure', async () => {
+  const product = { id: 7, name: 'Test pack', description: '', price: 1, durationDays: 30, cardsPerPurchase: 1 }
+  const shopCatalog = vi.fn(async () => ({ ok: true as const, catalog: { currency: 'USD', items: [product] } }))
+  const shopOrders = vi.fn(async () => ({ ok: true as const, orders: [] }))
+  const actions = mount(signedIn, { shopCatalog, shopOrders })
+  await act(async () => { await Promise.resolve() })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.shopOpen })) })
+  shopOrders.mockRejectedValueOnce(new Error('offline'))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.shopBuyBalance })) })
+  expect(screen.getByText('purchased')).toBeTruthy()
+  expect(screen.getByText(en.shopRefreshFailed)).toBeTruthy()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.shopRetryRefresh })) })
+  expect(screen.queryByText(en.shopRefreshFailed)).toBeNull()
+  expect(screen.getByText('purchased')).toBeTruthy()
+  expect(shopOrders).toHaveBeenCalledTimes(3)
+  expect(actions.shopBuyWithBalance).toHaveBeenCalledExactlyOnceWith(7)
+})
+
 it('starts browser sign-in and localizes a refused start', async () => {
   const startSignIn = vi.fn(async () => ({ ok: false as const, code: 'network' as const, message: '' }))
   mount(signedOut, { startSignIn })

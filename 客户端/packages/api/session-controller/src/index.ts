@@ -34,6 +34,7 @@ import { readWorkspaceMatch } from './message-search.ts'
 import { workspaceUsage } from './workspace-insights.ts'
 import { buildModelCatalog, hasProviderApiKey } from './catalog.ts'
 import { installModelSelectionProjection } from './model-selection-projection.ts'
+import { continuationProjectionDefinition } from './continuation.ts'
 import { SessionSkillCatalog } from './skill-catalog.ts'
 import { SessionMediaReferences } from './media-references.ts'
 import { ArchivedSessionGate } from './archived-session-gate.ts'
@@ -60,6 +61,7 @@ import type {
   SessionPageRequest,
   SessionPromptRequest,
   SessionPromptValue,
+  SessionReadingRequest,
   SessionRenameRequest,
   SessionRenameValue,
   SessionIndexRequest,
@@ -99,6 +101,20 @@ declare module '@deepseek-ai/cordis' {
  */
 function addressedSession(request: { readonly address: SessionAddress }): SessionId {
   return request.address.kind === 'session' ? request.address.sessionId : request.address.childSessionId
+}
+
+/** Validate reading input for SRC dispatch and enforce refinements absent from the codec. */
+function validReadingRequest(request: unknown): boolean {
+  if (typeof request !== 'object' || request === null || !('sessionId' in request)
+    || typeof request.sessionId !== 'string' || request.sessionId.length === 0 || !('action' in request)) return false
+  const { action } = request
+  if (typeof action !== 'object' || action === null || !('kind' in action)) return false
+  if (action.kind === 'mark') {
+    return 'unread' in action && typeof action.unread === 'boolean' && 'revision' in action
+      && (action.revision === null || (typeof action.revision === 'string' && action.revision.length > 0))
+  }
+  return action.kind === 'acknowledge' && 'completedSeq' in action && typeof action.completedSeq === 'number'
+    && Number.isSafeInteger(action.completedSeq) && action.completedSeq >= 0
 }
 
 /** Session Controller deployment policy. */
@@ -170,6 +186,7 @@ export class SessionController extends TypertRemoteService {
     ctx.typert.resources.register('session', { field: 'sessionId' })
     const resolved = SessionController.Config(config)
     installModelSelectionProjection(ctx)
+    ctx.sessionProjections.register(continuationProjectionDefinition)
     this.agents = new ApiSessionAgentController(ctx)
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
@@ -514,7 +531,13 @@ export class SessionController extends TypertRemoteService {
   @Remote('prompt')
   async prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<SessionPromptValue> {
     signal.throwIfAborted()
-    if (!hasPromptContent(request.content)) {
+    const continueFromSeq = request.continueFromSeq
+    if (continueFromSeq !== undefined) {
+      if (request.mode !== 'queue' || request.content.length !== 0
+        || !Number.isSafeInteger(continueFromSeq) || continueFromSeq < 0 || Object.is(continueFromSeq, -0)) {
+        throw new RemoteError('gateway/bad-request', 'continuation requires an empty queued prompt and a valid turn/end sequence', {})
+      }
+    } else if (!hasPromptContent(request.content)) {
       throw new RemoteError('gateway/bad-request', 'prompt content must include non-whitespace text or an attachment', {})
     }
     const clientTimeZone = request.clientTimeZone === undefined
@@ -530,7 +553,7 @@ export class SessionController extends TypertRemoteService {
     // The caller is recorded only when it is not the owner, so owner messages keep their exact source.
     const principal = principalOf(this.ctx.invocation)
     const source: MessageSource = {
-      kind: 'user',
+      kind: continueFromSeq === undefined ? 'user' : 'retry',
       rpcId: request.requestId,
       ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
       ...(principal === undefined ? {} : { principal }),
@@ -671,13 +694,32 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
+   * Update one ordinary Session's Host-memory reading state as the Host owner.
+   * @param request - observed reading version or exact displayed completion.
+   * @param signal - cancellation for metadata reads.
+   */
+  @Remote('markReading')
+  async markReading(request: SessionReadingRequest, signal: AbortSignal): Promise<void> {
+    if (principalOf(this.ctx.invocation) !== undefined) {
+      throw new RemoteError('remote-access/denied', 'Only the Host owner can change Session reading state', {
+        action: 'session/markReading', reason: 'owner-required',
+      })
+    }
+    if (!validReadingRequest(request)) {
+      throw new RemoteError('gateway/bad-request', 'Invalid Session reading action', {})
+    }
+    await this.controlState.markReading(request, signal)
+  }
+
+  /**
    * Stream a complete live-control baseline followed by replacement frames.
    * @param signal - cancellation owned by the Remote stream carrier.
    * @returns one complete baseline followed by live replacement frames.
    */
   @Remote({ mode: 'stream' })
   async *control(signal: AbortSignal): AsyncIterable<SessionControlFrame> {
-    for await (const frame of this.controlState.control(signal)) {
+    const includeReading = principalOf(this.ctx.invocation) === undefined
+    for await (const frame of this.controlState.control(signal, includeReading)) {
       switch (frame.type) {
         case 'baseline': {
           const projections = Object.fromEntries(Object.entries(frame.value.projections)

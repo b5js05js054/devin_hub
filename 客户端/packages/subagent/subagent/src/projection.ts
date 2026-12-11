@@ -25,6 +25,8 @@ export interface TimingState {
   descriptorSeen: boolean
   /** Whether the latest closed post-descriptor turn completed normally; absent while a turn is open or before one closes. */
   lastTurnCompleted?: boolean | undefined
+  /** Latest closed post-descriptor turn outcome. */
+  lastTurnOutcome?: SubagentTimingProjection['lastTurnOutcome'] | undefined
 }
 
 const activeIntervalSchema = z.object({
@@ -32,14 +34,18 @@ const activeIntervalSchema = z.object({
   through: z.number().int().nonnegative(),
 }).strict()
 
+const outcomeSchema = z.enum(['completed', 'failed', 'cancelled', 'interrupted', 'stopped'])
+
 const projectionSchema: z.ZodType<SubagentTimingProjection> = z.object({
   settledMs: z.number().int().nonnegative(),
   active: activeIntervalSchema.optional(),
   lastTurnCompleted: z.boolean().optional(),
-}).strict().transform(({ settledMs, active, lastTurnCompleted }) => ({
+  lastTurnOutcome: outcomeSchema.optional(),
+}).strict().transform(({ settledMs, active, lastTurnCompleted, lastTurnOutcome }) => ({
   settledMs,
   ...active === undefined ? {} : { active },
   ...lastTurnCompleted === undefined ? {} : { lastTurnCompleted },
+  ...lastTurnOutcome === undefined ? {} : { lastTurnOutcome },
 }))
 
 const timingStateSchema: z.ZodType<TimingState> = z.object({
@@ -48,12 +54,25 @@ const timingStateSchema: z.ZodType<TimingState> = z.object({
   pendingTurnStart: z.number().int().nonnegative().optional(),
   descriptorSeen: z.boolean(),
   lastTurnCompleted: z.boolean().optional(),
+  lastTurnOutcome: outcomeSchema.optional(),
 }).strict()
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
     subagentTiming: TimingState
     subagent: IdentityState
+  }
+}
+
+function turnOutcome(kind: string): NonNullable<SubagentTimingProjection['lastTurnOutcome']> {
+  switch (kind) {
+    case 'completed': return 'completed'
+    case 'aborted': return 'cancelled'
+    case 'error': return 'failed'
+    case 'interrupted':
+    case 'forked': return 'interrupted'
+    // Other registered stop reasons establish no successful completion.
+    default: return 'stopped'
   }
 }
 
@@ -71,7 +90,7 @@ export const subagentTimingProjectionDefinition = {
   init: () => ({ descriptorSeen: false, settledMs: 0 }),
   apply: (state, event) => {
     if (event.type === 'turn/start') {
-      const { lastTurnCompleted: _closed, ...openState } = state
+      const { lastTurnCompleted: _closed, lastTurnOutcome: _outcome, ...openState } = state
       return state.descriptorSeen
         ? { ...openState, active: { since: event.time, through: event.time } }
         : { ...openState, pendingTurnStart: event.time }
@@ -98,6 +117,7 @@ export const subagentTimingProjectionDefinition = {
         ...rest,
         settledMs: state.settledMs + Math.max(0, event.time - active.since),
         lastTurnCompleted: event.data.reason.kind === 'completed',
+        lastTurnOutcome: turnOutcome(event.data.reason.kind),
       }
     }
     if (state.active === undefined) return state
@@ -109,9 +129,10 @@ export const subagentTimingProjectionDefinition = {
       settledMs: state.settledMs,
       ...(state.active === undefined ? {} : { active: state.active }),
       ...(state.lastTurnCompleted === undefined ? {} : { lastTurnCompleted: state.lastTurnCompleted }),
+      ...(state.lastTurnOutcome === undefined ? {} : { lastTurnOutcome: state.lastTurnOutcome }),
     }),
   },
-  stateVersion: 3,
+  stateVersion: 4,
 } satisfies ProjectionDefinition<'subagentTiming', TimingState>
 
 interface IdentityState {

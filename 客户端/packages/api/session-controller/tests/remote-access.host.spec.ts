@@ -12,11 +12,12 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
 import type { RemoteAccessBinding, RemoteAccessRole } from '@deepseek-ai/dsh-api-remote-access'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmError } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { remoteMethods, type PeerId, type PeerScope, type Principal, type RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import type SessionController from '../src/index.ts'
 import { ApiSessionList } from '../src/list.ts'
 import type { SessionControlFrame, SessionRequestId, SessionSearchValue } from '../src/types.ts'
@@ -73,7 +74,7 @@ function guestCall(ctx: Context, method: string, args: Readonly<Record<string, u
   return ctx.typertGateway.invoke({ peer, namespace: 'session', method, args })
 }
 
-async function harness(): Promise<{
+async function harness(model?: { provider: string; model: string }): Promise<{
   readonly ctx: Context
   readonly controller: SessionController
   readonly shared: Agent
@@ -86,7 +87,7 @@ async function harness(): Promise<{
   await ctx.plugin(TypertRegistry)
   await mountAgentLoopTestDependencies(ctx)
   const loop = await mountAgentLoopTestHarness(ctx)
-  const shared = await loop.create(SHARED)
+  const shared = await loop.create(SHARED, model)
   const hidden = await loop.create(PRIVATE)
   const controller = createSessionTestController(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
   const as = (principal: Principal, method: string): Context => {
@@ -207,6 +208,35 @@ describe('Session Controller access', () => {
       { kind: 'user', rpcId: 'guest-1', principal: GUEST },
       { kind: 'user', rpcId: 'owner-1' },
     ])
+  })
+
+  it('uses the session/prompt permission and records the caller for manual continuation', async () => {
+    const { ctx, shared } = await harness({ provider: 'mock', model: 'mock' })
+    await ctx.plugin(TypertGatewayService)
+    const adapter = new MockAdapter([() => { throw new LlmError('unavailable', 'SERVER') }, textResponse('done')])
+    ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
+    shared.followup(message('original'))
+    await shared.whenIdle()
+    const failed = shared.session.snapshotEvents().findLast(event => event.type === 'turn/end')
+    if (failed === undefined) throw new Error('missing failed turn')
+    const bindings = guestPolicy(ctx, READS_SHARED)
+    const prompt = () => guestCall(ctx, 'prompt', { request: {
+      sessionId: SHARED, requestId: 'guest-retry', mode: 'queue', content: [], continueFromSeq: failed.seq,
+    } })
+
+    await expect(prompt()).rejects.toMatchObject({
+      code: 'remote-access/denied', details: { action: 'session/prompt', reason: 'no-allow' },
+    })
+    expect(adapter.requests).toHaveLength(1)
+    bindings.push({
+      role: { name: 'test:session-prompter', resource: 'session', actions: ['session/prompt'] },
+      resource: { kind: 'session', id: SHARED },
+    })
+    await expect(prompt()).resolves.toEqual({ accepted: true })
+    await shared.whenIdle()
+    expect(adapter.requests).toHaveLength(2)
+    expect(shared.session.snapshotEvents().flatMap(event => event.type === 'user/message' ? [event.data.source] : []))
+      .toContainEqual({ kind: 'retry', rpcId: 'guest-retry', principal: GUEST })
   })
 
   it('lets a non-owner read projections only in a Session its Session role names', async () => {

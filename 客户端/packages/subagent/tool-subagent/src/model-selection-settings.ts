@@ -3,7 +3,7 @@ import type { Volatile } from '@deepseek-ai/cordis'
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { resolveSmartSubagentOptions } from './smart-routing.ts'
+import { captureSmartSubagentRoute, resolveSmartSubagentOptions } from './smart-routing.ts'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
 import {
   AllowedModelRouteSchema,
@@ -58,15 +58,18 @@ export class SubagentModelSelectionConfig extends Service {
         }
       })
       binding.on('subagent/resolve-options', async (spec, provider, next) => {
-        const requested = await next()
         // Fork prefixes and external runtimes retain their independently owned model configuration.
-        if (provider.inheritsParentContext || provider.prepareContinuable === undefined
-          || !provider.capabilities.agentOptions) return requested
-        const policy = subagentSmartRoutingPolicy(binding.sessionProjections, spec.request.parent.session)
-        if (policy === undefined) return requested
+        const policy = provider.inheritsParentContext || provider.prepareContinuable === undefined
+          || !provider.capabilities.agentOptions ? undefined
+          : subagentSmartRoutingPolicy(binding.sessionProjections, spec.request.parent.session)
+        spec.signal.throwIfAborted()
+        const route = policy === undefined ? undefined
+          : captureSmartSubagentRoute(binding, spec.request.parent, policy, spec.request.task)
+        const requested = await next()
+        if (route === undefined) return requested
         const llm = binding.get('llm')
         if (llm === undefined) throw new Error('smart subagent routing requires the llm service')
-        return resolveSmartSubagentOptions(llm, policy, spec.request.task, requested, spec.signal)
+        return resolveSmartSubagentOptions(llm, route, spec.request.task, requested, spec.signal)
       })
     })
   }
@@ -82,14 +85,15 @@ export class SubagentModelSelectionConfig extends Service {
     if (enabled && allowedModels.length === 0) {
       throw new Error('enabled subagent model selection requires at least one allowed model')
     }
-    const smartRouting = this.config.smartRouting?.get()
+    const configured = this.config.smartRouting?.get()
+    const smartRouting = configured === undefined ? undefined : { ...configured, primaryModel: 'session' as const }
     if (enabled) assertSmartSubagentRouting(smartRouting, allowedModels)
     return {
       enabled, allowedModels: allowedModels.map(route => ({ ...route })),
       ...smartRouting === undefined ? {} : {
         smartRouting: {
           enabled: smartRouting.enabled,
-          ...smartRouting.primaryModel === undefined ? {} : { primaryModel: { ...smartRouting.primaryModel } },
+          primaryModel: 'session',
           ...smartRouting.lightweightModel === undefined ? {} : { lightweightModel: { ...smartRouting.lightweightModel } },
         },
       },

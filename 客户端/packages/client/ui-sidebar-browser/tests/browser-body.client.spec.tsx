@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { useSyncExternalStore } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { AgentBrowserStatus } from '@deepseek-ai/dsh-browser-use'
+import type { DesktopBrowserLeaseId } from '../src/types.ts'
 import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { createBrowserControllers, type BrowserControllerState, type BrowserInjected } from '../src/client/browser/BrowserController.ts'
 import { createBrowserStore } from '../src/client/browser/store.ts'
@@ -30,6 +32,28 @@ function hookOf<T>(store: { subscribe(listener: () => void): () => void; getSnap
       () => store.getSnapshot(),
     ))
   }
+}
+
+function agentPage(ready = false) {
+  const state = createSnapshotStore<BrowserFrameState>({ ...emptyBrowserFrame(), agentAvailable: true, agentReady: ready })
+  const allow = Promise.withResolvers<AgentBrowserStatus>()
+  const stop = Promise.withResolvers<AgentBrowserStatus>()
+  const status = (value: AgentBrowserStatus['state']): AgentBrowserStatus => ({
+    lease: 'lease' as DesktopBrowserLeaseId, sessionId: SESSION, state: value,
+  })
+  const publish = async (pending: Promise<AgentBrowserStatus>) => {
+    const grant = await pending
+    state.set({ ...state.getSnapshot(), agentState: grant.state, agentSessionId: grant.sessionId })
+    return grant
+  }
+  const authorize = vi.fn(async (_sessionId: SessionId) => publish(allow.promise))
+  const stopAgent = vi.fn(async () => publish(stop.promise))
+  const createPage: BrowserPageFactory = () => ({
+    presentation: { mount: () => () => {} },
+    frame: { getSnapshot: state.getSnapshot, subscribe: state.subscribe, authorizeAgent: authorize, stopAgent,
+      loadUrl: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), dispose: async () => {} },
+  })
+  return { state, allow, stop, authorize, stopAgent, createPage, status }
 }
 
 const absentState = {
@@ -87,6 +111,74 @@ afterEach(async () => {
 })
 
 describe('BrowserBody', () => {
+  it('states that the Agent is not connected without opening a page', () => {
+    const mounted = mountBrowser()
+    expect(mounted.view.getByText('Agent 尚未获得此页控制权')).toBeDefined()
+    expect(mounted.view.container.querySelector('iframe')).toBeNull()
+    expect(mounted.view.queryByRole('button', { name: zh['agent.allow'] })).toBeNull()
+    expect(mounted.view.queryByRole('button', { name: zh['agent.stop'] })).toBeNull()
+  })
+
+  it('binds Allow to this Session, blocks duplicate requests and requires an explicit Allow after Stop', async () => {
+    const h = agentPage()
+    const mounted = mountBrowser(undefined, { createPage: h.createPage })
+    const allow = mounted.view.getByRole('button', { name: zh['agent.allow'] })
+    expect(allow).toHaveProperty('disabled', true)
+    act(() => { h.state.set({ ...h.state.getSnapshot(), agentReady: true }) })
+    fireEvent.click(allow)
+    expect(mounted.view.getByRole('button', { name: '正在授权…' })).toHaveProperty('disabled', true)
+    fireEvent.click(mounted.view.getByRole('button', { name: '正在授权…' }))
+    await waitFor(() => expect(h.authorize).toHaveBeenCalledExactlyOnceWith(SESSION))
+    await act(async () => { h.allow.resolve(h.status('active')) })
+    expect(mounted.view.getByText('绑定会话：session')).toBeDefined()
+    fireEvent.click(mounted.view.getByRole('button', { name: zh['agent.stop'] }))
+    expect(mounted.view.getByRole('button', { name: '正在停止…' })).toHaveProperty('disabled', true)
+    expect(mounted.view.queryByRole('button', { name: zh['agent.allow'] })).toBeNull()
+    await act(async () => { h.stop.resolve(h.status('stopped')) })
+    expect(mounted.view.getByText(zh['agent.stopped'])).toBeDefined()
+    mounted.view.unmount()
+    const remounted = mounted.remount()
+    expect(remounted.getByRole('button', { name: zh['agent.allow'] })).toHaveProperty('disabled', false)
+    expect(h.authorize).toHaveBeenCalledOnce()
+    fireEvent.click(remounted.getByRole('button', { name: zh['agent.allow'] }))
+    await waitFor(() => expect(h.authorize).toHaveBeenCalledTimes(2))
+  })
+
+  it('shows localized authorization failures without publishing a grant and allows a deliberate retry', async () => {
+    const h = agentPage(true)
+    const mounted = mountBrowser(undefined, { createPage: h.createPage })
+    fireEvent.click(mounted.view.getByRole('button', { name: zh['agent.allow'] }))
+    await act(async () => { h.allow.reject(new Error('private IPC detail')) })
+    expect(mounted.view.getByRole('alert').textContent).toBe('授权未确认。请检查页面后重试。')
+    expect(mounted.view.queryByText('private IPC detail')).toBeNull()
+    expect(mounted.view.getByText(zh['agent.unbound'])).toBeDefined()
+    expect(mounted.view.getByRole('button', { name: zh['agent.allow'] })).toHaveProperty('disabled', false)
+  })
+
+  it('does not claim Stop succeeded when it fails and keeps the Stop retry available', async () => {
+    const h = agentPage(true)
+    const mounted = mountBrowser(undefined, { createPage: h.createPage })
+    act(() => { h.state.set({ ...h.state.getSnapshot(), agentState: 'active', agentSessionId: SESSION }) })
+    fireEvent.click(mounted.view.getByRole('button', { name: zh['agent.stop'] }))
+    await act(async () => { h.stop.reject(new Error('private stop detail')) })
+    expect(mounted.view.getByRole('alert').textContent).toBe('停止未确认。请重试停止，或关闭此浏览器标签页。')
+    expect(mounted.view.getByText(zh['agent.active'])).toBeDefined()
+    expect(mounted.view.getByRole('button', { name: zh['agent.stop'] })).toHaveProperty('disabled', false)
+    expect(mounted.view.queryByRole('button', { name: zh['agent.allow'] })).toBeNull()
+  })
+
+  it('retains pending authorization across body remounts without granting again', async () => {
+    const h = agentPage(true)
+    const mounted = mountBrowser(undefined, { createPage: h.createPage })
+    fireEvent.click(mounted.view.getByRole('button', { name: zh['agent.allow'] }))
+    mounted.view.unmount()
+    const remounted = mounted.remount()
+    expect(remounted.getByRole('button', { name: '正在授权…' })).toHaveProperty('disabled', true)
+    await waitFor(() => expect(h.authorize).toHaveBeenCalledOnce())
+    await act(async () => { h.allow.resolve(h.status('active')) })
+    expect(remounted.getByRole('button', { name: zh['agent.stop'] })).toBeDefined()
+  })
+
   it('reports each unavailable protocol operation when the user opens local debugging on an iframe', () => {
     const mounted = mountBrowser({ url: 'http://127.0.0.1:3000/' })
     fireEvent.click(mounted.view.getByRole('button', { name: '本地开发调试' }))

@@ -1,21 +1,22 @@
 /** Read-only Markdown viewer for logged plans and temporary review documents. */
 import { useMemo } from 'react'
 import { FileTypeIcon, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from './plan-resource.ts'
 import { isReviewPreviewAddress } from './review-preview.ts'
 import { planFailureLine } from './failure-line.ts'
+import { planFeedbackSource } from './feedback-source.ts'
 import css from './PlanPreview.module.css'
 
-type PlanPreviewProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<'plan'>
+type PlanPreviewProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<'plan'> & PropsRenderFactories
 
 /**
  * Render the submitted plan with its complete Markdown.
  * @param props - Framework-bound tab identity, resource, and copy.
  * @returns the plan document or a localized loading/failure state.
  */
-export function PlanPreview({ useTabInfo, useResource, t }: PlanPreviewProps) {
+export function PlanPreview({ useTabInfo, useResource, t, renderFactorySlot, sessionId }: PlanPreviewProps) {
   const tab = useTabInfo()
   const resource = useResource<'plan'>(tab.tab.navigation.address)
   const temporary = isReviewPreviewAddress(tab.tab.navigation.address)
@@ -32,9 +33,14 @@ export function PlanPreview({ useTabInfo, useResource, t }: PlanPreviewProps) {
       {!temporary && resource.failure !== undefined && <p>{planFailureLine(t, resource.failure)}</p>}
     </div>
   )
+  const source = planFeedbackSource(tab.tab.navigation.address, plan, sessionId)
   return (
     <section className={css.preview} data-plan-preview={'callId' in plan ? plan.callId : tab.tab.navigation.address} aria-label={plan.title}>
       <div className={css.document}><MarkdownText text={plan.markdown} labels={labels} /></div>
+      {renderFactorySlot('conversation.review.feedback', {
+        artifact: source ?? { kind: 'plan', sessionId, address: tab.tab.navigation.address, title: plan.title },
+        unavailable: source === undefined || (!temporary && resource.status !== 'live'),
+      })}
     </section>
   )
 }

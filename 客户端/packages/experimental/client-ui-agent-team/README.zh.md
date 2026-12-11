@@ -39,7 +39,11 @@ Roster 下方的“子智能体”分区列出 Lead 的直接 child 中不属于
 
 这些行没有持久的 roster 阶段。本地专家共享根任务板。向可续写的专家发送后续信息时，使用 Team 的 `list_agents` 工具返回的目标。
 
+本地非成员 child 行和有归属的 job 行使用确切的 parent/child 或 owner/job id 调用可选的 `delegation.identity` Factory。没有提供方时不会显示注释。只有 `agentTeam.members` 中的 id 才能确立正式成员资格；名称、`expert:` label、title、预设与身份注释都不会新增成员。身份记录和来源元数据归贡献方所有，与任务状态相互独立。
+
 ### 查看任务板
+
+启用 Agent Teams 组合后，也可从[会话信息](../../client/ui-workspace/README.zh.md#session-information)的**共享任务**章节查看当前团队的任务板。
 
 可开始的 pending 任务使用 idle 灰点，被依赖阻塞的 pending 任务使用 warning 橙点，in-progress 任务使用 ongoing loading，completed 任务使用 done 绿点。
 

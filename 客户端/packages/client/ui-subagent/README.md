@@ -29,11 +29,15 @@ The session header keeps the current session title as the lineage breadcrumb; wh
 
 This package registers the `dsh-resource://subagentchat/session/<child>?parent=<parent>&mode=<mode>` resource and builtin Sidebar tab type. The resource retains the child `SessionReference` directly from its address without refreshing the parent catalog, and releases the reference when the tab record closes. The tab renders the shared `conversation.content` Factory through `sidebar.chat.conversation`, fixes the local View to Chat, and omits the main Conversation header and width controls.
 
+**Session information** includes the selected Session’s subagent tree. Rows use the same child addresses, identity annotations, and right Sidebar action as the header catalog.
+
 ### Browsing the tree
 
 Hovering a trigger opens its catalog after 150ms; leaving both trigger and catalog closes it after 120ms. Clicking the descendant-count trigger pins its catalog until outside click or Escape from the trigger or tree. Breadcrumb-title clicks navigate to the corresponding conversation.
 
-Rows display mode plus activity and an optional log-backed title; running uses the shared ongoing loader, an inactive child whose latest closed turn completed normally uses the shared success dot, and other inactive children use the shared idle dot. Every row reserves the same 14px status column, centering smaller dots so titles align with the loader state. The compact header trigger vertically centers its activity glyph and count with a 4px gap. The trailing column stacks total durable provider usage above active-turn duration. Keyboard navigation works with ArrowRight/ArrowLeft to expand and collapse branches and ArrowUp/ArrowDown, Home, End, and Escape to navigate or close the tree. An unlabeled one-shot row falls back to its session id. A row is a known leaf only after its own catalog loads empty.
+Rows display mode, activity, and an optional log-backed title. A pending user interaction takes precedence over running and the latest closed-turn outcome. Otherwise, running uses the shared ongoing loader; inactive children show completed, failed, cancelled, interrupted, or stopped from `subagentTiming`, while absent outcomes remain inactive. Every row reserves the same 14px status column, centering smaller dots so titles align with the loader state. The compact header trigger vertically centers its activity glyph and count with a 4px gap. The trailing column stacks total durable provider usage above active-turn duration. Keyboard navigation works with ArrowRight/ArrowLeft to expand and collapse branches and ArrowUp/ArrowDown, Home, End, and Escape to navigate or close the tree. An unlabeled one-shot row falls back to its session id. A row is a known leaf only after its own catalog loads empty.
+
+Local child rows, including one-shot history, and the current child header call the optional `delegation.identity` Factory with exact parent and child Session ids. Its type-only declaration is available through `@deepseek-ai/dsh-client-ui-subagent/types`; this package registers no default identity provider. Without a contribution, these positions render nothing. A provider owns identity loading, failures, unknown records, and source metadata; creation labels, titles, and presets never establish an expert identity or formal Team membership.
 
 ### Continuing a conversation
 
@@ -63,7 +67,7 @@ Breadcrumb addresses derive from the Provider-bound Session address, loaded pare
 
 ### Duration, completion, and tokens
 
-Each visible catalog level advances its own clock while it contains a running child; collapsing the level or closing the menu releases that clock. Token totals sum the four disjoint `tokenUsage` buckets. The `subagentTiming` projection sums completed-turn duration and records whether the latest closed turn ended with `completed`; opening another turn clears that completion until its own `turn/end`. Duration advances once per second only for an open turn on a running child and freezes after the child becomes inactive; an interrupted open turn is bounded by its same-cut `active.through`, never by newer session metadata.
+Each visible catalog level advances its own clock while it contains a running child; collapsing the level or closing the menu releases that clock. Token totals sum the four disjoint `tokenUsage` buckets. The `subagentTiming` projection accumulates closed-turn duration and classifies the latest `turn/end`: `completed` → completed, `error` → failed, `aborted` → cancelled, `interrupted` or `forked` → interrupted, and other reasons → stopped. Opening another turn clears the prior outcome until its own `turn/end`; neither inactivity nor an open turn establishes success. Duration advances once per second only for an open turn on a running child and freezes after the child becomes inactive; an interrupted open turn is bounded by its same-cut `active.through`, never by newer session metadata.
 
 ### Composer election
 
@@ -114,7 +118,8 @@ Append-only. This package never edits earlier request tokens.
 
 These limits define what the catalog can show and what `@` references mean; they are current package constraints.
 
-- **Non-completed inactive outcomes remain grouped** — the catalog distinguishes a latest normal completion from other inactive states, but does not distinguish failure, cancellation, refusal, token exhaustion, or a child with no closed turn; the UI exposes no Activation identity, and stopping is limited to the composer's current-turn Stop for a running continuable child.
+- **Stopped reasons remain grouped** — token exhaustion, blocked turns, and other non-success reasons share “stopped”; missing closed-turn evidence remains inactive. These are latest-turn outcomes, not proof that a multi-turn task is finished. The UI exposes no Activation identity; Stop remains limited to the current turn of a running continuable child.
+- **Expert identity is not inferred** — labels, titles, and `expert:` text do not establish an expert source or a formal Team member id. Only an installed `delegation.identity` provider can annotate the catalog; a missing provider adds no fallback identity.
 - **`@` references remain display-title text** — duplicate or renamed labels are ambiguous, so they intentionally do not acquire continuation semantics.
 
 <a id="dev-note"></a>

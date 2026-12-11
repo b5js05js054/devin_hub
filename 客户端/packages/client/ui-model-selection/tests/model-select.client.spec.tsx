@@ -79,6 +79,24 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('ModelSelect label slot', () => {
+  it('renders a billing badge separately while preserving the model name, Xhigh and request identity', async () => {
+    const model = { id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×4', reasoning: { efforts: [{ id: 'xhigh', name: 'Xhigh' }] } }
+    const directory = createSnapshotStore(state({ groups: [{ id: 'relay', name: 'BaiLan', models: [model] }], current: { provider: 'relay', model: model.id, reasoningEffort: 'xhigh' } }))
+    const select = vi.fn(async () => ({ ok: true as const, value: undefined }))
+    render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()} select={select} t={t} />)
+    const trigger = screen.getByRole('button', { name: '选择模型，当前 GPT-6.2 Astra · 福利，推理等级 Xhigh' })
+    expect(trigger.querySelector('[data-model-id]')?.firstElementChild?.textContent).toBe('GPT-6.2 Astra · 福利')
+    expect(trigger.textContent).toContain('×4')
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
+    const option = screen.getByRole('menuitemradio', { name: /GPT-6.2 Astra · 福利/ })
+    expect(option.title).toBe('GPT-6.2 Astra · 福利')
+    expect(option.textContent).toContain('×4')
+    fireEvent.click(option)
+    expect(select).not.toHaveBeenCalled()
+    expect(directory.getSnapshot().current).toEqual({ provider: 'relay', model: 'gpt-6.2-astra-fuli', reasoningEffort: 'xhigh' })
+  })
+
   it('distinguishes identical model names and ids by provider across all placements and restores labels on unload', async () => {
     const runtime = await SlotTestRuntime.create()
     onTestFinished(() => runtime.dispose())

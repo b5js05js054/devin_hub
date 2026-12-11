@@ -132,6 +132,20 @@
   gap: 6px;
 }
 
+.clientSyncFailure {
+  flex-wrap: wrap;
+}
+
+.clientSyncFailures {
+  flex-basis: 100%;
+  margin: 0;
+  padding-inline-start: 20px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
 .group {
   display: flex;
   flex-direction: column;

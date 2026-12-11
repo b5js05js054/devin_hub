@@ -2,10 +2,18 @@
 - button "卸载 @fixture/bundle": 卸载
 - switch "启用 @fixture/bundle"
 - heading "@fixture/bundle" [level=3]
-- text: v0.0.1
+- text: v0.0.1 未在配置中启用
 - paragraph:
   - code: "@fixture/bundle"
 - paragraph: Registry description for the fixture bundle.
+- heading "启用与运行状态" [level=4]
+- term: 插件文件
+- definition: 已安装到当前配置
+- term: 配置选择
+- definition: 未在配置中启用
+- term: 组件状态
+- definition: 共 3 个 · 3 已停用
+- paragraph: 插件已启用不代表当前会话一定可用：Agent 预设、权限、模型和外部服务会决定哪些工具能够运行。
 - heading "包含的组件" [level=4]
 - text: 共 3 个 · 3 已停用
 - list:
@@ -26,6 +34,6 @@
 - heading "来源信息" [level=4]
 - term: 代码来源
 - definition:
-  - code: file:{{fixtures}}/fixture-bundle
+  - code: file:{{fixtures}}\fixture-bundle
 - term: 当前版本
 - definition: 0.0.1

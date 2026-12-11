@@ -1,0 +1,5 @@
+- insert:
+    - id: session-auto-resume
+      name: '@deepseek-ai/dsh-experimental-api-session-auto-resume'
+    - id: ui-session-auto-resume
+      name: '@deepseek-ai/dsh-experimental-client-ui-session-auto-resume'

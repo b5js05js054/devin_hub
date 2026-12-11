@@ -1,4 +1,4 @@
-/** User-initiated, ephemeral evidence for one mounted and visible Browser tab. */
+/** User-initiated evidence for one visible Browser tab; no Agent control or evidence sharing. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { DebugFeature, DebugGrant, LocalDebugCard, LocalDebugReply, LocalDebugRequest } from '@deepseek-ai/dsh-browser-use'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -59,6 +59,7 @@ export function LocalDebugPanel({ t, debug, tabId, url, supported }: DebugProps)
   }
   return <section className={css.debug} aria-label={t('debug.title')}>
     <header><strong>{t('debug.title')}</strong><span>{card?.origin ?? t(supported ? 'debug.protocol' : 'debug.iframe')}</span></header>
+    <p>{t('agent.debugOnly')}</p>
     <dl className={css.features}>{features.map(feature => <div key={feature}>
       <dt>{t(`debug.${feature}`)}</dt>
       <dd>{t(card ? card.capabilities[feature] ? 'debug.available' : 'debug.unsupported' : supported ? 'debug.probe' : 'debug.unsupported')}</dd>
@@ -92,7 +93,7 @@ export function LocalDebugPanel({ t, debug, tabId, url, supported }: DebugProps)
           : event.kind === 'error' ? <>{t('debug.errors')} · {event.category} · {t('debug.errLine', { line: String(event.line) })}</>
           : <>{t('debug.network')} · {event.resource} · {event.status} · {t(event.site === 'local' ? 'debug.local' : 'debug.external')}</>}
       </li>)}</ol>}
-      {card.screenshot && <figure><img src={card.screenshot.dataUrl} alt={t('debug.screenshot')} /><figcaption>{card.screenshot.afterEvent
+      {card.screenshot && <figure><img src={card.screenshot.dataUrl} alt={t('debug.screenshot')} /><figcaption>{t('debug.history')} · {card.screenshot.afterEvent
         ? t('debug.afterEvent', { seq: String(card.screenshot.afterEvent) }) : t('debug.beforeEvents')}</figcaption></figure>}
     </>}
     {reason && <p role="alert">{t(`debug.${reason}`)}</p>}

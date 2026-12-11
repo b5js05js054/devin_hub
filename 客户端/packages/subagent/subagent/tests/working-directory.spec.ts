@@ -65,6 +65,31 @@ describe('subagent working directories', () => {
     await run.dispose()
   })
 
+  it.each(['spawn', 'fork'])('%s captures its directory before a pending model policy and a parent directory switch', async (provider) => {
+    const { ctx, parent, first, second } = await fixture()
+    const selected = await ctx.workingDirectory.set(parent, first)
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const dispose = ctx.on('subagent/resolve-options', async (_spec, _provider, next) => {
+      entered.resolve(undefined)
+      await release.promise
+      return next()
+    })
+    const pending = startTestActivation(ctx, provider, {
+      parent, prompt: [{ type: 'text', text: 'child' }], signal: new AbortController().signal,
+    })
+    try {
+      await entered.promise
+      await ctx.workingDirectory.set(parent, second)
+    } finally {
+      release.resolve(undefined)
+      dispose()
+    }
+    const run = await pending
+    await run.result
+    expect(ctx.workingDirectory.get(run.localAgent.session)).toBe(selected)
+  })
+
   it.each(['relative', 'absolute'])('retains an explicit %s directory when a continuable child cold-resumes', async (form) => {
     const { ctx, parent, origin, first, second } = await fixture()
     const selected = await realpath(second)

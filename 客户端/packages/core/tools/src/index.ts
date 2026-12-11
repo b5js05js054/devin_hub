@@ -710,6 +710,19 @@ export interface ToolRestriction {
   readonly deny?: readonly string[]
 }
 
+/** Read-only current capability facts derived from the same scoped resolver used by dispatch. */
+export interface ToolAvailability {
+  readonly mode: ToolPresentationMode
+  readonly visible: readonly string[]
+  readonly discoverable: readonly string[]
+  readonly restricted: readonly string[]
+  /** Model-direct names after presentation collapse and PTC dependency checks. */
+  readonly direct: readonly string[]
+  /** Active SDK names callable inside PTC when its runtime is usable; empty in native mode. */
+  readonly nested: readonly string[]
+  readonly runtimeDependencies: { readonly ptcRuntime: 'available' | 'missing' | 'unsupported-language' | 'not-required' }
+}
+
 /** One restriction compiled at registration for repeated live-global lookup. */
 interface CompiledToolRestriction {
   readonly allow?: ReadonlySet<string>
@@ -1278,6 +1291,37 @@ export class ToolRuntime extends Service {
    */
   get(name: string, scope?: ScopeKey): ToolDefinition | undefined {
     return this.view(scope, true).visible.get(name)
+  }
+
+  /**
+   * Project current scope admission without introducing a second visibility algorithm.
+   * Deferred registrations are reported separately, while restricted inherited names
+   * remain executor-invisible and are never presented as callable.
+   * @param scope - the live Agent scope to inspect, or the global view.
+   * @returns point-in-time capability facts from one resolver view.
+   */
+  availability(scope?: ScopeKey): ToolAvailability {
+    const view = this.view(scope)
+    const visible = [...view.visible.keys()].filter(name => name !== RUN_CODE_NAME).sort()
+    const discoverable = view.visible.has(DISCOVERY_NAME)
+      ? [...view.candidates.keys()].filter(name => !view.visible.has(name)).sort()
+      : []
+    const restricted = [...view.knownNames]
+      .filter(name => !view.visible.has(name) && !view.candidates.has(name)
+        && (name !== DISCOVERY_NAME || (scope !== undefined && view.candidates.size > 0)))
+      .sort()
+    const runtime = view.presentation.mode === 'native' ? undefined : this.ctx.get('ptcRuntime')
+    const ptcRuntime = view.presentation.mode === 'native' ? 'not-required'
+      : runtime === undefined ? 'missing'
+        : Object.hasOwn(SDK_RENDERERS, runtime.language) ? 'available' : 'unsupported-language'
+    const direct = view.presentation.mode === 'ptc'
+      ? ptcRuntime === 'available' ? [RUN_CODE_NAME] : []
+      : visible
+    return {
+      mode: view.presentation.mode, visible, discoverable, restricted, direct,
+      nested: view.presentation.mode === 'ptc' && ptcRuntime === 'available' ? visible : [],
+      runtimeDependencies: { ptcRuntime },
+    }
   }
 
   /**

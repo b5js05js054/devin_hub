@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/session-auto-resume/README.md
+/:
+  en: 151e9b13181450c2
+  zh: d98a74ae907f75ba
+/deepseek-ai-dsh-session-auto-resume:
+  en: 3c2369474699753d
+  zh: 0674d05275998310
+/deepseek-ai-dsh-session-auto-resume/summary:
+  en: bf1b11788910a7f7
+  zh: dffdb64bdbcb12b5
+/deepseek-ai-dsh-session-auto-resume/use-this-package:
+  en: 7c8e8913ed53dda3
+  zh: 82cf0b49bc761e9d
+/deepseek-ai-dsh-session-auto-resume/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-session-auto-resume/model-experience/restart-continuation:
+  en: b8be3bb3d345ac19
+  zh: b061a7662388ae48
+/deepseek-ai-dsh-session-auto-resume/model-experience/restart-continuation/what-the-model-sees:
+  en: 0ac79e69f14f465b
+  zh: 7dfa8a0e358b15ba
+/deepseek-ai-dsh-session-auto-resume/model-experience/restart-continuation/token-effect:
+  en: 2372b357e3138461
+  zh: 9a1a9a6de904b2cb
+/deepseek-ai-dsh-session-auto-resume/model-experience/restart-continuation/kv-cache-effect:
+  en: 3dea3fb365c954a9
+  zh: c85fecf09fae9b79
+/deepseek-ai-dsh-session-auto-resume/known-limitations-and-deferred-work:
+  en: 6d1541fc28eda653
+  zh: 367c04aff1325e93

@@ -178,9 +178,9 @@ interface ModelSelectionPolicy {
 
 `SubagentTask` 包含 `kind` 和 `complexity`。`SubagentTaskKind` 接受 `implementation`、`execution`、`planning`、`judgment`、`selection` 或 `extraction`。`SubagentTaskComplexity` 接受 `simple`、`standard` 或 `complex`。模型和 worker 的 JSON 输入同时使用 `task_kind` 与 `task_complexity`；分类不完整或不受支持时拒绝调用。宿主调用方通过 `request.task` 提供相同分类。
 
-`SmartSubagentRoutingPolicy` 包含精确的 `primaryModel` 与 `lightweightModel` 提供方／模型组合，两者都已由 `allowedModels` 授权。`subagent/model-selection-policy` 事件将此可选映射与列表一同保存。`subagentModelSelectionPolicy` 投影路由列表；`subagentSmartRoutingPolicy` 投影映射或 `null`。全新根 Session 只采样一次宿主设置，本地后代继承策略，恢复的日志若没有映射则保持原有行为。设置编辑不会改变已捕获的策略。
+`SmartSubagentRoutingPolicy` 包含 `primaryModel: 'session' | AllowedModelRoute` 和由 `allowedModels` 授权的精确 `lightweightModel` 路由。全新根记录 `'session'`，即使设置仍保留旧主力路由；历史事件中的精确主力路由继续保持静态且已授权。`subagent/model-selection-policy` 事件将规则与路由列表一同保存。`subagentModelSelectionPolicy` 投影列表；`subagentSmartRoutingPolicy` 投影规则或 `null`。全新根只采样一次 Host 设置，后代继承，没有智能路由的恢复日志保持原有行为。设置编辑不会改变已捕获的规则。
 
-对于携带该策略的全新本地子级，任务分类决定模型：
+当值为 `'session'` 时，每次新本地委派通过已验证归属解析可信在线根，在异步模型校验前只采样一次其当前模型选择，并将该路由视为继承权限，而不是显式允许列表选择。根切换模型只影响后续启动；轻量后代不会成为主力来源。已有子级与冷恢复保持其描述符中已记录的路由。任务分类决定模型角色：
 
 | 任务 | 复杂度 | 模型角色 |
 |---|---|---|
@@ -191,7 +191,7 @@ interface ModelSelectionPolicy {
 
 宿主按声明顺序使用所选模型公布的推理强度。共有 N 档时，`simple` 选择索引 0，`standard` 选择 `floor((N - 1) / 2)`，`complex` 选择 N - 1。模型未公布可调档位时，不传 `reasoningEffort`。智能路由替换提供方、模型与强度选项，保留 `maxTokens` 等非路由选项，然后在子级启动前校验有效 LLM（大语言模型）调用。fork 与外部后端保留原有路由。
 
-parent 作用域的 `subagent/resolve-options` waterfall（瀑布式事件）在子级准备或外部启动前返回 `AgentOptions | undefined`。本地派发先捕获继承选项和委派权限，并解析目录，再进行此异步解析。listener 必须调用 `next()`；默认处理返回已捕获的本地选项，外部子级则返回 `spec.request.agentOptions`。核心在派发前校验确切在线 parent，选项解析后再次检查取消状态、parent 与后端身份是否未变，以及后端选项能力。普通、Team、专家与工作流启动共用这一入口。[设置指南](../../packages/subagent/tool-subagent/README.zh.md#smart-model-routing)负责配置与面向模型的指引。
+parent 作用域的 `subagent/resolve-options` waterfall（瀑布式事件）在子级准备或外部启动前返回 `AgentOptions | undefined`。本地派发捕获继承选项和委派权限，在首次异步等待前进入选项解析，并将目录解析与选项校验并发等待。listener 必须调用 `next()`；默认处理返回已捕获的本地选项，外部子级则返回 `spec.request.agentOptions`。核心在派发前校验确切在线 parent，选项解析后再次检查取消状态、parent 与后端身份是否未变，以及后端选项能力。普通、Team、专家与工作流启动共用这一入口。[设置指南](../../packages/subagent/tool-subagent/README.zh.md#smart-model-routing)负责配置与面向模型的指引。
 
 ## 本地子代理与 activation
 
@@ -300,6 +300,14 @@ type SubagentInterruptAuthority =
 ## 持久枚举
 
 `listChildren` 读取父级拥有的目录，其中包含所有本地子级及 parent 投递的外部子级。caller 投递的外部执行由调用方负责成员关系与结果收集；本地工作流子级在完成后仍可被发现。外部条目携带 `mode: 'external'`，不能打开子 Session 或接受后续消息。目录在创建时记录成员关系，不携带执行状态。`list_agents` 展示可继续的直接子级，其活跃状态为 `running` 或 `inactive`；参见[控制工具](../../packages/subagent/tool-subagent-control/README.zh.md#list_agents)。
+
+<a id="delegation-annotations"></a>
+
+## 委派注释与回合结果
+
+[计时投影](../../packages/subagent/subagent/src/projection-types.ts) 提供可选的 `lastTurnOutcome`：`completed`、`failed`、`cancelled`、`interrupted` 或 `stopped`。回合尚未关闭，或子级没有已关闭回合时，该结果缺席。`lastTurnCompleted` 为已有读取方保留正常完成的布尔值；两个字段都不表示多回合任务已经结束。Client 将这些持久化事实与实时运行状态、待处理用户交互组合，而不是从不活跃状态推断成功终态。
+
+[Client 的纯类型 `delegation.identity` Factory](../../packages/client/ui-subagent/src/types.ts) 接受带品牌的 `parentSessionId`、可选 `childSessionId` 和可选 `jobId` 作为查询坐标。已装载的 provider 可以用自己解析出的身份注释子级和作业行；通用 UI 不解析标签，也不提供专家来源。没有 provider 时不渲染，provider 元数据缺失时保持未知。这些注释不授予继续执行权限，也不建立正式的 [Team 成员关系](agent-team.zh.md)。
 
 ## 结果与后端句柄
 

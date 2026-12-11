@@ -25,7 +25,7 @@ import type { TextPreviewInjected } from './TextPreview.tsx'
 import { TextTitle } from './TextTitle.tsx'
 import { TEXTPREVIEW_ID, textDefinition } from './definition.ts'
 import { textFace } from './face.ts'
-import { createReadPage } from './rpc.ts'
+import { createReadPage, type ReadDocumentBytes } from './rpc.ts'
 import { createTextStore } from './store.ts'
 import { en, zh } from './locales.ts'
 import { DocumentPreviewRegistry } from './document/registry.ts'
@@ -94,11 +94,8 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-sidebar-documentpreview: dictionaries')
 
   const store = createTextStore()
-  const face = textFace(
-    createReadPage(ctx.remote),
-    (file, signal) => ctx.remote.workspaceFiles.readBytes(file.sessionId, file.path, {}, signal),
-    ctx.resources,
-  )
+  const readBytes: ReadDocumentBytes = (file, signal) => ctx.remote.workspaceFiles.readBytes(file.sessionId, file.path, {}, signal)
+  const face = textFace(createReadPage(ctx.remote), readBytes, ctx.resources)
   const source = { getSnapshot: previews.getSnapshot, subscribe: previews.subscribe }
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     {
@@ -122,7 +119,7 @@ export function apply(ctx: ClientContext): void {
   registerText(ctx)
   registerMarkdown(ctx)
   registerHtml(ctx)
-  registerImage(ctx)
+  registerImage(ctx, readBytes)
   registerPdf(ctx)
   registerOffice(ctx, config.office)
   registerExcel(ctx, config.excel)

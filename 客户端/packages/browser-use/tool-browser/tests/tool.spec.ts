@@ -91,6 +91,83 @@ function launchArguments(invocation: Invocation): string[] {
 }
 
 describe('browser tool', () => {
+  it.each([0, 1])('bounds the complete same-page result at an exact UTF-8 limit minus %i', async (under) => {
+    const output = { results: [{ command: ['snapshot'], success: true, result: { snapshot: '页面'.repeat(30) } }], skipped: 0, files: ['C:/capture.png'] }
+    const limit = Buffer.byteLength(JSON.stringify(output)) - under
+    const { ctx, invocations } = await setup({ maxOutputBytes: limit })
+    ctx.on('browser/request', async () => ({ kind: 'handled', output }))
+    const result = await call(ctx, { commands: [['snapshot']] }, { session: 'bounded-guest' })
+    expect(result.isError).toBe(under === 1)
+    if (under === 1) expect(result.error?.info).toEqual({ name: 'BrowserToolError', code: 'BROWSER_OUTPUT_OVERFLOW' })
+    else expect(result.value).toEqual(output)
+    expect(await invocations()).toEqual([])
+  })
+
+  it('returns the selected same-page result without launching its CLI', async () => {
+    const { ctx, invocations } = await setup()
+    const output = { results: [{ command: ['get', 'url'], success: true, result: { url: 'https://same-guest.test/' } }], skipped: 0, files: [] }
+    ctx.on('browser/request' as never, ((request: { sessionId: string; commands: string[][] }) => {
+      expect(request.sessionId).toBe('selected-session')
+      expect(request.commands).toEqual([['get', 'url']])
+      return { kind: 'handled', output }
+    }) as never)
+    const result = await call(ctx, { commands: [['get', 'url']] }, { session: 'selected-session' })
+    expect(result.value).toEqual(output)
+    expect(await invocations()).toEqual([])
+  })
+
+  it('keeps a previously handled Session denied when its Desktop listener is withdrawn', async () => {
+    const { ctx, invocations } = await setup()
+    const remove = ctx.on('browser/request' as never, (() => ({ kind: 'handled', output: { results: [{ command: ['get', 'title'], success: true, result: { title: 'Same page' } }], skipped: 0, files: [] } })) as never)
+    await call(ctx, { commands: [['get', 'title']] }, { session: 'bound-session' })
+    remove()
+    const result = await call(ctx, { commands: [['get', 'title']] }, { session: 'bound-session' })
+    expect(result.value).toMatchObject({ results: [{ success: false }] })
+    expect(JSON.stringify(result.value)).toContain('Allow')
+    expect(await invocations()).toEqual([])
+  })
+
+  it('refuses an unbound Session when its composition requires the same-page guest', async () => {
+    const config = { headed: false, unbound: 'refuse' as const }
+    const { ctx, invocations } = await setup(config)
+    const result = await call(ctx, { commands: [['get', 'title']] }, { session: 'never-dispatched-guest' })
+    expect(result.value).toMatchObject({ results: [{ success: false }] })
+    expect(await invocations()).toEqual([])
+    const remove = ctx.on('browser/request', async () => ({ kind: 'handled', output: { results: [
+      { command: ['get', 'title'], success: true, result: { title: 'Authorized page' } },
+    ], skipped: 0, files: [] } }))
+    expect((await call(ctx, { commands: [['get', 'title']] }, { session: 'never-dispatched-guest' })).value)
+      .toMatchObject({ results: [{ success: true, result: { title: 'Authorized page' } }] })
+    remove()
+    expect((await call(ctx, { commands: [['get', 'title']] }, { session: 'never-dispatched-guest' })).value)
+      .toMatchObject({ results: [{ success: false }] })
+    expect(await invocations()).toEqual([])
+  })
+
+  it('remembers a handled Session even when its first same-page request is cancelled', async () => {
+    const { ctx, invocations } = await setup()
+    const abort = new AbortController()
+    const remove = ctx.on('browser/request', async () => {
+      abort.abort(new Error('cancelled after dispatch'))
+      return { kind: 'handled', output: { results: [], skipped: 1, files: [] } }
+    })
+    const cancelled = await call(ctx, { commands: [['get', 'title']] }, { session: 'cancelled-guest', signal: abort.signal })
+    expect(cancelled.isError).toBe(true)
+    remove()
+    const following = await call(ctx, { commands: [['get', 'title']] }, { session: 'cancelled-guest' })
+    expect(following.value).toMatchObject({ results: [{ success: false }] })
+    expect(await invocations()).toEqual([])
+  })
+
+  it('returns stopped as a command failure and never falls back to the CLI', async () => {
+    const { ctx, invocations } = await setup()
+    const output = { results: [{ command: ['click', '@e1'], success: false, error: 'Agent control stopped; ask the user to Allow this page again.' }], skipped: 1, files: [] }
+    ctx.on('browser/request' as never, (() => ({ kind: 'handled', output })) as never)
+    const result = await call(ctx, { commands: [['click', '@e1'], ['snapshot', '-i']] }, { session: 'stopped-session' })
+    expect(result.value).toEqual(output)
+    expect(await invocations()).toEqual([])
+  })
+
   it('runs the commands in order in the Session browser and returns each outcome', async () => {
     const { ctx, outputRoot, invocations } = await setup()
     const commands = [['open', 'https://example.test/login'], ['snapshot', '-i'], ['fill', '@e3', 'two words']]

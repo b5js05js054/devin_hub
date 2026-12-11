@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,14 +9,16 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { registerExpertTools } from '../lib/tools.js'
 import { acquireCwdWriteLock } from '../lib/cwd-lock.js'
+import { identityFixture } from './identity-fixture.mjs'
 
 const taskboard = fileURLToPath(new URL('../skills/expert-orchestration/tools/taskboard.py', import.meta.url))
 const python = process.env.DSH_EXPERT_ORCHESTRATOR_PYTHON || (process.platform === 'win32' ? 'python' : 'python3')
 const output = [{ type: 'text', text: 'implemented' }]
 
-function fixture(t, { continuable = false, activation = false, autoClaim = true } = {}) {
+async function fixture(t, { continuable = false, activation = false, autoClaim = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'expert-tools-policy-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const identity = await identityFixture(t, root)
+  if (continuable || activation) identity.child('child')
   for (const [key, value] of Object.entries({
     DSH_HOME: root, CLAUDE_CONFIG_DIR: join(root, '.claude'),
     DSH_EXPERT_ORCHESTRATOR_PYTHON: python, DSH_EXPERT_AUTOCLAIM: '1',
@@ -49,6 +51,7 @@ function fixture(t, { continuable = false, activation = false, autoClaim = true 
     return { ...(activation ? { childId: 'child' } : {}), result: Promise.resolve({ stopReason: 'completed', output }) }
   }
   registerExpertTools({
+    get: name => identity.ctx.get(name),
     tools: { register: tool => registered.set(tool.name, tool) },
     on(event, listener) { events.on(event, listener); return () => events.off(event, listener) },
     subagents: {
@@ -56,7 +59,7 @@ function fixture(t, { continuable = false, activation = false, autoClaim = true 
       ...(continuable ? { startActivation: start, sendMessage() { throw new Error('Unexpected continuation') } } : activation ? { startActivation: start } : { start }),
     },
   }, { dst: root, autoClaim, profilesPaths: { homePath: profile, projectPath: join(root, '.dsh', 'expert-profiles.json') }, getExpertContentImpl: () => ({ content: 'Complete the delegated task.' }) })
-  const exec = { agent: { id: 'parent', session: { header: { cwd: root } } }, signal: new AbortController().signal }
+  const exec = { agent: identity.parent, signal: new AbortController().signal }
   const run = (args = {}) => registered.get('summon_expert').execute({ expert: 'backend-engineer', task: 'Implement T1.', ...args }, exec)
   const batch = experts => registered.get('summon_experts').execute({ experts }, exec)
   const command = (...args) => JSON.parse(childProcess.execFileSync(python, ['-I', '-B', taskboard, '--board', board, '--json', ...args], { encoding: 'utf8', cwd: root }))
@@ -86,7 +89,7 @@ function refused(value, code) {
 
 for (const continuable of [false, true]) {
   test(`a ${continuable ? 'continuable' : 'one-shot'} summon never dispatches an unapproved draft`, async t => {
-    const f = fixture(t, { continuable })
+    const f = await fixture(t, { continuable })
     f.create('--draft')
     const calls = observeBoardCalls(t)
     const result = await f.run()
@@ -101,7 +104,7 @@ for (const continuable of [false, true]) {
 
 for (const [continuable, activation] of [[false, false], [false, true], [true, true]]) {
   test(`task metadata reaches a ${continuable ? 'continuable' : activation ? 'activation' : 'legacy one-shot'} expert request`, async t => {
-    const f = fixture(t, { continuable, activation, autoClaim: false })
+    const f = await fixture(t, { continuable, activation, autoClaim: false })
     const result = await f.run({ task: 'Extract the record ids.', readOnly: true, taskKind: 'extraction', taskComplexity: 'simple' })
     assert.match(result.answer, /implemented/u)
     const spec = f.starts[0][continuable || activation ? 0 : 1]
@@ -110,7 +113,7 @@ for (const [continuable, activation] of [[false, false], [false, true], [true, t
 }
 
 test('task metadata remains distinct for each expert in a batch', async t => {
-  const f = fixture(t, { autoClaim: false })
+  const f = await fixture(t, { autoClaim: false })
   const result = await f.batch([
     { expert: 'backend-engineer', task: 'Plan the interface.', readOnly: true, taskKind: 'planning', taskComplexity: 'complex' },
     { expert: 'project-manager', task: 'Select one row.', readOnly: true, taskKind: 'selection', taskComplexity: 'simple' },
@@ -121,25 +124,30 @@ test('task metadata remains distinct for each expert in a batch', async t => {
   ])
 })
 
-for (const classification of [
-  { taskKind: 'extraction' }, { taskComplexity: 'simple' },
-  { taskKind: 'unknown', taskComplexity: 'simple' },
-  { taskKind: 'extraction', taskComplexity: 'unknown' },
-  { taskKind: null, taskComplexity: 'simple' },
+for (const [classification, validation] of [
+  [{ taskKind: 'extraction' }, 'pair'], [{ taskComplexity: 'simple' }, 'pair'],
+  [{ taskKind: 'unknown', taskComplexity: 'simple' }, 'schema'],
+  [{ taskKind: 'extraction', taskComplexity: 'unknown' }, 'schema'],
+  [{ taskKind: null, taskComplexity: 'simple' }, 'schema'],
 ]) {
   test(`task classification rejects before dispatch: ${JSON.stringify(classification)}`, async t => {
-    const f = fixture(t, { autoClaim: false })
+    const f = await fixture(t, { autoClaim: false })
     const args = { expert: 'backend-engineer', task: 'Read the input.', readOnly: true, ...classification }
     await assert.rejects(f.run(args), /taskKind|taskComplexity/u)
-    const batch = await f.batch([args])
-    assert.equal(batch.results[0].ok, false)
+    if (validation === 'schema') {
+      await assert.rejects(f.batch([args]), /taskKind|taskComplexity/u)
+    } else {
+      const batch = await f.batch([args])
+      assert.equal(batch.results[0].ok, false)
+      assert.match(batch.results[0].error, /taskKind and taskComplexity must be supplied together/u)
+    }
     assert.equal(f.starts.length, 0)
   })
 }
 
 for (const status of ['pending', 'running', 'done', 'failed', 'rejected', 'escalated']) {
   test(`an explicit implementation task in ${status} never dispatches`, async t => {
-    const f = fixture(t)
+    const f = await fixture(t)
     mkdirSync(join(f.root, '.expert-taskboards'))
     writeFileSync(f.board, JSON.stringify({ seq: 1, revision: 0, tasks: { T1: { id: 'T1', title: 'Implementation', owner: '', dep: [], desc: '', status, created: 1, updated: 1, summary: '', fail: '' } } }))
     const result = await f.run()
@@ -150,7 +158,7 @@ for (const status of ['pending', 'running', 'done', 'failed', 'rejected', 'escal
 
 for (const state of ['missing', 'ready']) {
   test(`a ready task with a ${state} dependency never dispatches`, async t => {
-    const f = fixture(t)
+    const f = await fixture(t)
     mkdirSync(join(f.root, '.expert-taskboards'))
     const row = (id, dep = []) => ({ id, title: id, owner: '', dep, desc: '', status: 'ready', created: 1, updated: 1, summary: '', fail: '' })
     writeFileSync(f.board, JSON.stringify({ seq: 2, revision: 0, tasks: { T1: row('T1', ['T2']), ...(state === 'ready' ? { T2: row('T2') } : {}) } }))
@@ -164,7 +172,7 @@ for (const state of ['missing', 'ready']) {
 
 for (const count of [0, 2]) {
   test(`an implementation binding requires exactly one board, not ${count}`, async t => {
-    const f = fixture(t)
+    const f = await fixture(t)
     if (count) { f.create(); writeFileSync(join(f.root, '.expert-taskboards', 'other.json'), '{}') }
     const calls = observeBoardCalls(t)
     const result = await f.run()
@@ -175,7 +183,7 @@ for (const count of [0, 2]) {
 }
 
 test('a failed CAS claim returns the refusal and does not dispatch', async t => {
-  const f = fixture(t)
+  const f = await fixture(t)
   f.create()
   const calls = observeBoardCalls(t, args => {
     if (args.includes('claim')) {
@@ -195,7 +203,7 @@ test('a failed CAS claim returns the refusal and does not dispatch', async t => 
 
 for (const mode of ['bad-json', 'missing-revision', 'claim-unknown']) {
   test(`untrusted taskboard ${mode} cannot dispatch an implementation`, async t => {
-    const f = fixture(t)
+    const f = await fixture(t)
     f.create()
     const calls = observeBoardCalls(t, undefined, (args, error, stdout, stderr) => {
       if (!error && (args.includes('list') || args.includes('show')) && mode !== 'claim-unknown') {
@@ -214,7 +222,7 @@ for (const mode of ['bad-json', 'missing-revision', 'claim-unknown']) {
 }
 
 test('an approved ready task with completed dependencies is CAS-claimed before dispatch even when auto-claim is disabled', async t => {
-  const f = fixture(t, { autoClaim: false })
+  const f = await fixture(t, { autoClaim: false })
   f.create()
   f.command('claim', 'T1', 'predecessor')
   f.command('done', 'T1', 'completed')
@@ -233,7 +241,7 @@ test('an approved ready task with completed dependencies is CAS-claimed before d
 })
 
 test('independent ready tasks in one batch are claimed without conflicting on the board revision', async t => {
-  const f = fixture(t)
+  const f = await fixture(t)
   f.create()
   f.create()
   process.env.DSH_EXPERT_CWD_LOCK = '0'
@@ -257,7 +265,7 @@ test('independent ready tasks in one batch are claimed without conflicting on th
 })
 
 test('a batch cannot dispatch the same explicit implementation task twice', async t => {
-  const f = fixture(t)
+  const f = await fixture(t)
   f.create()
   const result = await f.batch([
     { expert: 'backend-engineer', task: 'Implement T1.' },
@@ -274,7 +282,7 @@ for (const args of [
   { task: 'Implement this small change without a board binding.' },
 ]) {
   test(`free/read-only/planning summon keeps dispatch behavior: ${args.task}`, async t => {
-    const f = fixture(t, { autoClaim: false })
+    const f = await fixture(t, { autoClaim: false })
     const calls = observeBoardCalls(t)
     const result = await f.run(args)
     assert.equal(f.starts.length, 1)
@@ -284,7 +292,7 @@ for (const args of [
 }
 
 test('missing optional profile files retain the default tool policy', async t => {
-  const f = fixture(t)
+  const f = await fixture(t)
   const result = await f.run({ task: 'Implement a small change.' })
   assert.equal(f.starts.length, 1)
   assert.match(result.answer, /implemented/u)
@@ -292,7 +300,7 @@ test('missing optional profile files retain the default tool policy', async t =>
 })
 
 test('an inconclusive existence probe cannot discard an existing permission profile', async t => {
-  const f = fixture(t)
+  const f = await fixture(t)
   writeFileSync(f.profile, JSON.stringify({ experts: { 'backend-engineer': { tools: { allow: ['read'] } } } }))
   const originalExists = fs.existsSync
   t.mock.method(fs, 'existsSync', path => path === f.profile ? false : originalExists(path))
@@ -305,7 +313,7 @@ test('an inconclusive existence probe cannot discard an existing permission prof
 
 for (const broken of ['invalid-json', 'unreadable', 'invalid-permissions', 'invalid-root', 'missing-experts']) {
   test(`an existing ${broken} ordinary profile fails closed without dispatch`, async t => {
-    const f = fixture(t)
+    const f = await fixture(t)
     if (broken === 'unreadable') mkdirSync(f.profile)
     else writeFileSync(f.profile, broken === 'invalid-json' ? '{' : broken === 'invalid-root' ? '[]' : broken === 'missing-experts' ? '{}' : JSON.stringify({ experts: { 'backend-engineer': { tools: { allow: 'read' } } } }))
     const result = await f.run({ task: 'Implement a small change.' })
@@ -320,7 +328,7 @@ for (const entry of [
   { tools: { allow: ['read'], dney: ['write'] } },
 ]) {
   test('an invalid ordinary profile entry cannot silently remove permission limits: ' + JSON.stringify(entry), async t => {
-    const f = fixture(t)
+    const f = await fixture(t)
     writeFileSync(f.profile, JSON.stringify({ experts: { 'backend-engineer': entry } }))
     const result = await f.run({ task: 'Implement a small change.' })
     assert.equal(f.starts.length, 0)
@@ -329,7 +337,7 @@ for (const entry of [
 }
 
 test('a valid profile still narrows tools and keeps project override semantics', async t => {
-  const f = fixture(t)
+  const f = await fixture(t)
   writeFileSync(f.profile, JSON.stringify({ experts: { 'backend-engineer': { tools: { allow: ['read'] } } } }))
   const project = join(f.root, '.dsh')
   mkdirSync(project)
@@ -341,7 +349,7 @@ test('a valid profile still narrows tools and keeps project override semantics',
 })
 
 test('a ready implementation still dispatches through the continuable path after claim', async t => {
-  const f = fixture(t, { continuable: true })
+  const f = await fixture(t, { continuable: true })
   f.create('--draft')
   f.command('approve', 'T1')
   const result = await f.run()
@@ -351,7 +359,7 @@ test('a ready implementation still dispatches through the continuable path after
 })
 
 test('the existing origin-chain refusal still prevents claim and dispatch', async t => {
-  const f = fixture(t)
+  const f = await fixture(t)
   f.create()
   const calls = observeBoardCalls(t)
   const chain = JSON.stringify([{ n: 'backend-engineer', c: f.root }])
@@ -362,7 +370,7 @@ test('the existing origin-chain refusal still prevents claim and dispatch', asyn
 })
 
 test('the existing cwd writer lock still rejects before claim or dispatch', async t => {
-  const f = fixture(t)
+  const f = await fixture(t)
   f.create()
   const lock = acquireCwdWriteLock({ cwd: f.root, expert: 'another-expert' })
   assert.equal(lock.ok, true)
@@ -375,7 +383,7 @@ test('the existing cwd writer lock still rejects before claim or dispatch', asyn
 })
 
 test('a taskboard budget interruption cannot be ignored by implementation dispatch', async t => {
-  const f = fixture(t)
+  const f = await fixture(t)
   f.create()
   f.command('claim', 'T1', 'backend-engineer')
   f.command('watchdog', '--window-sec', '0', '--max-nudges', '0')
@@ -393,7 +401,7 @@ test('a taskboard budget interruption cannot be ignored by implementation dispat
 })
 
 test('a failing later claim reports earlier committed claims without dispatch or rollback', async t => {
-  const f = fixture(t)
+  const f = await fixture(t)
   f.create()
   f.create()
   observeBoardCalls(t, args => {

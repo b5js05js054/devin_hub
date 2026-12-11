@@ -61,7 +61,8 @@ export const BashRow = memo(function BashRow({ toolName, block, sessionId, useSe
   // Failed or interrupted background launches retain raw input/output, as do
   // other execution failures, persistent results, and spill previews.
   const genericBody = terminal === null
-    && (model.state === 'error' || isSettledPersistentShellCall(block) || isSpilledShellCall(block) || background)
+    && (model.state === 'error' || model.state === 'stopped'
+      || isSettledPersistentShellCall(block) || isSpilledShellCall(block) || background)
     && (model.bodyRaw !== null || model.output !== null)
   const expandable = terminal !== null || genericBody
   const open = expanded && expandable

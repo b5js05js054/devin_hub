@@ -17,7 +17,7 @@ import {
   apply, inject, type ComposerBarInjected, type ConversationInjected,
   type ConversationSessionHeaderInjected, type ConversationSessionInjected, type ViewTab,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { createConversationStore } from '../src/client/stores.ts'
 import type { SessionInputShell } from '../src/client/input/facade.ts'
@@ -333,6 +333,26 @@ describe('Conversation inject API', () => {
       removeChat()
       await b.runtime.dispose()
     }
+  })
+
+  it('refuses a continuation for an outdated failure or a previous Session view', async () => {
+    const b = await bench()
+    onTestFinished(() => b.runtime.dispose())
+    const next = await b.runtime.sessions.add({ id: 'next-session', session: sessionFakeFor() })
+    const retain = b.runtime.sessions.retain(ROOT, { source: 'mainView' })
+    onTestFinished(() => { retain.release() })
+    await b.runtime.flush()
+    const continueGeneration = b.composerApi(ROOT).continueGeneration!
+    await b.runtime.sessions.setProjection(ROOT, 'conversationContinuation', SessionSeq(8))
+    continueGeneration(SessionSeq(7))
+    expect(b.sessionFake.prompt).not.toHaveBeenCalled()
+
+    retain.release()
+    const nextView = b.runtime.sessions.retain(next, { source: 'mainView' })
+    onTestFinished(() => { nextView.release() })
+    await b.runtime.flush()
+    continueGeneration(SessionSeq(8))
+    expect(b.sessionFake.prompt).not.toHaveBeenCalled()
   })
 
   it('submits through the provided input machine and mirrors accepted draft edits', async () => {

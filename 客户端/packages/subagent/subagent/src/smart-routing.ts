@@ -4,16 +4,18 @@ import type { SubagentTask, SubagentTaskKind, SubagentTaskComplexity } from './c
 import type { AllowedModelRoute } from './model-selection.ts'
 import { assertAllowedModelRoutes, modelRouteKey } from './model-selection.ts'
 
-/** User-selected model roles; disabled settings retain previously selected routes. */
+/** Lightweight preference with legacy primary routes accepted for configuration upgrades. */
 export interface SmartSubagentRoutingSettings {
   readonly enabled: boolean
-  readonly primaryModel?: AllowedModelRoute
+  /** New Sessions inherit their root model; legacy configured routes are ignored. */
+  readonly primaryModel?: 'session' | AllowedModelRoute
   readonly lightweightModel?: AllowedModelRoute
 }
 
-/** Enabled, authorized model roles captured for a Session. */
+/** Captured routing: new Sessions inherit the root model; historical route objects stay static. */
 export interface SmartSubagentRoutingPolicy {
-  readonly primaryModel: AllowedModelRoute
+  /** Inherit the trusted live root selection, or retain an older exact route. */
+  readonly primaryModel: 'session' | AllowedModelRoute
   readonly lightweightModel: AllowedModelRoute
 }
 
@@ -53,7 +55,7 @@ export function subagentTaskFromRequest(request: { task_kind?: string; task_comp
 }
 
 /**
- * Validate smart role authorization before a preference is captured or restored.
+ * Validate captured roles, requiring explicit authorization for lightweight and historical static primary routes.
  * @param settings - Optional smart-routing settings.
  * @param routes - Exact routes the user has authorized for delegation.
  * @returns Detached authorized roles, or undefined when disabled.
@@ -66,17 +68,21 @@ export function assertSmartSubagentRouting(
   if (primaryModel === undefined) throw new Error('smart subagent routing requires primaryModel')
   if (lightweightModel === undefined) throw new Error('smart subagent routing requires lightweightModel')
   for (const [role, route] of [['primaryModel', primaryModel], ['lightweightModel', lightweightModel]] as const) {
+    if (route === 'session') {
+      if (role !== 'primaryModel') throw new Error('lightweightModel must be an allowed model route')
+      continue
+    }
     assertAllowedModelRoutes([route])
     if (!routes.some(candidate => modelRouteKey(candidate) === modelRouteKey(route))) {
       throw new Error(`${role} must be an allowed model route`)
     }
   }
-  return { primaryModel: { ...primaryModel }, lightweightModel: { ...lightweightModel } }
+  return { primaryModel: primaryModel === 'session' ? 'session' : { ...primaryModel }, lightweightModel: { ...lightweightModel } }
 }
 
 /** Deployment schema for optional, default-off smart routing preferences. */
 export const SmartSubagentRoutingSettingsSchema: z<SmartSubagentRoutingSettings> = z.union([z.object({
   enabled: z.boolean().default(false),
-  primaryModel: z.union([z.object({ provider: z.string().min(1).required(), model: z.string().min(1).required() })]),
+  primaryModel: z.union([z.const('session'), z.object({ provider: z.string().min(1).required(), model: z.string().min(1).required() })]),
   lightweightModel: z.union([z.object({ provider: z.string().min(1).required(), model: z.string().min(1).required() })]),
 })])

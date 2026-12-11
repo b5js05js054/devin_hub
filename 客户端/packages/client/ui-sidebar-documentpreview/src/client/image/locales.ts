@@ -7,6 +7,11 @@ export const zh = {
   preview: '图片预览：{name}',
   loading: '文档渲染中...',
   failed: '无法显示这张图片',
+  copyImage: '复制图片',
+  dragImage: '拖入输入框添加原图',
+  imageDragUnavailable: '当前会话无法接收原图，请在主聊天输入框可用时重试',
+  imageCopied: '图片已复制，可粘贴到输入框',
+  imageCopyFailed: '无法复制图片，请重新加载图片或使用下载',
   unsupported: '图片预览需要完整文件内容',
 } satisfies Record<string, string>
 
@@ -20,6 +25,11 @@ export const en = {
   preview: 'Image preview: {name}',
   loading: 'Rendering document...',
   failed: 'This image could not be displayed.',
+  copyImage: 'Copy image',
+  dragImage: 'Drag to the message box to attach the original',
+  imageDragUnavailable: 'This conversation cannot accept the original image. Try again when the main message box is available.',
+  imageCopied: 'Image copied. Paste it into the message box.',
+  imageCopyFailed: 'Could not copy the image. Reload it or download the original.',
   unsupported: 'Image preview requires the complete file contents.',
 } satisfies Record<ImagePreviewKey, string>
 

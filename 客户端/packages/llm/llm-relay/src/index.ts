@@ -43,6 +43,7 @@ const listing = z.object({
   data: z.array(z.object({
     id: z.string().min(1),
     name: z.string().optional(),
+    label: z.string().optional(),
     context_window: z.number().int().positive().optional(),
     max_output: z.number().int().positive().optional(),
     supports_thinking: z.boolean().optional(),
@@ -84,15 +85,19 @@ function reasoningEffortsOf(efforts: readonly string[] | undefined): PiAiReasoni
 }
 
 /**
- * Append the billing badge the backend assigns to a model to its display name.
- * @param entry - one listed model.
- * @returns the display name, or `undefined` when neither a name nor billing info exists.
+ * Preserve the backend's display name without adding billing or reasoning metadata.
+ * @param entry - one listed model; `label` is authoritative when both names exist.
+ * @returns the trimmed display name, or `undefined` to retain the adapter's ID fallback.
  */
-export function displayNameOf(entry: Pick<Entry, 'id' | 'name' | 'ratio' | 'free'>): string | undefined {
-  if (entry.ratio === undefined && entry.free === undefined) return entry.name
-  const badge = entry.free === true || entry.ratio === 0 ? '免费'
-    : entry.ratio === undefined ? '高级' : `高级 ×${String(Number(entry.ratio.toFixed(2)))}`
-  return `${entry.name ?? entry.id} · ${badge}`
+export function displayNameOf(entry: Pick<Entry, 'id' | 'name' | 'label' | 'ratio' | 'free'>): string | undefined {
+  return [entry.label, entry.name].map(value => value?.trim())
+    .find(value => value !== undefined && value !== '' && value.toLowerCase() !== entry.id.toLowerCase())
+}
+
+/** Billing stays separate from model identity; a missing group does not make a positive ratio free. */
+function billingBadgeOf(entry: Pick<Entry, 'ratio' | 'free'>): string | undefined {
+  if (entry.free === true || entry.ratio === 0) return 'Free'
+  return entry.ratio === undefined ? undefined : `×${String(Number(entry.ratio.toFixed(2)))}`
 }
 
 function profileOf(baseURL: string, displayName: string, entries: readonly Entry[]): PiAiProviderProfile {
@@ -145,7 +150,11 @@ async function* classifyRelayFailures(chunks: AsyncIterable<StreamChunk>): Async
 
 /** Adapter that keeps the model list fresh before any listing or request. */
 class RelayAdapter extends PiAiAdapter {
-  constructor(options: ConstructorParameters<typeof PiAiAdapter>[0], private readonly ensure: () => Promise<void>) {
+  constructor(
+    options: ConstructorParameters<typeof PiAiAdapter>[0],
+    private readonly ensure: () => Promise<void>,
+    private readonly entries: () => readonly Entry[],
+  ) {
     super(options)
   }
 
@@ -155,18 +164,24 @@ class RelayAdapter extends PiAiAdapter {
 
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     await this.ensure()
-    return super.listModels(provider)
+    return (await super.listModels(provider)).map(model => this.withBadge(model))
   }
 
   override async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     await this.ensure()
-    return super.resolveModel(provider, model, signal)
+    return this.withBadge(await super.resolveModel(provider, model, signal))
   }
 
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     await this.ensure()
     const prepared = await super.prepareCall(provider, model, signal)
-    return { model: prepared.model, stream: options => routePtcWrites(classifyRelayFailures(prepared.stream(options)), options) }
+    return { model: this.withBadge(prepared.model), stream: options => routePtcWrites(classifyRelayFailures(prepared.stream(options)), options) }
+  }
+
+  private withBadge<T extends LlmModelInfo>(model: T): T {
+    const entry = this.entries().find(entry => entry.id === model.id)
+    const badge = entry === undefined ? undefined : billingBadgeOf(entry)
+    return badge === undefined ? model : { ...model, badge }
   }
 }
 
@@ -246,7 +261,7 @@ export function apply(ctx: Context, config: Config): void {
       },
       authContext: { env: () => Promise.resolve(undefined), fileExists: () => Promise.resolve(false) },
     },
-  }, ensure)
+  }, ensure, () => entries)
 
   ctx.on('relay-license/changed', () => { loadedAt = Number.NEGATIVE_INFINITY })
   ctx.effect(() => ctx.llm.registerConfigurableProviders([{ provider: ROUTE, displayName, settingsNs: 'llm-relay', settingsPath: [] }]), 'llm-relay: provider directory')

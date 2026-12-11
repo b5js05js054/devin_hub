@@ -65,13 +65,6 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
     return { resolve: value => localPathMediaUrl(document.baseURI, value) }
   }, [])
   const last = blocks.length - 1
-  // Tool-call heads render as tool rows in the chat view's grouping pass, so
-  // a node that is only those heads (or empty) would paint an empty root
-  // between tool groups — skip the shell unless something visible remains.
-  const hasVisible = streaming
-    || interrupted === true
-    || blocks.some(block => block.kind !== 'tool-call')
-  if (!hasVisible) return null
   const rendered: ReactNode[] = []
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i]
@@ -80,6 +73,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
     if (groupPart === 'response' && block.kind === 'reasoning') continue
     switch (block.kind) {
       case 'text':
+        if (block.text.trim() === '') break
         rendered.push(
           <MarkdownText
             key={i}
@@ -128,7 +122,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
         )
         break
       }
-      // Grouped into tool rows by ChatView; hasVisible above skips an empty shell.
+      // Tool-call heads are rendered by their own Chat Nodes.
       case 'tool-call':
         break
       default:
@@ -142,12 +136,17 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
         )
     }
   }
+  // Decide after filtering the requested part: hidden reasoning, blank tokens,
+  // and tool-call heads must not leave an empty Assistant shell or stopped tag.
+  if (rendered.length === 0) return null
+  const responseVisible = blocks.some(block => block.kind !== 'reasoning' && block.kind !== 'tool-call'
+    && (block.kind !== 'text' || block.text.trim() !== ''))
   return (
     <div className={css.root} data-streaming={streaming || undefined}>
       <div className={css.body}>
         {rendered}
         {interrupted && (groupPart === undefined || groupPart === 'response'
-          || !blocks.some(block => block.kind !== 'reasoning' && block.kind !== 'tool-call'))
+          || !responseVisible)
           && <span className={css.stopped}>{t('message.stopped')}</span>}
       </div>
     </div>

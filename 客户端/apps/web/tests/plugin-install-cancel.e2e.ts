@@ -228,7 +228,7 @@ it('cancels installation, retries and highlights the enabled plugin at 40% alpha
         await expect.poll(
           () => card.getAttribute('data-plugin-status'),
           { timeout: 10_000 },
-        ).toBe('running')
+        ).toBe('enabled')
         expect(await panel.locator('[data-plugin-highlight]').count()).toBe(1)
         const styles = []
         for (const colorScheme of ['light', 'dark'] as const) {

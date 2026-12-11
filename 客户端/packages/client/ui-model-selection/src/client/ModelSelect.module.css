@@ -260,6 +260,12 @@
   min-width: 0;
 }
 
+.modelLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .modelName {
   overflow: hidden;
   color: inherit;

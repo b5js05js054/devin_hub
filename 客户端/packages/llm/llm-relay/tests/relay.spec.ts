@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createServer, type Server } from 'node:http'
 import { runInNewContext } from 'node:vm'
 import { Context, Service } from '@deepseek-ai/cordis'
-import LlmRuntime, { createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, ReasoningEffortId, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import * as LlmRelay from '../src/index.ts'
 import { displayNameOf, relayBaseURL, relayFailureCode } from '../src/index.ts'
 
@@ -56,7 +56,7 @@ let ctx!: Context
 let reply = sse
 const seen: Array<{ url: string; auth: string | undefined; body: string; mediaParams: string | undefined }> = []
 
-async function boot(): Promise<{ license: FakeLicense; url: string }> {
+async function boot(entries: readonly Record<string, unknown>[] = [{ id: 'relay-large', name: 'Relay Large', context_window: 65536, max_output: 4096 }, { id: 'relay-free', ratio: 0, free: true }]): Promise<{ license: FakeLicense; url: string }> {
   server = createServer((req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
@@ -65,7 +65,7 @@ async function boot(): Promise<{ license: FakeLicense; url: string }> {
       if (req.headers.authorization !== 'Bearer lic-1') { res.statusCode = 401; res.end('{}'); return }
       if (req.url === '/v1/models') {
         res.setHeader('content-type', 'application/json')
-        res.end(JSON.stringify({ object: 'list', data: [{ id: 'relay-large', name: 'Relay Large', context_window: 65536, max_output: 4096 }, { id: 'relay-free', ratio: 0, free: true }] }))
+        res.end(JSON.stringify({ object: 'list', data: entries }))
         return
       }
       res.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -112,6 +112,17 @@ describe('llm-relay', () => {
     const chat = seen.find(s => s.url === '/v1/chat/completions')!
     expect(chat.auth).toBe('Bearer lic-1')
     expect(JSON.parse(chat.body)).toMatchObject({ model: 'relay-large', stream: true })
+  })
+
+  it.each(['name', 'label'])('preserves the backend %s and keeps billing separate from the request ID', async (field) => {
+    await boot([{ id: 'gpt-6.2-astra-fuli', [field]: '  GPT-6.2 Astra · 福利  ', ratio: 4, free: false, category_multiplier: 0, context_window: 1050000, max_output: 32768, reasoning_efforts: ['low', 'high', 'xhigh'] }])
+    expect(await ctx.llm.listModels('relay')).toMatchObject([{ id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×4' }])
+    expect(await ctx.llm.resolveModelInfo('relay', 'gpt-6.2-astra-fuli')).toMatchObject({
+      id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×4',
+      context: { contextWindow: 1050000 }, reasoning: { efforts: expect.arrayContaining([{ id: 'xhigh', name: 'Xhigh' }]) },
+    })
+    await collect(ctx.llm.stream({ provider: 'relay', model: 'gpt-6.2-astra-fuli', reasoningEffort: ReasoningEffortId('xhigh'), messages: [] }))
+    expect(JSON.parse(seen.find(s => s.url === '/v1/chat/completions')!.body)).toMatchObject({ model: 'gpt-6.2-astra-fuli', reasoning_effort: 'xhigh' })
   })
 
   it('routes a complete structured write through the sole TypeScript PTC tool', async () => {
@@ -244,12 +255,27 @@ describe('llm-relay', () => {
     expect(relayFailureCode('boom')).toBeUndefined()
   })
 
-  it('labels models free or premium with their multiplier', () => {
-    expect(displayNameOf({ id: 'a', free: true, ratio: 0 })).toBe('a · 免费')
-    expect(displayNameOf({ id: 'b', name: 'B', free: false, ratio: 1.3 })).toBe('B · 高级 ×1.3')
-    expect(displayNameOf({ id: 'c', free: false, ratio: 0.5 })).toBe('c · 高级 ×0.5')
-    expect(displayNameOf({ id: 'd', name: 'D' })).toBe('D')
-    expect(displayNameOf({ id: 'e' })).toBeUndefined()
+  it('uses trimmed backend labels without billing text and falls back for missing names', () => {
+    ctx = new Context()
+    expect(displayNameOf({ id: 'model', label: ' GPT-6.2Astra·福利 ', name: 'Old name', ratio: 4 })).toBe('GPT-6.2Astra·福利')
+    expect(displayNameOf({ id: 'model', label: ' MODEL ', name: ' Name ' })).toBe('Name')
+    expect(displayNameOf({ id: 'model', label: ' ', name: ' Name ' })).toBe('Name')
+    expect(displayNameOf({ id: 'model', name: ' MODEL ' })).toBeUndefined()
+    expect(displayNameOf({ id: 'model', free: true, ratio: 0 })).toBeUndefined()
+  })
+
+  it.each([
+    [{ ratio: 4, category_multiplier: 0 }, '×4'],
+    [{ ratio: 1.333 }, '×1.33'],
+    [{ ratio: 4, free: true }, 'Free'],
+    [{ ratio: 0, free: false }, 'Free'],
+    [{ free: false }, undefined],
+    [{}, undefined],
+  ])('keeps the rate badge separate for %j', async (billing, badge) => {
+    await boot([{ id: 'model', name: 'Model name', ...billing }])
+    const models = await ctx.llm.listModels('relay')
+    expect(models[0]?.name).toBe('Model name')
+    expect(models[0]?.badge).toBe(badge)
   })
 
   it('offers no models and requests nothing while no card key is activated', async () => {

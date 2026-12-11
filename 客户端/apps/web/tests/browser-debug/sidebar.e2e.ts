@@ -61,6 +61,8 @@ it.skipIf(webSnapshotMode() === 'record')('captures and revokes local debugging 
       const card = column.getByRole('region', { name: 'Debug evidence' })
       await card.getByRole('button', { name: 'Debug this page I develop' }).click()
       await card.getByText(origin, { exact: true }).waitFor()
+      await column.getByText('Agent not connected to this page', { exact: true }).waitFor()
+      await card.getByText('Debugging consent does not give the Agent control; evidence in this panel is not sent to the Agent.', { exact: true }).waitFor()
       // Click the fixture's real button in the guest viewport (no script execution in the guest).
       await guest.click({ position: { x: 24, y: 18 } })
       await card.getByRole('button', { name: 'Refresh evidence' }).click()
@@ -74,7 +76,7 @@ it.skipIf(webSnapshotMode() === 'record')('captures and revokes local debugging 
       await expect.poll(async () => ({ image: await card.getByRole('img').count(),
         status: await card.getByRole('alert').allTextContents(), busy: await card.getByRole('button', { name: 'Capture visible page area' }).isDisabled() }),
       { timeout: 8000 }).toEqual({ image: 1, status: [], busy: false })
-      await card.getByText(/Capture started after event [1-9]/u).waitFor()
+      await card.getByText(/Historical screenshot \(not live, not sent to the Agent\) · Capture started after event [1-9]/u).waitFor()
       expect(await card.innerText()).not.toMatch(/TEST_|private=/u)
       await card.getByRole('button', { name: 'Sample performance' }).click()
       await card.getByText('Nodes', { exact: true }).waitFor()
@@ -124,6 +126,8 @@ it.skipIf(webSnapshotMode() === 'record')('reports all eight capability limitati
       await column.getByRole('button', { name: 'Local development debugging' }).click()
       const card = column.getByRole('region', { name: 'Debug evidence' })
       await card.getByText('No debug protocol').waitFor()
+      await column.getByText('Agent not connected to this page', { exact: true }).waitFor()
+      await card.getByText('Debugging consent does not give the Agent control; evidence in this panel is not sent to the Agent.', { exact: true }).waitFor()
       expect(await card.getByText('Unavailable on this carrier', { exact: true }).count()).toBe(8)
       expect(await card.getByRole('button').count()).toBe(0)
     } finally { await browser.close() }

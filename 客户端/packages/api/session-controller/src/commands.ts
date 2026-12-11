@@ -14,10 +14,10 @@ import type {} from '@deepseek-ai/dsh-client-file-upload'
 import {
   ReasoningEffortId, assistantStreamChunks, createUserMessage, freezeMessage,
 } from '@deepseek-ai/dsh-llm'
-import type { MessageSource } from '@deepseek-ai/dsh-llm'
+import type { MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
 import { buildForkSeed } from '@deepseek-ai/dsh-session/fork'
 import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { SessionEvent, SessionHeader, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionHeader, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
@@ -89,8 +89,16 @@ function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): Session
   return boundary
 }
 
+interface PromptReceipts {
+  offset: SessionLogOffset
+  readonly requests: Set<SessionRequestId>
+  readonly inheritedMessages: Set<MessageId>
+}
+
 /** Implements Session business commands delegated by the Session Controller Remote service. */
 export class SessionCommandController {
+  private readonly promptReceipts = new WeakMap<Session, PromptReceipts>()
+
   /**
    * @param ctx - Host context carrying Agent, model, attachment, title, and Workspace services.
    * @param agents - sole owner of create, resume, and Session-local model selection.
@@ -313,12 +321,13 @@ export class SessionCommandController {
    * Admit one prompt after Agent and attachment validation; the Remote method
    * has already validated the content and built the durable message source.
    * @param request - Session identity, prompt content, and delivery mode.
-   * @param source - the `user-rpc` source recorded on the accepted message.
+   * @param source - caller metadata recorded on the accepted user or retry message.
    * @returns acknowledgement that the Agent accepted the prompt.
    */
   async prompt(request: SessionPromptRequest, source: MessageSource): Promise<SessionPromptValue> {
     const agent = await this.resolveAgent(request.sessionId)
-    if (hasPromptRequest(agent, request.requestId)) return { accepted: true }
+    if (this.hasPromptRequest(agent, request.requestId)) return { accepted: true }
+    if (request.continueFromSeq !== undefined) return this.continuePrompt(agent, request.continueFromSeq, source)
     const hasImage = request.content.some(part => part.type === 'image')
     const admit = async (): Promise<SessionPromptValue> => {
       try {
@@ -338,6 +347,7 @@ export class SessionCommandController {
           receiptId => this.ctx.fileUploads.resolve(agent, receiptId),
         )
         const content = await this.ctx.attachments.admitPromptContent(admission.content)
+        if (this.hasPromptRequest(agent, request.requestId)) return { accepted: true }
         const message: UserMessage = createUserMessage({ content, source })
         if (this.ctx.agents.get(agent.id) !== agent) {
           throw new RemoteError(
@@ -351,6 +361,7 @@ export class SessionCommandController {
         else agent.followup(message)
         binding.commit()
       } catch (error) {
+        if (this.hasPromptRequest(agent, request.requestId)) return { accepted: true }
         if (remoteErrorOf(error) !== undefined) throw error
         if (error instanceof AttachmentError) {
           throw new RemoteError('session/attachment-invalid', error.message, { reason: error.code })
@@ -360,6 +371,56 @@ export class SessionCommandController {
       return { accepted: true }
     }
     return hasImage ? this.agents.serializeImageAdmission(agent, admit) : admit()
+  }
+
+  private async continuePrompt(agent: Agent, ending: SessionSeq, source: MessageSource): Promise<SessionPromptValue> {
+    try {
+      return await agent.runMaintenance((signal) => {
+        signal.throwIfAborted()
+        const latest = this.ctx.sessionProjections.stateOf(agent.session, 'conversationContinuation')
+        if (latest?.ending !== ending || agent.inbox.nextTurn.length > 0
+          || agent.inbox.nextStep.some(message => message.source.kind === 'user' || message.source.kind === 'retry')) {
+          throw new RemoteError('session/agent-busy', 'generation continuation is unavailable', {
+            reason: 'NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT',
+          })
+        }
+        agent.followup(createUserMessage({ content: [], source }))
+        return Promise.resolve({ accepted: true as const })
+      })
+    } catch (error) {
+      if (remoteErrorOf(error) !== undefined) throw error
+      throw new RemoteError('session/agent-busy', 'generation continuation was not accepted', { reason: String(error) })
+    }
+  }
+
+  private hasPromptRequest(agent: Agent, requestId: SessionRequestId): boolean {
+    const { session } = agent
+    let receipts = this.promptReceipts.get(session)
+    if (receipts === undefined) {
+      receipts = { offset: SessionLogOffset(0), requests: new Set(), inheritedMessages: new Set() }
+      this.promptReceipts.set(session, receipts)
+    }
+    const { requests, inheritedMessages } = receipts
+    const through = session.seq
+    if (receipts.offset !== through) {
+      // An inbox insertion records acceptance before a message can be claimed or removed.
+      // oxlint-disable-next-line typescript/no-deprecated -- Existing prompt history read, retained for acceptance recovery.
+      for (const event of session.snapshotEvents(receipts.offset, through)) {
+        if (event.type !== 'agent/inbox/spliced' && event.type !== 'user/message') continue
+        const messages = event.type === 'agent/inbox/spliced' ? event.data.inserted : [event.data]
+        for (const message of messages) {
+          const id = promptRequestId(message)
+          if (id === undefined) continue
+          if (!session.isOwnSeq(event.seq)) inheritedMessages.add(message.id)
+          else if (!inheritedMessages.has(message.id)) requests.add(id)
+        }
+      }
+      receipts.offset = through
+    }
+    if (requests.has(requestId)) return true
+    const matches = (message: UserMessage): boolean =>
+      !inheritedMessages.has(message.id) && promptRequestId(message) === requestId
+    return agent.inbox.nextTurn.some(matches) || agent.inbox.nextStep.some(matches)
   }
 
   private async requireModel(selection: Pick<AgentModelSelection, 'provider' | 'model'>): Promise<void> {
@@ -480,6 +541,9 @@ export class SessionCommandController {
       }
       case 'steer':
         agent.inbox.remove(request.itemId)
+        if (request.action.interrupt === true && !hasApiSessionSubagentOwner(this.ctx, agent.session, agent)) {
+          agent.cancel({ kind: 'user' }, { keepInbox: true })
+        }
         agent.steer(message)
         break
       /* v8 ignore next 2 -- closed-union exhaustiveness guard */
@@ -581,19 +645,11 @@ function resolvePromptFileReceipts(
   return { content: resolved, receiptIds: [...receiptIds] }
 }
 
-function hasPromptRequest(agent: Agent, requestId: SessionRequestId): boolean {
-  const matches = (message: UserMessage): boolean => {
-    const source = message.source
-    return source.kind === 'user' && 'rpcId' in source && source.rpcId === requestId
-  }
-  if (agent.inbox.nextTurn.some(matches) || agent.inbox.nextStep.some(matches)) return true
-  // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-  return agent.session.snapshotEvents().some((event) => {
-    if (event.type !== 'user/message') return false
-    const source = event.data.source
-    return source.kind === 'user' && 'rpcId' in source && source.rpcId === requestId
-  })
+function promptRequestId(message: UserMessage): SessionRequestId | undefined {
+  const { source } = message
+  return (source.kind === 'user' || source.kind === 'retry') && 'rpcId' in source ? source.rpcId : undefined
 }
+
 function imageBlockIn(
   content: unknown,
   match: (ref: ImageAttachmentRef) => boolean,

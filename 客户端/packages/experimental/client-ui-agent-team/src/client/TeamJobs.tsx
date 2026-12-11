@@ -2,7 +2,8 @@
 import { useEffect } from 'react'
 import type { IJobs, JobView } from '@deepseek-ai/dsh-api-job-controller/client'
 import { StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-subagent/types'
 import { NS, type TeamKey } from './locales.ts'
 import css from './TeamAction.module.css'
 
@@ -12,7 +13,7 @@ export interface TeamJobsInjected {
   watchRows: IJobs['watchRows']
 }
 
-type TeamJobsProps = PropsRuntime<'conversation.agent-team.jobs'> & PropsLocale<typeof NS> & InjectFace<TeamJobsInjected>
+type TeamJobsProps = PropsRuntime<'conversation.agent-team.jobs'> & PropsRenderFactories & PropsLocale<typeof NS> & InjectFace<TeamJobsInjected>
 
 const jobStates = {
   running: { label: 'memberStatus.running', dot: 'ongoing' },
@@ -27,7 +28,7 @@ const jobStates = {
  * @param props - Session identity, jobs selector, roster watch and localized copy.
  * @returns the visible job rows or a notice when the service supplies none.
  */
-export function TeamJobs({ sessionId, useJobs, watchRows, t }: TeamJobsProps) {
+export function TeamJobs({ sessionId, useJobs, watchRows, renderFactorySlot, t }: TeamJobsProps) {
   const rows = useJobs(snapshot => snapshot.rows[sessionId])
   useEffect(() => watchRows(sessionId), [sessionId, watchRows])
   if (!rows?.length) return <p className={css.emptyNotice}>{t('job.empty')}</p>
@@ -49,6 +50,7 @@ export function TeamJobs({ sessionId, useJobs, watchRows, t }: TeamJobsProps) {
                 <span>{t('job.source', { kind: job.kind })}</span>{' '}
                 <span>{t(job.owner === undefined ? 'job.public' : 'current')}</span>
               </div>
+              {job.owner !== undefined && renderFactorySlot('delegation.identity', { parentSessionId: job.owner, jobId: job.id })}
               {detail && <p>{detail}</p>}
             </li>
           )

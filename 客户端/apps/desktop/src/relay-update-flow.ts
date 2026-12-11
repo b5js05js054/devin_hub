@@ -33,9 +33,9 @@ export interface RelayUpdateFlowHost {
    */
   download(update: RelayUpdate): Promise<string>
   /**
-   * Start the downloaded installer and leave the application.
+   * Hand off the downloaded package. A cancelled Windows EXE quit leaves the workspace running.
    * @param file - verified package path.
-   * @returns after the installer was started; rejects when it cannot be started.
+   * @returns after handoff or cancellation. Rejects if the installer cannot start.
    */
   install(file: string): Promise<void>
 }
@@ -138,16 +138,17 @@ export class DesktopRelayUpdateFlow {
   private async install(update: RelayUpdate, messages: DesktopMessages): Promise<void> {
     const close = this.host.notice({ type: 'info', title: messages.relayUpdateTitle, message: messages.relayUpdateDownloading,
       detail: messages.relayUpdateDownloadingDetail, buttons: [messages.updateClose], cancelId: 0 })
-    let failure: string | undefined
     try {
-      await this.host.install(await this.host.download(update))
+      let file: string
+      try {
+        file = await this.host.download(update)
+      } finally {
+        await close()
+      }
+      await this.host.install(file)
     } catch (error) {
-      failure = error instanceof Error ? error.message : String(error)
-    } finally {
-      await close()
+      await this.host.show({ type: 'error', title: messages.relayUpdateTitle, message: messages.relayUpdateDownloadFailed,
+        detail: error instanceof Error ? error.message : String(error), buttons: [messages.later], cancelId: 0 })
     }
-    if (failure === undefined) return
-    await this.host.show({ type: 'error', title: messages.relayUpdateTitle, message: messages.relayUpdateDownloadFailed,
-      detail: failure, buttons: [messages.later], cancelId: 0 })
   }
 }

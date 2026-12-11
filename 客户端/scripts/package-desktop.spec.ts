@@ -64,6 +64,12 @@ if (process.env.FIXTURE_IMMEDIATE === '1') {
       ? '@echo off\r\n"%FIXTURE_NODE%" "%FIXTURE_ENTRY%"\r\n'
       : '#!/bin/sh\nexec "$FIXTURE_NODE" "$FIXTURE_ENTRY"\n')
     if (process.platform !== 'win32') await chmod(launcher, 0o755)
+    const pnpmPackage = join(root, 'node_modules', 'pnpm')
+    await mkdir(join(pnpmPackage, 'bin'), { recursive: true })
+    await writeFile(join(pnpmPackage, 'package.json'), JSON.stringify({
+      name: 'pnpm', exports: './package.json', bin: { pnpm: 'bin/pnpm.mjs' },
+    }))
+    await copyFile(fixture, join(pnpmPackage, 'bin', 'pnpm.mjs'))
     const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/KEY|SECRET|TOKEN|PASSWORD/iu.test(name)))
     const pathName = Object.keys(environment).find(name => name.toLowerCase() === 'path') ?? 'PATH'
     child = spawn(process.execPath, [join(scripts, 'package-desktop.mjs')], {
@@ -73,9 +79,9 @@ if (process.env.FIXTURE_IMMEDIATE === '1') {
     })
     let output = ''
     let errors = ''
-    closed = new Promise(resolveClose => {
-      child!.once('error', error => { errors += error.stack ?? error.message })
-      child!.once('close', code => resolveClose(code))
+    closed = new Promise((resolveClose) => {
+      child!.once('error', (error) => { errors += error.stack ?? error.message })
+      child!.once('close', (code) => { resolveClose(code) })
     })
     child.stdout!.on('data', (data: Buffer) => {
       output += data.toString()
@@ -83,6 +89,7 @@ if (process.env.FIXTURE_IMMEDIATE === '1') {
     })
     child.stderr!.on('data', (data: Buffer) => { errors += data.toString() })
     expect(await closed, errors).toBe(exitCode)
+    expect(errors).not.toContain('DEP0190')
     await observed
     expect(output).toContain('  ' + label + '  runtime:install')
     if (label === 'fail') {
@@ -105,4 +112,5 @@ if (process.env.FIXTURE_IMMEDIATE === '1') {
       await rm(root, { recursive: true, force: true, maxRetries: 3 })
     }
   }
-}, 15_000)
+// Windows process startup and handle release share the configured lane budget.
+}, Number(process.env.DSH_COVERAGE_TEST_TIMEOUT_MS ?? '60000'))

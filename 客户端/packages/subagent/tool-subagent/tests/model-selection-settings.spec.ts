@@ -20,7 +20,7 @@ import {
   subagentModelSelectionPolicy,
   subagentModelSelectionProjectionDefinition,
 } from '../src/model-selection-state.ts'
-import { subagentSmartRoutingPolicy } from '@deepseek-ai/dsh-subagent/internal'
+import { assertAllowedModelRoutes, captureSubagentModelSelection, subagentSmartRoutingPolicy } from '@deepseek-ai/dsh-subagent/internal'
 import { callSubagent, text } from './harness.ts'
 
 const ALLOWED_MODELS = [{ provider: 'alpha', model: 'fast-model' }]
@@ -331,9 +331,9 @@ describe('SubagentModelSelectionConfig', () => {
     const primaryModel = ALLOWED_MODELS[0]!
     const lightweightModel = { provider: 'alpha', model: 'light-model' }
     const allowedModels = [primaryModel, lightweightModel]
-    const smartRouting = { primaryModel, lightweightModel }
+    const smartRouting = { primaryModel: 'session', lightweightModel } as const
     await selectionConfigs.get(ctx)!.update({
-      enabled: true, allowedModels, smartRouting: { enabled: true, ...smartRouting },
+      enabled: true, allowedModels, smartRouting: { enabled: true, primaryModel, lightweightModel },
     })
     const parent = await createAgent(ctx, 'smart-root')
     expect(subagentSmartRoutingPolicy(ctx.sessionProjections, parent.session)).toEqual(smartRouting)
@@ -355,6 +355,42 @@ describe('SubagentModelSelectionConfig', () => {
     expect(subagentModelSelectionPolicy(ctx.sessionProjections, historical.session)).toBeUndefined()
     expect(subagentSmartRoutingPolicy(ctx.sessionProjections, historical.session)).toBeUndefined()
     await ctx.fiber.dispose()
+  })
+
+  it.each([
+    { primaryModel: 'session', lightweightModel: 'session' },
+    { primaryModel: { provider: 'unlisted', model: 'legacy-primary' }, lightweightModel: ALLOWED_MODELS[0]! },
+  ])('rejects an unauthorized persisted role %j', async (smartRouting) => {
+    const ctx = await boot()
+    try {
+      const session = Session.create(SessionId('invalid-persisted-role'))
+      session.append('subagent/model-selection-policy', { allowedModels: ALLOWED_MODELS, smartRouting: smartRouting as never })
+      expect(() => subagentSmartRoutingPolicy(ctx.sessionProjections, session)).toThrow()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('captures session inheritance from a legacy preference while old route validation refuses the new discriminator', async () => {
+    const ctx = await boot()
+    try {
+      const lightweightModel = { provider: 'alpha', model: 'light-model' }
+      const target = Session.create(SessionId('legacy-preference-new-root'))
+      captureSubagentModelSelection(ctx, target, {
+        current: () => ({
+          enabled: true, allowedModels: [lightweightModel],
+          smartRouting: { enabled: true, primaryModel: ALLOWED_MODELS[0]!, lightweightModel },
+        }),
+      })
+      const recorded = target.snapshotEvents().find(event => event.type === 'subagent/model-selection-policy')
+      expect(recorded?.data).toEqual({
+        allowedModels: [lightweightModel], smartRouting: { primaryModel: 'session', lightweightModel },
+      })
+      // Previous readers validated every role as an exact route before applying the policy.
+      expect(() => { assertAllowedModelRoutes([recorded?.data.smartRouting?.primaryModel]) }).toThrow('requires non-empty provider and model ids')
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('inherits the parent decision and preserves seeded decisions across composition', async () => {

@@ -65,7 +65,25 @@ export const zh = {
   'diff.unchanged': '两侧内容相同',
   'diff.coarse': '逐行对比超时，按整个文件替换显示',
   'diff.truncated': '只显示前 {count} 行',
+  'feedback.planText': '会话 {sessionId} 的计划“{title}”审阅反馈（资源 {address}{call}）：\n{comment}',
+  'feedback.planCall': '，调用 {callId}',
+  'feedback.diffText': '文件 {display} 的改动审阅反馈（会话 {sessionId}，事件序号 {seq}，轮次 {turn}，文件索引 {index}，路径 {path}）：\n{comment}',
+  'feedback.screenshotText': '截图 {path} 的审阅反馈（会话 {sessionId}，资源 {address}）：\n{comment}',
+  'feedback.locationText': '\n\n位置：{location}',
+  'feedback.title': '发送审阅反馈',
+  'feedback.comment': '审阅评论',
+  'feedback.location': '产物位置或标识',
+  'feedback.send': '发送反馈',
+  'feedback.retry': '重试反馈',
+  'feedback.sending': '正在发送…',
+  'feedback.failed': '发送失败：{error}',
+  'feedback.accepted': '反馈已发送到会话',
+  'feedback.queued': '反馈已排队到运行中的会话',
+  'feedback.queue': '排队反馈',
+  'feedback.unavailable': '当前会话不可用',
+  'feedback.session': '目标会话：{sessionId}',
 }
+
 
 /** English dictionary (same key set). */
 export const en: Record<DeliverablesKey, string> = {
@@ -129,7 +147,25 @@ export const en: Record<DeliverablesKey, string> = {
   'diff.unchanged': 'Both sides hold the same lines',
   'diff.coarse': 'Line comparison timed out; shown as a whole-file replacement',
   'diff.truncated': 'Showing the first {count} lines',
+  'feedback.planText': 'Review feedback for plan “{title}” (resource {address}{call}) in Session {sessionId}:\n{comment}',
+  'feedback.planCall': ', call {callId}',
+  'feedback.diffText': 'Review feedback for changed file {display} (Session {sessionId}, event seq {seq}, turn {turn}, file index {index}, path {path}):\n{comment}',
+  'feedback.screenshotText': 'Review feedback for screenshot {path} (Session {sessionId}, resource {address}):\n{comment}',
+  'feedback.locationText': '\n\nLocation: {location}',
+  'feedback.title': 'Send review feedback',
+  'feedback.comment': 'Review comment',
+  'feedback.location': 'Artifact location or identifier',
+  'feedback.send': 'Send feedback',
+  'feedback.retry': 'Retry feedback',
+  'feedback.sending': 'Sending…',
+  'feedback.failed': 'Send failed: {error}',
+  'feedback.accepted': 'Feedback accepted by the Session',
+  'feedback.queued': 'Feedback queued for the running Session',
+  'feedback.queue': 'Queue feedback',
+  'feedback.unavailable': 'The target Session is unavailable',
+  'feedback.session': 'Target Session: {sessionId}',
 }
+
 
 /** Union of this namespace's dictionary keys. */
 export type DeliverablesKey = keyof typeof zh

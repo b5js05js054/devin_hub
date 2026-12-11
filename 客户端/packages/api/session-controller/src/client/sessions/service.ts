@@ -4,7 +4,7 @@ import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
-import { SESSION_SEARCH_RESULT_LIMIT } from '../../types.ts'
+import { SESSION_SEARCH_RESULT_LIMIT, type SessionControlFrame } from '../../types.ts'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
 import {
   createSnapshotStore, notifySubscribers, type ObservableSnapshot, type SnapshotStore,
@@ -13,7 +13,7 @@ import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protoc
 import type { SessionEventSource } from '../contract/events.ts'
 import type { SessionFace } from '../contract/session.ts'
 import type {
-  AgentContext, ISessions, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
+  AgentContext, ISessions, SessionReading, SessionReadingSnapshot, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
 } from '../contract/sessions.ts'
 import type { SessionReferenceSource } from '../index.ts'
 import { createScope, scopeIdentityOf, scopeOf as scopeTagOf } from '../scope.ts'
@@ -241,6 +241,9 @@ export class ClientSessions implements ISessions {
   readonly searchResultLimit = SESSION_SEARCH_RESULT_LIMIT
   /** Catalog metadata and local reference-source projection. */
   readonly list: SnapshotStore<SessionListState>
+  private readonly readingState = createSnapshotStore<SessionReadingSnapshot>({ phase: 'pending', records: new Map() })
+  /** Owner reminder source and its Host mutation entry point. */
+  readonly reading: SessionReading
   /** The object-layer instance cluster and frame dispatch entry. */
   private readonly manager: SessionManager
   private readonly scopes = new Map<SessionId, ScopeRecord>()
@@ -258,12 +261,23 @@ export class ClientSessions implements ISessions {
     remote: SessionRemotes,
   ) {
     this.manager = new SessionManager(remote)
+    this.reading = {
+      state: this.readingState,
+      mark: async (request, signal) => {
+        if (this.readingState.getSnapshot().phase !== 'ready') {
+          throw new Error('Session reading state is unavailable')
+        }
+        const result = await remote.session.markReading(request, signal)
+        if (!result.ok) throw result.error
+      },
+    }
     this.list = createSnapshotStore<SessionListState>({
       ids: [], byId: {}, phase: 'pending', projectionsBySession: {},
     })
     const disposeManagerProjection = this.manager.subscribe(() => { this.projectList() })
     rootCtx.effect(() => async () => {
       this.closed = true
+      this.resetReading('unavailable')
       disposeManagerProjection()
       const scopes = [...this.scopes]
       this.scopes.clear()
@@ -376,8 +390,28 @@ export class ClientSessions implements ISessions {
    * Apply one Session Controller live-control frame.
    * @param frame - baseline or live control replacement.
    */
-  handleControlFrame(frame: Parameters<SessionManager['handleControlFrame']>[0]): void {
+  handleControlFrame(frame: SessionControlFrame): void {
+    if (this.closed) return
+    if (frame.type === 'projection' && frame.reading !== undefined) {
+      const { phase, records } = this.readingState.getSnapshot()
+      if (phase === 'ready') this.readingState.set({ phase, records: new Map(records).set(frame.sessionId, frame.reading) })
+      return
+    }
     this.manager.handleControlFrame(frame)
+    if (frame.type === 'baseline') {
+      const reading = frame.value.reading
+      if (reading === undefined) this.resetReading('unavailable')
+      else this.readingState.set({ phase: 'ready', records: new Map(reading.map(state => [state.sessionId, state])) })
+    }
+  }
+
+  /**
+   * Invalidate reading evidence until a fresh baseline or on a terminal failure.
+   * @param phase - pending reconnect or unavailable control state.
+   */
+  resetReading(phase: 'pending' | 'unavailable'): void {
+    if (this.readingState.getSnapshot().phase === phase) return
+    this.readingState.set({ phase, records: new Map() })
   }
 
   /**

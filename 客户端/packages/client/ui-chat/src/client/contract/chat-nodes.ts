@@ -65,6 +65,10 @@ export interface ManualCompactionChatData {
 export interface RetryChatData {
   readonly attempts: readonly ModelRetryNode[]
   readonly current: ModelRetryNode
+  /** The latest retry has started and its owning Step has not closed. */
+  readonly inFlight: boolean
+  /** The latest retry started in the final Step of a Turn that ended with an error. */
+  readonly failed: boolean
 }
 
 /** One provider/model route that contributed a billed request attempt. */

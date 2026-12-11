@@ -1,6 +1,7 @@
 /** Workspace command registration and browser-owned opening requests. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionForkError } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionReadingRequest } from '@deepseek-ai/dsh-api-session-controller/types'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ShortcutCommand, ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -54,6 +55,7 @@ export function createWorkspaceShortcutControls(): WorkspaceShortcutControls {
  * @param controls - browser-owned opening requests.
  * @param archiveSession - shared archive action, including running-work confirmation and notices.
  * @param reportForkFailure - publish a classified failure through the frame-wide notice channel.
+ * @param markReading - submit the same versioned reading action as the Session row menu.
  */
 export function installWorkspaceShortcuts(
   ctx: Context,
@@ -61,6 +63,7 @@ export function installWorkspaceShortcuts(
   controls: ReturnType<typeof createWorkspaceShortcutControls>,
   archiveSession: (sessionId: SessionId) => void,
   reportForkFailure: (reason: 'unavailable' | 'failed') => void,
+  markReading: (request: SessionReadingRequest) => void,
 ): void {
   const t = ctx.locale.bind('workspace')
   const current = () => Object.values(ctx.sessions.list.getSnapshot().byId)
@@ -115,4 +118,20 @@ export function installWorkspaceShortcuts(
         archiveSession(target.id)
       } }
   })
+  const reading = ctx.sessions.reading
+  if (reading !== undefined) {
+    register('session.toggleRead', () => t('shortcut.toggleRead'), ['mark as read', 'mark as unread'], 'KeyU', ['primary', 'shift'], ['primary', 'shift'], (context) => {
+      const target = current()
+      const { phase, records } = reading.state.getSnapshot()
+      if (target === undefined || target.blank || target.origin === 'subagent' || phase !== 'ready'
+        || !ctx.remoteAccess.source('session', target.id, 'session/markReading').getSnapshot()) return { status: 'pass' }
+      if (context.modal !== null || ctx.layout.panelInfo.getSnapshot().activePanelId !== null
+        || ctx.workspaces.list.getSnapshot().archivedSessionIds.includes(target.id)) return { status: 'pass' }
+      const record = records.get(target.id)
+      const unread = record !== undefined && (record.manualUnread || record.completedSeq !== record.readSeq)
+      return { status: 'handled', run: () => {
+        markReading({ sessionId: target.id, action: { kind: 'mark', unread: !unread, revision: record?.revision ?? null } })
+      } }
+    })
+  }
 }

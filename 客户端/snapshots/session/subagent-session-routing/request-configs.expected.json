@@ -1,0 +1,18 @@
+[
+  {
+    "provider": "deepseek-official",
+    "model": "deepseek-v4-pro"
+  },
+  {
+    "provider": "smart-light",
+    "model": "deepseek-v4-flash",
+    "reasoningEffort": "light-min",
+    "maxTokens": 128
+  },
+  {
+    "provider": "deepseek-official",
+    "model": "deepseek-v4-pro",
+    "reasoningEffort": "primary-max",
+    "maxTokens": 128
+  }
+]

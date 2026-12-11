@@ -25,7 +25,7 @@ import type {
 import type { RemoteEndpoint } from '@deepseek-ai/dsh-api-remote-access/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
+import { resolveSlotLabel, type HostObservable, type SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 // Type-only: pulls the Controller service merges.
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
@@ -38,7 +38,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 // Type-only: pulls the Session root standard-hook merge.
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import {
-  type ArchiveSessionInjected, type ForkSessionInjected, menuOpenStateFactory, type PinSessionInjected,
+  type ArchiveSessionInjected, type ForkSessionInjected, type MarkReadingInjected, menuOpenStateFactory, type PinSessionInjected,
   type DeleteSessionInjected, type SessionDeleteConfirmInjected, type SessionDeleteRequest,
   type SessionArchiveConfirmInjected, type SessionArchiveConfirmRequest,
   type RenameSessionInjected, type RowToast, type RowToastInjected, type RowToastState, type SessionRenameDialogInjected,
@@ -57,8 +57,14 @@ import { RenameSessionMenuItem, SessionRenameDialog } from './session-actions/Re
 import { RowActionToast } from './session-actions/RowActionToast.tsx'
 import { registerToasts } from './toast/register.ts'
 import { SessionIdMenuItem } from './session-actions/SessionId.tsx'
+import { MarkReadingMenuItem } from './session-actions/MarkReading.tsx'
+import { installReadingAcknowledgement } from './session-actions/acknowledge-reading.ts'
 import { WorkspacePicker } from './WorkspacePicker.tsx'
 import { en, zh, type WorkspaceKey } from './locales.ts'
+import {
+  createSessionPanelStore, ENVIRONMENT_SECTION_ID, SessionEnvironment, SessionPanel, SessionPanelToggle,
+  type PanelSection, type PanelSectionsInjected,
+} from './session-panel/SessionPanel.tsx'
 
 export type { StartSessionOptions, UiWorkspace } from './navigation.ts'
 export type {
@@ -134,6 +140,47 @@ export function apply(ctx: Context): void {
     },
   })
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-workspace: dictionaries')
+  const sessionPanelStore = createSessionPanelStore()
+  const panelSections = createSnapshotStore<readonly PanelSection[]>([])
+  const panelSectionOrder = derive(viewInstance, state => state.sessionPanelSectionOrder)
+  const panelInjected = (): PanelSectionsInjected => ({
+    hooks: { panelSections, panelSectionOrder },
+    setSectionOrder: viewInstance.actions.setSessionPanelSectionOrder,
+  })
+  const sectionSlot = 'conversation.session.panel.section'
+  ctx.effect(() => {
+    const update = (): void => {
+      const next = ctx.slots.entriesOfSlot(sectionSlot)
+        .toSorted((a, b) => (a.options.order ?? 0) - (b.options.order ?? 0))
+        .flatMap(({ options }) => {
+          const label = resolveSlotLabel(options.label)
+          return options.id === undefined || !label ? [] : [{ id: options.id, label }]
+        })
+      const current = panelSections.getSnapshot()
+      if (next.length === current.length && next.every(({ id, label }, index) =>
+        id === current[index]?.id && label === current[index]?.label)) return
+      panelSections.set(next)
+    }
+    const disposeSections = ctx.slots.subscribe(sectionSlot, update)
+    const disposeLocale = ctx.locale.subscribe(update)
+    update()
+    return () => { disposeSections(); disposeLocale() }
+  }, 'ui-workspace: session panel sections')
+  ctx.slots.inject('conversation.session.panel', function* () {
+    yield ctx.slots.register({
+      name: 'conversation.session.panel', locale: NS, store: sessionPanelStore, inject: panelInjected,
+      children: { 'conversation.session.panel.section': { kind: 'list', scope: 'session' } },
+    }, SessionPanel)
+    yield ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+      name: 'conversation.session.header.utilities', id: 'session-information', order: -20,
+      locale: NS, store: sessionPanelStore,
+    }, SessionPanelToggle))
+  })
+  const panelTranslate = ctx.locale.bind(NS)
+  ctx.slots.inject(sectionSlot, () => ctx.slots.register({
+    name: sectionSlot, id: ENVIRONMENT_SECTION_ID, order: 0, locale: NS,
+    label: () => panelTranslate('panel.environment'),
+  }, SessionEnvironment))
   const shortcutControls = createWorkspaceShortcutControls()
 
   const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (...args) => {
@@ -236,8 +283,17 @@ export function apply(ctx: Context): void {
     },
     unarchiveSession,
   })
+  const reading = sessions.reading
+  const markReading: MarkReadingInjected['markReading'] = (request) => {
+    if (reading === undefined) return
+    void reading.mark(request).catch((reason: unknown) => {
+      ctx.logger.warn('Session reading mark failed:', reason)
+      notify({ kind: 'markReadingFailed' })
+    })
+  }
+  installReadingAcknowledgement(ctx)
   installWorkspaceShortcuts(ctx, uiWorkspace, shortcutControls, archiveInjected().archiveSession,
-    (reason) => { notify({ kind: 'shortcutForkFailed', reason }) })
+    (reason) => { notify({ kind: 'shortcutForkFailed', reason }) }, markReading)
   const archiveConfirmInjected = (): SessionArchiveConfirmInjected => ({
     hooks: { archiveRequest },
     settleSessionArchive: () => { archiveRequest.set(null) },
@@ -358,6 +414,10 @@ export function apply(ctx: Context): void {
     yield ctx.slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'pin', order: 100, locale: NS, inject: pinInjected }, PinSessionMenuItem)
     yield ctx.slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'rename', order: 200, locale: NS, inject: renameInjected }, RenameSessionMenuItem)
     yield ctx.slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'fork', order: 300, locale: NS, inject: forkInjected }, ForkSessionMenuItem)
+    if (reading !== undefined) {
+      const readingInjected = (): MarkReadingInjected => ({ hooks: { reading: reading.state, archived: archivedSet }, markReading })
+      yield ctx.slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'mark-reading', order: 350, locale: NS, inject: readingInjected }, MarkReadingMenuItem)
+    }
     yield ctx.slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'archive', order: 400, locale: NS, inject: archiveInjected }, ArchiveSessionMenuItem)
     yield ctx.slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'delete', order: 500, locale: NS, inject: deleteInjected }, DeleteSessionMenuItem)
     yield ctx.slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'session-id', order: 450, locale: NS, inject: sessionIdInjected }, SessionIdMenuItem)

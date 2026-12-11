@@ -10,7 +10,6 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import type { SessionListState, SessionTarget } from '@deepseek-ai/dsh-api-session-controller/client'
 import { shallowEqual } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { WorkflowRunKey } from './locales.ts'
 import type {
   WorkflowRunMemberData, WorkflowRunPhaseData, WorkflowRunStatus,
@@ -167,17 +166,24 @@ function preventPendingHeaderFocus(event: MouseEvent<HTMLElement>): void {
   if (header.contains(event.target as Node)) event.preventDefault()
 }
 
-function phaseStatusSummary(members: readonly WorkflowRunMemberData[], t: WorkflowRunPanelProps['t']): string {
+function phaseStatusSummary(members: readonly WorkflowRunMemberData[], awaiting: ReadonlySet<SessionId>, t: WorkflowRunPanelProps['t']): string {
   const counts = new Map<WorkflowRunStatus, number>()
-  for (const member of members) counts.set(member.status, (counts.get(member.status) ?? 0) + 1)
+  let waiting = 0
+  for (const member of members) {
+    if (member.status === 'running' && awaiting.has(member.childId)) waiting += 1
+    else counts.set(member.status, (counts.get(member.status) ?? 0) + 1)
+  }
   const count = (status: WorkflowRunStatus): number => counts.get(status) ?? 0
   const active = (['running', 'failed', 'cancelled', 'interrupted'] as const)
     .filter(status => count(status) > 0)
-  if (active.length === 0) return statusCount('completed', count('completed'), t)
+  if (active.length === 0 && waiting === 0) return statusCount('completed', count('completed'), t)
   const visible = active.includes('interrupted') && count('completed') > 0
     ? ['completed' as const, ...active]
     : active
-  return visible.map(status => statusCount(status, count(status), t)).join(' · ')
+  return [
+    ...waiting === 0 ? [] : [t('statusCount.awaitingUser', { count: waiting })],
+    ...visible.map(status => statusCount(status, count(status), t)),
+  ].join(' · ')
 }
 
 type ChildMode = Exclude<SessionTarget, SessionId>['mode']
@@ -186,16 +192,13 @@ function navigableMembers(
   sessions: SessionListState,
   phases: readonly WorkflowRunPhaseData[],
   parentId: SessionId,
-  statuses: SessionStatusSnapshot,
 ): ReadonlyMap<SessionId, ChildMode> {
   const result = new Map<SessionId, ChildMode>()
   for (const phase of phases) {
     for (const member of phase.members) {
       const child = sessions.byId[member.childId]
       const identity = sessions.projectionsBySession[member.childId]?.values.subagent
-      if (member.status === 'running'
-        && child?.parentId === parentId && identity !== undefined && identity !== null
-        && (statuses.get(child.id)?.running ?? child.running)) {
+      if (child?.parentId === parentId && identity !== undefined && identity !== null) {
         result.set(member.childId, identity.mode)
       }
     }
@@ -242,8 +245,9 @@ function RunHeader({ children, count, name, onToggle, open, status, t }: {
   )
 }
 
-function MemberRow({ member, mode, openSession, parentSessionId, t }: {
+function MemberRow({ member, mode, awaitingUser, openSession, parentSessionId, t }: {
   readonly member: WorkflowRunMemberData
+  readonly awaitingUser: boolean
   readonly mode: ChildMode | undefined
   readonly openSession: WorkflowRunInjected['openSession']
   readonly parentSessionId: SessionId
@@ -256,9 +260,9 @@ function MemberRow({ member, mode, openSession, parentSessionId, t }: {
 
   const content = (
     <>
-      <span className={css.dotSlot}><StateDot state={dotState(member.status)} /></span>
+      <span className={css.dotSlot}><StateDot state={awaitingUser ? 'warning' : dotState(member.status)} /></span>
       <span className={css.memberLabelWrap} data-member-label-wrap><span className={css.memberLabel} data-member-label>{name}</span></span>
-      <span className={css.memberStatus} data-member-status-text>{t(STATUS_KEYS[member.status])}</span>
+      <span className={css.memberStatus} data-member-status-text>{t(awaitingUser ? 'status.awaitingUser' : STATUS_KEYS[member.status])}</span>
     </>
   )
   if (!renderButton) {
@@ -291,7 +295,7 @@ function MemberRow({ member, mode, openSession, parentSessionId, t }: {
 
 function PhaseSection({
   contentRef, onContentBlur, onToggle, open, pendingCleanCollapse,
-  phase, navigable, openSession, parentSessionId, t,
+  phase, navigable, awaiting, openSession, parentSessionId, t,
 }: {
   readonly contentRef: (element: HTMLDivElement | null) => void
   readonly onContentBlur: (event: FocusEvent<HTMLDivElement>) => void
@@ -299,6 +303,7 @@ function PhaseSection({
   readonly open: boolean
   readonly pendingCleanCollapse: boolean
   readonly phase: WorkflowRunPhaseData
+  readonly awaiting: ReadonlySet<SessionId>
   readonly navigable: ReadonlyMap<SessionId, ChildMode>
   readonly openSession: WorkflowRunInjected['openSession']
   readonly parentSessionId: SessionId
@@ -326,7 +331,7 @@ function PhaseSection({
           <>
             <span className={css.separator} aria-hidden />
             <span className={css.phaseCount} data-phase-count>{memberCount(phase.members.length, t)}</span>
-            <span className={css.phaseStatus} data-phase-status-text>{phaseStatusSummary(phase.members, t)}</span>
+            <span className={css.phaseStatus} data-phase-status-text>{phaseStatusSummary(phase.members, awaiting, t)}</span>
           </>
         )}
       >
@@ -335,6 +340,7 @@ function PhaseSection({
             <MemberRow
               key={member.seq}
               member={member}
+              awaitingUser={member.status === 'running' && awaiting.has(member.childId)}
               mode={navigable.get(member.childId)}
               openSession={openSession}
               parentSessionId={parentSessionId}
@@ -349,6 +355,10 @@ function PhaseSection({
 
 /** Render one durable workflow run with status-driven run and phase disclosure. */
 export function WorkflowRunPanel({ node, sessionId, useSessions, useSessionStatus, openSession, t }: WorkflowRunPanelProps) {
+  const statuses = useSessionStatus(value => value)
+  const awaiting = useMemo(() => new Set([...statuses]
+    .filter(([, status]) => status.pendingInteraction !== undefined)
+    .map(([id]) => id)), [statuses])
   const phaseFacts = useMemo(() => node.data.phases.map(phase => (
     [phase.key, phaseDisclosureFacts(phase)] as const
   )), [node.data.phases])
@@ -363,9 +373,8 @@ export function WorkflowRunPanel({ node, sessionId, useSessions, useSessionStatu
   }))
   const runContentRef = useRef<HTMLDivElement>(null)
   const phaseContentRefs = useRef(new Map<string, HTMLDivElement>())
-  const statuses = useSessionStatus(value => value)
   const navigable = useSessions(
-    sessions => navigableMembers(sessions, node.data.phases, sessionId, statuses),
+    sessions => navigableMembers(sessions, node.data.phases, sessionId),
     shallowEqual,
   )
 
@@ -476,6 +485,7 @@ export function WorkflowRunPanel({ node, sessionId, useSessions, useSessionStatu
                   pendingCleanCollapse={disclosure.pendingCleanCollapse}
                   phase={phase}
                   navigable={navigable}
+                  awaiting={awaiting}
                   openSession={openSession}
                   parentSessionId={sessionId}
                   t={t}

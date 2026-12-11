@@ -17,6 +17,9 @@ import { mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-browser-use/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-subprocess'
@@ -31,6 +34,7 @@ import { BROWSER_TOOL_DESCRIPTION, BROWSER_TOOL_NAME, browserGuidance } from './
 import { anchorSavedPaths, displayCommand, renderOutput, summarizeCommands } from './render.ts'
 import type { BrowserOutput } from './render.ts'
 import { childEnvironment, closeBrowser, runBatch } from './run.ts'
+import { BrowserToolError } from './errors.ts'
 import type { CliInvocation } from './run.ts'
 
 export { BrowserToolError } from './errors.ts'
@@ -62,13 +66,15 @@ export interface Config {
    * agent-browser directory.
    */
   restore?: BrowserRestore
+  /** Whether an unbound request may launch the CLI or must refuse without same-page authorization. */
+  unbound?: 'cli' | 'refuse'
   /** Maximum commands accepted by one call. */
   maxCommands?: number
   /** Cooperative timeout budget (ms) of one call, enforced through `exec.signal`. */
   timeoutMs?: number
   /** Maximum characters of one command's rendered result. */
   maxResultChars?: number
-  /** Maximum bytes of CLI output one call will parse. */
+  /** Maximum CLI output bytes parsed or serialized same-page result bytes accepted per call. */
   maxOutputBytes?: number
   /** Maximum bytes retained from the CLI's diagnostic output. */
   stderrMaxBytes?: number
@@ -83,6 +89,7 @@ export const Config: z<Config> = z.object({
   headed: z.boolean().default(false),
   browserArgs: z.array(z.string()).default([]),
   restore: z.union(['off', 'session', 'shared'] as const).default('off'),
+  unbound: z.union(['cli', 'refuse'] as const).default('cli'),
   maxCommands: z.number().default(25),
   timeoutMs: z.number().default(180_000),
   maxResultChars: z.number().default(50_000),
@@ -175,6 +182,7 @@ export function apply(ctx: Context, config: Config, internals: BrowserInternals 
    * last set for each, and the output files already reported to it.
    */
   const sessions = new Map<string, { headed: boolean; files?: Set<string> }>()
+  const guestSessions = new Set<SessionId>()
   const resolveProgram = internals.program ?? resolveCliProgram
   let program: readonly string[] | undefined
 
@@ -257,7 +265,29 @@ export function apply(ctx: Context, config: Config, internals: BrowserInternals 
     },
     async execute(args, exec): Promise<BrowserOutput> {
       const mode = ctx.get('sandboxPolicy')?.resolve(exec.agent === undefined ? {} : { session: exec.agent.session }).mode
-      const { commands, annotate } = liftAnnotation(admitCommands(args.commands, resolved.maxCommands, mode))
+      const admitted = admitCommands(args.commands, resolved.maxCommands, mode)
+      if (exec.agent !== undefined) {
+        const outcome = await ctx.waterfall(scopeTarget(exec.agent, exec.agent), 'browser/request', {
+          agent: exec.agent, sessionId: exec.agent.session.id, commands: admitted, signal: exec.signal,
+        }, () => Promise.resolve({ kind: 'unbound' as const }))
+        if (outcome.kind === 'handled') guestSessions.add(exec.agent.session.id)
+        exec.signal.throwIfAborted()
+        if (outcome.kind === 'handled') {
+          const output = { results: outcome.output.results as BrowserOutput['results'], skipped: outcome.output.skipped, files: [...outcome.output.files] }
+          if (Buffer.byteLength(JSON.stringify(output)) > resolved.maxOutputBytes) {
+            throw new BrowserToolError(
+              `the browser returned more than ${resolved.maxOutputBytes} bytes; the commands ran, so read the page again with a narrower snapshot`,
+              'BROWSER_OUTPUT_OVERFLOW',
+            )
+          }
+          return output
+        }
+        if (resolved.unbound === 'refuse' || guestSessions.has(exec.agent.session.id)) return {
+          results: [{ command: [...admitted[0] ?? []], success: false, error: 'Agent control is unavailable; ask the user to Allow this page again.' }],
+          skipped: admitted.length - 1, files: [],
+        }
+      }
+      const { commands, annotate } = liftAnnotation(admitted)
       const session = sessionName(exec.agent?.session.id ?? agentlessOwner)
       const state = sessions.get(session) ?? { headed: resolved.headed }
       sessions.set(session, state)

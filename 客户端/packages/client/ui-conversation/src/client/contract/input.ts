@@ -229,8 +229,40 @@ export interface CodeReference {
 /** Explicit insertion feedback; a refused snapshot never changes the target draft. */
 export type CodeReferenceResult = 'inserted' | 'empty' | 'too-large' | 'unavailable'
 
+/** The decoded original produced by a successful authorized preview reread. */
+export interface PreviewDropImage {
+  readonly file: File
+  readonly width: number
+  readonly height: number
+}
+
+/** One visible image revision, owned by its preview and tab. */
+export interface PreviewImageDragSource {
+  readonly signal: AbortSignal
+  /**
+   * Reread the exact displayed image through its authorized source.
+   * @param signal - cancellation of this drop.
+   * @returns matching original bytes and intrinsic dimensions, or undefined if unavailable or changed.
+   */
+  read(signal: AbortSignal): Promise<PreviewDropImage | undefined>
+}
+
+/** One native drag gesture. */
+export interface PreviewImageDrag {
+  /** Retire an unused offer when the native gesture ends. A drop already reading may finish. */
+  end(): void
+}
+
 /** Session-addressed access to the per-session input facade. */
 export interface SessionInputResolver {
+  /**
+   * Offer one visible preview image to the current main composer in its Session.
+   * @param id - Session that owns the preview and destination.
+   * @param transfer - writable dragstart data transfer, replaced by a one-use page-local token.
+   * @param source - original image reader and lifetime of the displayed revision.
+   * @returns gesture cleanup, or undefined when the Session has no eligible destination.
+   */
+  beginPreviewImageDrag(id: SessionId, transfer: DataTransfer, source: PreviewImageDragSource): PreviewImageDrag | undefined
   /** Resolve the facade for one session-scope ctx. */
   for(actx: Context): SessionInput
   /**

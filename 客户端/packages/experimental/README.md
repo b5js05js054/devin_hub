@@ -38,6 +38,9 @@ Promotion requires a named product role, documented public behavior and limitati
 |---|---|---|
 | [`tool-session-query`](tool-session-query/README.md) | Workspace-authorized model session search, trace, and event reads | — |
 | [`session-search`](session-search/README.md) | Optional experimental global session search tools | — |
+| [`session-auto-resume`](session-auto-resume/README.md) | Optional recovery after a Host restart | — |
+| [`api-session-auto-resume`](api-session-auto-resume/README.md) | Host recovery, decisions, and restart reports | `ctx.sessionAutoResume` |
+| [`client-ui-session-auto-resume`](client-ui-session-auto-resume/README.md) | Web and Desktop recovery card | — |
 | [`ralph-bundle`](ralph-bundle/README.md) | Optional repeated delegation with an isolated workflow engine | — |
 | [`terminal-bundle`](terminal-bundle/README.md) | Optional global persistent terminal tools | — |
 | [`badge-skill-bundle`](badge-skill-bundle/README.md) | Optional powered-by-dsh badge skill | — |

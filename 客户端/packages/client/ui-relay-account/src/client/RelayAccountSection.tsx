@@ -189,6 +189,7 @@ function Shop({ t, shopCatalog, shopBuyWithBalance, shopBuyWithCard, shopOrders,
   const [busyId, setBusyId] = useState<number | null>(null)
   const [codeById, setCodeById] = useState<Readonly<Record<number, string>>>({})
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | undefined>(undefined)
+  const [refreshFailed, setRefreshFailed] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -203,12 +204,21 @@ function Shop({ t, shopCatalog, shopBuyWithBalance, shopBuyWithCard, shopOrders,
   }, [shopCatalog, shopOrders, t])
 
   const reload = async () => {
-    const [c, o] = await Promise.all([shopCatalog(), shopOrders()])
-    setCatalog(c); setOrders(o)
+    setLoading(true)
+    setRefreshFailed(false)
+    try {
+      const [c, o] = await Promise.all([shopCatalog(), shopOrders()])
+      setCatalog(c); setOrders(o)
+      return true
+    } catch {
+      setRefreshFailed(true)
+      return false
+    } finally { setLoading(false) }
   }
   const buy = async (productId: number, action: () => Promise<RelayShopBuyOutcome>) => {
     setBusyId(productId)
     setNotice(undefined)
+    setRefreshFailed(false)
     try {
       const outcome = await action()
       setNotice({ ok: outcome.ok, text: outcome.message })
@@ -267,6 +277,7 @@ function Shop({ t, shopCatalog, shopBuyWithBalance, shopBuyWithCard, shopOrders,
         </div>
       )}
       {notice !== undefined && <p className={notice.ok ? css.success : css.error} role={notice.ok ? 'status' : 'alert'}>{notice.text}</p>}
+      {refreshFailed && <p className={css.error} role="alert">{t('shopRefreshFailed')} <Button type="button" variant="outline" disabled={loading} onClick={() => { void reload() }}>{t('shopRetryRefresh')}</Button></p>}
     </div>
   )
 }

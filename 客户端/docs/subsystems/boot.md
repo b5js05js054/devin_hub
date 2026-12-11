@@ -18,6 +18,18 @@ The [boot package group](../../packages/boot/README.md) owns launcher-provided p
 
 `ChangeResult.changed` reports a disk edit independently of `application`: `applied`, `restart-required`, `overridden` or `failed`. Optional `error` carries a localizable code and external diagnostic. `packageResult` records the pnpm exit code, bounded output, truncation flag and complete diagnostic log path, plus `timedOut` when the manager terminated a run that stopped printing. A terminated run is classified `timeout` whatever exit status the signal left behind, so installation and removal report failure instead of success and no further registry is asked. `pendingBuilds` lists undecided packages across the profile; `approvedBuilds` records the names granted permission by this operation; `registries` lists the registries an installation asked, in order; `bundle` and `version` name the package a finished installation added and its manifest version; `failedAt` says whether the last failed run could not reach the registry it asked or the host a git or tarball spec is fetched from.
 
+<a id="session-capabilities"></a>
+
+## Current Session capabilities
+
+`PluginSessionCapabilities`, declared in the [plugin-manager types](../../packages/boot/plugin-manager/src/types.ts), records one live Session's current tool admission, not package installation or profile selection. `sessionId` identifies that Session and `live: true` means its Agent exists at the time of the read.
+
+`preset.status` is `selected` with a sibling `id` when the live Agent has a composed preset, `none` when the available registry has no binding, or `unavailable` when the preset registry is absent. It describes the running composition, not a catalog choice or a preset recovered from the log.
+
+`mode`, `visible`, `discoverable`, `restricted`, `direct`, `nested`, and `runtimeDependencies` come directly from the Agent-scoped [`ToolAvailability`](tools.md#tool-availability). A missing PTC runtime or unsupported runtime language therefore yields no runnable direct or nested tools, even if registrations are visible.
+
+The resource-bound Remote method [`sessionCapabilities(sessionId, signal)`](../../packages/boot/plugin-manager/src/index.ts) checks cancellation and reads the exact live Agent. An absent or unloaded Agent returns `plugin-manager/capabilities-unavailable` with reason `agent-unavailable`; an absent tool registry uses reason `tools-unavailable`. It does not activate the Session or substitute durable history or a global tool list. These point-in-time facts require a fresh read after composition changes and do not bypass execution-time policy.
+
 ## Market records
 
 [Plugin Market](../../packages/boot/plugin-market/README.md) reads index format 1, validated by [`dsh-plugin-market-index`](../../packages/util/plugin-market-index/README.md).

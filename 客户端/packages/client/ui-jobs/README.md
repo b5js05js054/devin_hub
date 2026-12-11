@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-client-ui-jobs` shows the session's background jobs in one header control. Its accessible name reports the job count; a separate live-status description is announced while jobs are running or stopping. Rows show producer kind, owning Session, lifecycle, elapsed time, progress, and terminal detail. Live jobs and settled jobs with retained output offer expandable output panels; collapsing stops the stream. Live rows lead with a ticking duration, followed by kind and status. Settled rows fold under a section heading; those without retained output, including subagents whose answers went to the model, stay static.
+`dsh-client-ui-jobs` shows the session's background jobs in one header control. Its accessible name reports the job count; a separate live-status description is announced while jobs are running or stopping. Rows show producer kind, owning Session, lifecycle, elapsed time, progress, and terminal detail. Running, stopping, completed, cancelled, and failed remain separate registry outcomes; stopping is live, while completed, user-cancelled, and failed jobs appear in the settled section. Live jobs and settled jobs with retained output offer expandable output panels; collapsing stops the stream. Live rows lead with a ticking duration, followed by kind and status. Settled rows fold under a section heading; those without retained output, including subagents whose answers went to the model, stay static.
 
 ## Table of Contents
 
@@ -25,21 +25,23 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-**Activity and recovery** in the right sidebar shows jobs owned by the selected Session. Expand a row to inspect retained output. The registry belongs to the running host process. After a host restart, run the work again by explicitly requesting a new job in the conversation.
+**Session information** and **Activity and recovery** in the right sidebar show jobs owned by the selected Session. Expand a row to inspect retained output. The registry belongs to the running host process. After a host restart, run the work again by explicitly requesting a new job in the conversation.
 
-Load the plugin through the web-app manifest; it renders nothing until the session can see at least one job, so an ordinary conversation never grows a control for a capability it is not using.
+Load the plugin through the web-app manifest. The header job count appears once the Session can see at least one job.
 
 ### One row per job
 
 The `job.list` stream `ctx.jobs` mirrors is the single roster: each `JobView` row carries lifecycle, duration, the live `progress` line or the terminal `detail`, and its retained byte count — a live job, or a settled one with retained output, is what makes a row expandable. There is no second roster to join. Each row displays its producer kind as the source and the exact owning Session id, or an explicit unowned label; the viewing Session is never substituted for an absent owner. Lifecycle text remains visible alongside progress or terminal detail, including failures, without requiring an output subscription or a stop request.
 
-The existing conversation header is the collaboration entry point: this job list covers registered background executions, the [subagent switcher](../ui-subagent/README.md) covers child conversations, and the opt-in [Agent Teams panel](../../experimental/client-ui-agent-team/README.md) already combines roster, direct subagents, and the read-only board with task owners, blockers, readiness, and failures. These views keep their authoritative sources; no additional task store or duplicate aggregate panel is created.
+The existing conversation header is the collaboration entry point: this job list covers registered background executions, the [subagent switcher](../ui-subagent/README.md) covers child conversations, and the opt-in [Agent Teams panel](../../experimental/client-ui-agent-team/README.md) already combines roster, direct subagents, and the read-only board with task owners, blockers, readiness, and failures. The header and Session information use the same authoritative jobs roster.
 
 Running job rows also carry a two-press stop control: the first press arms it, the confirming press within three seconds calls `ctx.jobs.kill`, and the row converges through the roster stream (`stopping`, then the settled section, whose detail carries `cancelled by the user`). The kill claims nothing in the model's notice ledger, so the owning agent still receives the standard completion notice — the model is told the user stopped its task rather than left to infer it ([reference](../../jobs/tool-jobs/README.md)). The settled section folds behind its count while live work exists and can be cleared client-side.
 
+Owned live and settled rows call the optional `delegation.identity` Factory with the registry's exact owner Session id and job id. An absent provider adds no UI. Identity annotations do not change job state or turn an execution into a Team member; source and unknown-record presentation belong to the provider. A batch job can display several child identities without changing the one-row-per-job roster.
+
 ### The expanded panel
 
-Expanding an observable row opens that job's output observation stream from `ctx.jobs` (installed by `dsh-api-job-controller`) into an embedded terminal panel. The panel copies the command (not the output), wraps commands and output lines in full, scrolls its output inside a fixed height instead of folding, and draws no run-state dot of its own — the row above carries the state. Retention gaps and stream interruptions render as notices above the panel.
+Expanding an observable row opens that job's output observation stream from `ctx.jobs` (installed by `dsh-api-job-controller`) into an embedded terminal panel. **Copy task label** copies the job label, including before any output arrives. **Copy current retained output** copies only the raw text currently held by the panel, including line endings and ANSI sequences; it is disabled when that text is empty. This action neither retrieves dropped output nor invokes a model tool. Retention gaps and stream interruptions remain visible above the panel, so a retained tail is not presented as the complete output. A refused clipboard write leaves the text visible for manual selection and copying. Commands and output lines wrap in full, output scrolls inside a fixed height instead of folding, and the panel draws no run-state dot of its own — the row above carries the state.
 
 -----
 

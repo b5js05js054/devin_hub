@@ -137,6 +137,28 @@ interface WorkspaceChanges {
 
 `tool-present` 通过声明合并把 `deliverables/presented: { turn; callId; files: PresentedFile[] }` 加入 `SessionEventMap`，每次 `present` 的最终结果成功时追加一条。`workspace-changes` 合并 `workspace/changes: { turn }`，在顶层轮停止时追加；该事件宣告的摘要不在日志里，而是由 `workspaceChanges.summary(sessionId, seq)` 按事件序号返回，直到 Session 释放，因此 Host 重启后重新打开的对话，先前轮次没有改动文件卡片。`workspaceChanges.diff(sessionId, seq, index, signal)` 按同样的条件对比一个所列文件。同一轮后来的事件替代先前的，客户端只保留最新一条。生成的[持久化目录](../persistence-catalog.zh.md#deliverablespresented--log-only)记录了两处声明位置。两个事件都不会进入模型请求。
 
+<a id="review-artifacts"></a>
+
+## `ReviewArtifact`：审阅评论的来源
+
+Client 的纯类型 [`ui-deliverables/types`](../../packages/client/ui-deliverables/src/types.ts) 入口声明 `ReviewArtifact` 和共享反馈 Factory，不加载功能实现。每个变体都携带来源 `sessionId`；判别字段标识评论所需的坐标：
+
+- `plan` 携带资源 `address`、展示的 `title` 和可选的来源工具 `callId`。[计划来源解析器](../../packages/client/ui-plan/src/client/feedback-source.ts)要求日志中计划的 Session 与调用 id 匹配展示文档，或临时 plan-review 地址指向该 Session。文档缺失、来源不匹配或日志资源并非 live 时不可提交。
+- `diff` 携带宣告事件的 `seq`、`turn`、文件 `index`、记录的 `path` 和 `display` 标签。反馈消费方要求已提供的文本对比；加载中、缺失、失败、二进制和超大文件对比均不提供审阅产物。
+- `screenshot` 携带 Session 限定的文件 `address`、匹配的 `path`、提示词支持的 `mediaType`，以及 `bytes` 中完整的展示字节 `Uint8Array<ArrayBuffer>`。[图像消费方](../../packages/client/ui-sidebar-documentpreview/src/client/image/ImageBody.tsx)仅在属于该 Session 的 PNG、JPEG、WebP 或 GIF 成功加载后提供反馈。其他图像预览不代表可提交反馈。
+
+<a id="review-feedback"></a>
+
+## 反馈 Factory 与草稿生命周期
+
+`conversation.review.feedback` 是 Session 作用域的 Factory，接收 `artifact` 和可选 `unavailable` props、声明的 `FeedbackStore`，以及注入的 `sendFeedback(artifact, comment, location)` 回调。消费方通过 slot 组合它，不导入其他功能的实现。可选位置是用户输入的文本，不是独立的行范围或图像标注协议。计划审批保持独立：提交评论既不批准计划，也不回答待处理审批。
+
+`FeedbackState.byArtifact` 使用 Session 限定的键：计划和截图地址，或 diff 的事件序号、文件索引和路径。`FeedbackDraft` 在首次编辑评论或位置时保留来源产物，同时保存 `comment`、`location`、`phase`（`draft`、`sending`、`failed` 或 `accepted`），以及可选的 `error` 和 `queued` 状态。草稿跨组件重新挂载保留，但不通过 Session 日志持久化。截图草稿在资源刷新和重试期间保留原展示字节；发送时不会重新读取同一路径的较新文件。
+
+提交过程解析确切的产物 Session 绑定；[发送方](../../packages/client/ui-deliverables/src/client/review-feedback.ts)通过 `session.prompt(content, 'queue')` 提交来源坐标和去除首尾空白的评论。截图还会在 Session、路径和媒体类型检查后，将这些保留的字节作为图像提示词部分提交。UI 当前选中的 Session 不能替代目标。Session 缺失或已移除、资源不可用、来源不匹配、评论为空，以及提示词失败或未被接受，均不会清空草稿。
+
+只有 Host 接受提示词后才清空草稿，并标记为 `accepted`；这表示输入已准入或排队，而非模型工作已完成。提交失败会保留评论、位置和原产物以便重试。[审阅 UI](../../packages/client/ui-deliverables/README.zh.md#review-comments)负责控件与本地化反馈。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>

@@ -5,6 +5,8 @@
 ; Releases named "DeepSeek Harness" installed this executable. An installation that still holds it
 ; is this product's registered installation, and a process running it blocks replacement the same way.
 !define INSTALLER_LEGACY_EXECUTABLE "DeepSeek Harness.exe"
+!define INSTALLER_POLL_MS 250
+!define INSTALLER_WAIT_MS 10000
 
 ManifestDPIAware true
 !ifndef BUILD_UNINSTALLER
@@ -26,6 +28,24 @@ ManifestDPIAware true
     !include "${INSTALLER_SOURCE_DIR}\theme.nsh"
     !include "${INSTALLER_SOURCE_DIR}\pages.nsh"
     !include "${INSTALLER_SOURCE_DIR}\lifecycle.nsh"
+    Function InstallerWaitForUpdateSender
+      ${StdUtils.GetParameter} $1 "wait-for-pid" ""
+      ${If} $1 == ""
+        Return
+      ${EndIf}
+      wait_for_sender:
+      System::Call '$PLUGINSDIR\window-frame.dll::InstallerWaitForSender(w r1, i ${INSTALLER_WAIT_MS}) i.R0 ?c'
+      ${If} $R0 == 0 ; WAIT_OBJECT_0
+        Return
+      ${EndIf}
+      StrCpy $R2 "$(INSTALLER_RUNNING_RETRY)"
+      ${If} $R0 != 258 ; WAIT_TIMEOUT
+        StrCpy $R2 "$(INSTALLER_SENDER_CHECK_FAILED)"
+      ${EndIf}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$R2" /SD IDCANCEL IDRETRY wait_for_sender
+      SetErrorLevel 2
+      Quit
+    FunctionEnd
     Function InstallerCheckAppRunning
       !insertmacro customCheckAppRunning
     FunctionEnd
@@ -69,6 +89,9 @@ ManifestDPIAware true
   File "/oname=$PLUGINSDIR\brand-dark.bmp" "${INSTALLER_BUILD_DIR}\brand-dark.bmp"
   File "/oname=$PLUGINSDIR\brand-dark-2x.bmp" "${INSTALLER_BUILD_DIR}\brand-dark-2x.bmp"
   File "/oname=$PLUGINSDIR\window-frame.dll" "${INSTALLER_BUILD_DIR}\window-frame.dll"
+  ${If} ${isUpdated}
+    Call InstallerWaitForUpdateSender
+  ${EndIf}
   Call InstallerCheckAppRunning
   ${If} ${Silent}
     Call InstallerPreflight
@@ -181,21 +204,31 @@ ManifestDPIAware true
     InitPluginsDir
     File "/oname=$PLUGINSDIR\window-frame.dll" "${INSTALLER_BUILD_DIR}\window-frame.dll"
   !endif
+  !ifndef BUILD_UNINSTALLER
+    check_running_app:
+  !endif
   !insertmacro InstallerFindRunningApp
   ${If} $R0 == 0
     ${If} ${isUpdated}
-      StrCpy $R1 0
+    !ifndef BUILD_UNINSTALLER
+    ${OrIfNot} ${Silent}
+    !endif
+      StrCpy $R1 ${INSTALLER_WAIT_MS}
       ${DoWhile} $R0 == 0
-        Sleep 250
+        Sleep ${INSTALLER_POLL_MS}
         !insertmacro InstallerFindRunningApp
-        IntOp $R1 $R1 + 1
-        ${If} $R1 >= 40
+        IntOp $R1 $R1 - ${INSTALLER_POLL_MS}
+        ${If} $R1 <= 0
           ${ExitDo}
         ${EndIf}
       ${Loop}
     ${EndIf}
     ${If} $R0 == 0
-      MessageBox MB_OK|MB_ICONINFORMATION "$(INSTALLER_RUNNING)" /SD IDOK
+      !ifdef BUILD_UNINSTALLER
+        MessageBox MB_OK|MB_ICONINFORMATION "$(INSTALLER_RUNNING)" /SD IDOK
+      !else
+        MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION|MB_DEFBUTTON2 "$(INSTALLER_RUNNING_RETRY)" /SD IDCANCEL IDRETRY check_running_app
+      !endif
       SetErrorLevel 2
       Quit
     ${EndIf}

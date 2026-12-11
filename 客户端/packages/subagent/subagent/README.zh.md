@@ -80,7 +80,7 @@ sharedBudget:
 
 ### 子级选项策略
 
-宿主可以通过 parent 作用域的 `subagent/resolve-options` waterfall（瀑布式事件）解析子级选项，解析发生在子级准备或外部启动之前。本地派发先捕获继承选项和委派权限，并解析目录。listener 必须调用 `next()` 并返回有效选项；默认处理返回已捕获的本地选项，或调用方的外部选项。服务在派发前校验确切在线 parent，解析后再次检查 parent 身份、后端身份、取消状态和选项支持情况。失败会在创建子级前拒绝启动。
+宿主可以通过 parent 作用域的 `subagent/resolve-options` waterfall（瀑布式事件）解析子级选项，解析发生在子级准备或外部启动之前。本地派发捕获继承选项和委派权限，在首次异步等待前进入选项解析，并将目录解析与选项校验并发等待。listener 必须调用 `next()` 并返回有效选项；默认处理返回已捕获的本地选项，或调用方的外部选项。服务在派发前校验确切在线 parent，解析后再次检查 parent 身份、后端身份、取消状态和选项支持情况。失败会在创建子级前拒绝启动。
 
 普通委派、Team 成员、专家和工作流共用这一入口。可选 `request.task` 为宿主策略标注委派工作类型；[子系统参考](../../../docs/subsystems/subagent.zh.md#task-classification-and-model-policy)定义其取值。[智能路由设置](../tool-subagent/README.zh.md#smart-model-routing)为全新本地子级选择已授权模型；fork 与外部后端保留原有路由。
 
@@ -158,6 +158,8 @@ agent 编写的后续消息携带 `agent-message` relay 来源，标明实际发
 管理器预留子级身份与容量，创建本地 Agent 或外部执行，并接受初始任务。本地 Agent 活动、待处理输入及所拥有的后代均结束后，管理器在最终 Session flush 后重新验证活动状态并关闭准入。本地与外部 activation 都在句柄清理后通过 parent 作用域的 `subagent/result` waterfall 终结结果，再归还容量并发布结算通知。宿主等待会汇合仍在推进的后代及其清理，包括失败的执行；空闲停放子树继续驻留，但不延迟宿主完成。关闭准入并释放句柄可防止迟到工作进入已释放的 Agent。父级投递在结算后发送通知；调用方投递由等待中的工作流收集。Headless 宿主交替等待 `agent.whenIdle()` 与 `waitForChildren(agent)`，直至没有子级工作，且父级在检查子级期间保持空闲、Session 序号不变，让完成通知可驱动父级生成最终答案。
 
 本地 Agent 发生失败且后续没有成功提交 `turn/end` 时，会在所拥有的后代结束后以 `error` 结算。未认领的输入不会使该失败 activation 一直驻留。后续成功提交的轮次结束记录会取代实时失败，提供恢复后的结果。
+
+对模型不可见的 `subagentTiming` 投影报告子级自有 descriptor 之后已结束轮次的耗时与最近一次已提交轮次结果。它将 `completed` 映射为已完成，`error` 映射为失败，`aborted` 映射为已取消，`interrupted` 或 `forked` 映射为已中断，其他原因映射为已停止。新的 `turn/start` 同时清除 `lastTurnOutcome` 和 `lastTurnCompleted`；轮次未结束或未运行均不表示成功完成。这些值描述一个轮次，而非多轮任务的完成情况，不改变 Session 日志或结果交付策略。
 
 本地创建成功后，无论结果交付给谁，都会向父 Session 追加 `subagent/catalog` 事实。外部创建仅在使用 `delivery: 'parent'` 时追加目录事实；调用方拥有的外部执行保留调用方自己的成员记录。外部条目以 `mode: 'external'` 标记没有本地 Session 的子级。目录仅在创建时记录一次成员关系，不携带执行状态。完整结果交给调用方或父级完成通知。投影排除继承事实。直接列表读取一个父级投影，因此已完成的本地工作流子级仍可被发现、打开或继续。Catalog 载荷 v0 记录本地模式，v1 还接受未知模式，v2 记录外部执行，读取器支持三版。历史迁移在 descriptor 不可用时根据可读子 header 追加 v1 `subagent/catalog`；本地创建保留 v0。其 `mode: 'unknown'` 投影让子会话保持可见，但不表示支持继续执行；已有完整条目仍具有权威性。
 

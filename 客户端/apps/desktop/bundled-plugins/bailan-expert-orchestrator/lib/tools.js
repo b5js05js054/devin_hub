@@ -1432,6 +1432,36 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
     throw new Error(`专家不存在：${query}；可先调用 list_experts 浏览花名册（惯用名见 roster-aliases.json）`)
   }
 
+  const captureIdentity = (expert, exec) => {
+    const service = ctx.get?.('expertIdentity')
+    if (typeof service?.bind !== 'function') {
+      if (typeof subagents.startActivation === 'function') {
+        throw Object.assign(new Error('Expert identity service is unavailable; enable the expert identity root row before summoning'), { code: 'expert-identity/unavailable' })
+      }
+      // Pre-activation hosts have no plugin Storage service; their receipts remain unknown.
+      console.warn('[dsh-expert-orchestrator] legacy host has no expert identity service; creation identity remains unknown')
+      return null
+    }
+    const parentId = exec.agent.session.id ?? exec.agent.session.header.id
+    if (typeof parentId !== 'string' || !parentId) throw new Error('Expert identity requires the actual parent Session id')
+    return { service, entry: Object.freeze({
+      parentId, source: expert.source, file: expert.file, name: expert.name ?? null, title: expert.title ?? null,
+      ...(expert.layer === undefined ? {} : { layer: expert.layer }),
+      ...(expert.path === undefined ? {} : { path: expert.path }),
+      ...(exec.callId === undefined ? {} : { callId: exec.callId }),
+      ...(exec.rootCallId === undefined ? {} : { rootCallId: exec.rootCallId }),
+      ...(exec.jobId === undefined ? {} : { jobId: exec.jobId }),
+    }) }
+  }
+  const bindIdentity = async (identity, childId) => {
+    if (identity === null || typeof childId !== 'string' || !childId) return
+    try {
+      await identity.service.bind({ ...identity.entry, childId })
+    } catch (cause) {
+      throw Object.assign(new Error(`Expert identity binding failed (childId=${childId}); assignment stopped: ${cause.message}`, { cause }), { code: 'expert-identity/binding-failed' })
+    }
+  }
+
   // one-shot 现状路径（旧宿主 / seam 不可用 / 显式关闭）：无档案时与 T15 之前的
   // 行为逐字节一致（toolFilter/agentOptions 由 runExpert 统一组装后传入）。
   // taskText→promptText（T26 #21）：经验提示与 origin chain 标记行统一在 runExpert
@@ -1440,7 +1470,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
   // 新建路径 composition 只读 request.agentPreset，persona/toolFilter 直传键被
   // 静默丢弃，绝不发送）；null=既有直传通道（persona/toolFilter 原样，≤alpha.2
   // 逐字节不变）。
-  const runExpertOneShot = async ({ providerName, query, expert, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata }) => {
+  const runExpertOneShot = async ({ providerName, query, expert, identity, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata }) => {
     const personaKeys = agentPreset ? { agentPreset } : { persona, toolFilter }
     // 发射双轨（T1）：alpha.2 无 start——新轨 startActivation(spec) 顶层带
     // provider/label/signal，request 内嵌 prompt 等（宿主 :3032 实证；返回
@@ -1489,7 +1519,10 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
       if (signal?.aborted) onAbort()
     }
     let diagnostic
+    let failure
     try {
+      await bindIdentity(identity, run.childId ?? run.id)
+      exec.identityAdmission?.()
       const result = await run.result
       diagnostic = result?.diagnostic
       const text = expertReplyText(result?.output, result?.stopReason, signal)
@@ -1503,12 +1536,26 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
         execution: executionFromSession(childSession),
       }
     } catch (error) {
+      failure = error
+      if (error.code === 'expert-identity/binding-failed' && typeof run.dispose !== 'function') {
+        try {
+          if (typeof subagents.interrupt !== 'function') throw new Error('Host cannot stop the unbound child')
+          await subagents.interrupt(run.childId ?? run.id, { kind: 'ancestor', agent: exec.agent })
+        } catch (cleanupError) {
+          throw Object.assign(new AggregateError([error, cleanupError], `${error.message}; child interruption failed: ${cleanupError.message}`), { code: 'expert-identity/binding-failed' })
+        }
+      }
       error.execution = executionFromSession(childSession)
       if (diagnostic !== undefined) error.diagnostic = diagnostic
       throw error
     } finally {
       signal?.removeEventListener('abort', onAbort)
-      await dispose()
+      try {
+        await dispose()
+      } catch (cleanupError) {
+        if (failure) throw Object.assign(new AggregateError([failure, cleanupError], `${failure.message}; child disposal failed: ${cleanupError.message}`), { code: failure.code })
+        throw cleanupError
+      }
     }
   }
 
@@ -1518,7 +1565,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
   // 点数据（任务板最新检查点 + bus 汇报 + 中断前部分产出）。取消（aborted）与
   // 拒绝（refusal）不续跑；续跑后再中断按一次性纪律抛错交编排者处置。
   // 在途运行引用动态预设；运行结束后，宿主按会话里的 id 从存档配方恢复定义。
-  const runExpertContinuable = async (seam, { providerName, query, expert, promptText, resumeTaskText, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata }) => {
+  const runExpertContinuable = async (seam, { providerName, query, expert, identity, promptText, resumeTaskText, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata }) => {
     const personaKeys = agentPreset ? { agentPreset } : { persona, toolFilter }
     const watcher = createSettlementWatcher(seam)
     const finalized = new Map()
@@ -1554,9 +1601,25 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
         },
         signal,
       })
-      childId = started?.childId
+      childId = started?.childId ?? started?.id
       if (typeof childId !== 'string' || !childId) {
         throw new Error('宿主未返回持久子代理 id（startContinuable 契约不符）——按检查点+全新代理重跑处置')
+      }
+      try {
+        await bindIdentity(identity, childId)
+        exec.identityAdmission?.()
+      } catch (error) {
+        const cleanup = []
+        try {
+          await subagents.interrupt?.(childId, { kind: 'ancestor', agent: exec.agent })
+        } catch (cleanupError) { cleanup.push(cleanupError) }
+        try {
+          if (typeof started.dispose === 'function') await started.dispose()
+          else if (typeof seam.drainChildren === 'function') await seam.drainChildren(exec.agent, [childId])
+          else if (typeof subagents.interrupt !== 'function') throw new Error('Host cannot stop the unbound child')
+        } catch (cleanupError) { cleanup.push(cleanupError) }
+        if (cleanup.length) throw Object.assign(new AggregateError([error, ...cleanup], `${error.message}; child cleanup also failed: ${cleanup.map(item => item.message).join('; ')}`), { code: 'expert-identity/binding-failed' })
+        throw error
       }
       const interruptTurn = () => seam.interrupt?.(childId, { kind: 'ancestor', agent: exec.agent })
       // minor-3（T12 回炉）：终态失败路径 best-effort 回收——宿主
@@ -1638,7 +1701,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
     }
   }
 
-  const runExpert = async (query, task, exec, { cwd, claimedIds, readOnly = false, claimTasks = claimImplementationTasks, taskKind, taskComplexity }) => {
+  const runExpertImpl = async (query, task, exec, { cwd, claimedIds, readOnly = false, claimTasks = claimImplementationTasks, taskKind, taskComplexity }) => {
     exec?.signal?.throwIfAborted()
     const taskMetadata = expertTaskFromRequest({ taskKind, taskComplexity })
     const taskText = typeof task === 'string' ? task.trim() : ''
@@ -1648,6 +1711,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
     }
     if (exec?.agent === undefined) throw new Error('summon_expert 必须在有 agent 的会话中调用')
     const expert = resolveOrThrow(loadState(), query, cwd)
+    const identity = captureIdentity(expert, exec)
     if (expert.claude?.error) throw new Error(`无法召唤 ${expert.name}（${expert.file}）：${expert.claude.error}`)
     const providerName = expert.claude ? 'spawn' : configuredProvider
     const provider = ctx.subagents.getProvider(providerName)
@@ -1846,8 +1910,8 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
           saveSummonPreset(dst, agentPreset, presetRecipe)
         }
         const r = seam
-          ? await runExpertContinuable(seam, { providerName, query, expert, promptText, resumeTaskText: baseTask, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata })
-          : await runExpertOneShot({ providerName, query, expert, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata })
+          ? await runExpertContinuable(seam, { providerName, query, expert, identity, promptText, resumeTaskText: baseTask, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata })
+          : await runExpertOneShot({ providerName, query, expert, identity, promptText, persona, exec, cwd, toolFilter, agentOptions, agentPreset, taskMetadata })
         // ── #20 idle-edge 自动续领（T28）：成功收尾=空闲边沿（开关开启且无其他在途
         // 执行时做一次续领扫描）；续领提示行与既有提示行同通道附 answer 尾（在既有
         // hint 之后，reclaimHint 为空串时输出与既有行为逐字节一致）。
@@ -1867,6 +1931,23 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
       try { lock.release?.() } catch { /* 释放面自愈，绝不掩盖主流程结果 */ }
       await settleIdle(false) // #20 兜底：受保护段内任何未路过 settle 的异常在此幂等递减
       await settlePreset() // T12 兜底：同上边沿模式的 preset 引用归还（幂等）
+    }
+  }
+
+  const runExpert = async (query, task, exec, options) => {
+    let admitted = false
+    const identityAdmission = error => {
+      if (admitted) return
+      admitted = true
+      exec.identityAdmission?.(error)
+    }
+    try {
+      const value = await runExpertImpl(query, task, { ...exec, identityAdmission }, options)
+      identityAdmission()
+      return value
+    } catch (error) {
+      identityAdmission(error)
+      throw error
     }
   }
 
@@ -2004,7 +2085,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
             throw failure
           }
           return receipt
-        }, { background: args.background })
+        }, { background: args.background, admissions: 1 })
       },
     }),
   )
@@ -2074,7 +2155,7 @@ export function registerExpertTools(ctx, { dst, providerName: configuredProvider
           })
           const label = `experts:${specs.map(spec => spec.expert).join(', ')}`
           return prepareSummonResult({ results }, { maxResultBytes: resultBudget(), ...spillDependencies(owner, label) })
-        }, { background: args.background })
+        }, { background: args.background, admissions: specs.length })
       },
     }),
   )

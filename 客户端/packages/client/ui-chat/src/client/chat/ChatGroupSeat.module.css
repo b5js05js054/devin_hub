@@ -91,6 +91,15 @@
   scrollbar-gutter: stable;
 }
 
+/* `until-found` keeps a content box for browser find. A collapsed process body
+   must not reserve that hidden content height in the transcript. */
+.body[hidden="until-found"] {
+  height: 0;
+  max-height: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
 .label {
   min-width: 0;
   overflow: hidden;
@@ -129,7 +138,10 @@
   flex-direction: column;
 }
 .content > * { flex-shrink: 0; }
-.content > :not([hidden]):not(:empty) ~ :not([hidden]):not(:empty) {
+/* Renderer outlets remain mounted when their business row returns null. Those
+   empty anchors must not add an invisible member's gap inside the group. */
+.content > :not([hidden]):not(:empty):not(:has(> :global([data-slot="conversation.chat.node"]):empty))
+  ~ :not([hidden]):not(:empty):not(:has(> :global([data-slot="conversation.chat.node"]):empty)) {
   margin-top: var(--dsh-chat-flow-gap, 6px);
 }
 .expandedBody {

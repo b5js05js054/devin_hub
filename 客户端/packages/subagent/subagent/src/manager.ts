@@ -410,8 +410,11 @@ export class SubagentManager {
     // but the service is also callable outside a turn.
     const releaseHold = this.holdOwnership(parent, childId)
     try {
-      const cwd = await this.resolveDirectory(request, signal)
-      const agentOptions = { ...await resolveOptions(inheritedOptions, signal), subagentDepth: childDepth }
+      const [resolvedOptions, cwd] = await Promise.all([
+        resolveOptions(inheritedOptions, signal),
+        this.resolveDirectory(request, signal),
+      ])
+      const agentOptions = { ...resolvedOptions, subagentDepth: childDepth }
       signal.throwIfAborted()
       this.assertAdmitting(parent)
       const descriptor = snapshotSubagentDescriptor({

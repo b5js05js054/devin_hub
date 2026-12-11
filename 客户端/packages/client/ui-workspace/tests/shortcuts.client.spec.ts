@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
-import type { SessionListState, SessionSummary, SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionListState, SessionReadingSnapshot, SessionSummary, SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import { SessionForkError } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ShortcutCommand, ShortcutGesture, ShortcutPlatform } from '@deepseek-ai/dsh-client-shortcuts/client'
@@ -23,7 +23,7 @@ const row = (id: string, main = false): SessionSummary => ({
   id: sid(id), title: id, displayTitle: id, cwd: `/workspace/${id}`, blank: false,
   running: false, updatedAt: 0, retainedBy: main ? { mainView: 1 } : {},
 })
-async function bench(runtime: 'web' | 'desktop' = 'desktop', platform: ShortcutPlatform = 'macos') {
+async function bench(runtime: 'web' | 'desktop' = 'desktop', platform: ShortcutPlatform = 'macos', enableReading = false) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   const registry = new ShortcutRegistry(runtime, platform)
@@ -41,7 +41,10 @@ async function bench(runtime: 'web' | 'desktop' = 'desktop', platform: ShortcutP
   const bindings = new Map(['a', 'b'].map(id => [sid(id), {
     sessionId: sid(id), session: { ...history, loadOlder },
   }]))
-  ctx.provide('sessions', { list, binding: (id: SessionId) => bindings.get(id) })
+  const reading = createSnapshotStore<SessionReadingSnapshot>({ phase: 'ready', records: new Map() })
+  ctx.provide('sessions', { list, binding: (id: SessionId) => bindings.get(id), ...(enableReading ? { reading: { state: reading } } : {}) })
+  ctx.provide('workspaces', { list: createSnapshotStore({ archivedSessionIds: [] }) })
+  ctx.provide('remoteAccess', { source: () => createSnapshotStore(true) })
   const panelInfo = createSnapshotStore<PanelInfo>({ activePanelId: null })
   ctx.provide('layout', { panelInfo })
   const directory = createSnapshotStore(true)
@@ -55,20 +58,35 @@ async function bench(runtime: 'web' | 'desktop' = 'desktop', platform: ShortcutP
   }
   const controls = createWorkspaceShortcutControls()
   const reportForkFailure = vi.fn()
+  const markReading = vi.fn()
   const fiber = ctx.plugin((scoped) => {
     installWorkspaceShortcuts(scoped, navigation, controls,
-      (id) => { void navigation.archiveSession(id) }, reportForkFailure)
+      (id) => { void navigation.archiveSession(id) }, reportForkFailure, markReading)
   })
   await fiber.await()
   const select = (id: string) => { list.set({ ...list.getSnapshot(), byId: {
     [sid('a')]: row('a', id === 'a'), [sid('b')]: row('b', id === 'b'),
   } }) }
-  return { ctx, fiber, registry, commands, navigation, controls, reportForkFailure, list, directory, select, history, loadOlder, panelInfo }
+  return {
+    ctx, fiber, registry, commands, navigation, controls, reportForkFailure,
+    list, directory, select, history, loadOlder, panelInfo, reading, markReading,
+  }
 }
 
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('workspace shortcut ownership', () => {
+  it('marks the current ordinary Session with the same versioned action as the menu', async () => {
+    const b = await bench('desktop', 'macos', true)
+    const result = b.registry.dispatch(key('KeyU', { shift: true }), context, vi.fn())
+    expect(result.status).toBe('handled')
+    expect(b.markReading).toHaveBeenCalledExactlyOnceWith({
+      sessionId: sid('a'), action: { kind: 'mark', unread: true, revision: null },
+    })
+    b.reading.set({ phase: 'pending', records: new Map() })
+    expect(b.registry.dispatch(key('KeyU', { shift: true }), context, vi.fn()).status).toBe('pass')
+    expect(b.markReading).toHaveBeenCalledTimes(1)
+  })
   it('refuses rename and archive without a selected Session and keeps a busy picker closed', async () => {
     const b = await bench()
     b.select('none')

@@ -5,6 +5,7 @@ export const NS = 'job'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'panel.empty': '暂无可显示的后台任务记录',
   'recovery.empty': '宿主当前未报告属于此会话的作业。',
   'recovery.restart': '宿主重启后，旧作业不会自动重跑。需要再次运行时，请在会话中明确发起新作业。',
   'recovery.denied': '你没有查看后台作业的权限。',
@@ -32,6 +33,9 @@ export const zh = {
   'duration.hours': '{hours}小时{minutes}分',
   'duration.title.live': '已运行 {duration}',
   'duration.title.done': '耗时 {duration}',
+  'output.copy': '复制当前保留输出',
+  'output.copied': '已复制当前保留输出',
+  'output.copyFailed': '复制失败，请选择输出文本后手动复制',
   'output.gap': '……较早的输出已丢弃……',
   'output.error': '实时输出流中断：{error}',
   'terminal.signal': '信号 {signal}',
@@ -41,8 +45,8 @@ export const zh = {
   'terminal.running': '运行中',
   'terminal.failed': '已失败',
   'terminal.done': '已完成',
-  'terminal.copy': '复制',
-  'terminal.copied': '已复制',
+  'terminal.copy': '复制任务标签',
+  'terminal.copied': '已复制任务标签',
   'terminal.noOutput': '（无输出）',
   'terminal.collapse': '收起',
   'terminal.collapseAria': '收起输出',
@@ -52,6 +56,7 @@ export const zh = {
 
 /** English dictionary, key-identical to the Chinese source of truth. */
 export const en: Record<JobKey, string> = {
+  'panel.empty': 'No background job records to display',
   'recovery.empty': 'The host currently reports no jobs owned by this session.',
   'recovery.restart': 'After a host restart, request a new job in the conversation to run the work again.',
   'recovery.denied': 'You do not have permission to view background jobs.',
@@ -79,6 +84,9 @@ export const en: Record<JobKey, string> = {
   'duration.hours': '{hours}h {minutes}m',
   'duration.title.live': 'Running for {duration}',
   'duration.title.done': 'Took {duration}',
+  'output.copy': 'Copy current retained output',
+  'output.copied': 'Current retained output copied',
+  'output.copyFailed': 'Copy failed. Select the output text and copy it manually.',
   'output.gap': '… earlier output dropped …',
   'output.error': 'live output stream interrupted: {error}',
   'terminal.signal': 'signal {signal}',
@@ -88,8 +96,8 @@ export const en: Record<JobKey, string> = {
   'terminal.running': 'running',
   'terminal.failed': 'failed',
   'terminal.done': 'done',
-  'terminal.copy': 'Copy',
-  'terminal.copied': 'Copied',
+  'terminal.copy': 'Copy task label',
+  'terminal.copied': 'Task label copied',
   'terminal.noOutput': '(no output)',
   'terminal.collapse': 'Collapse',
   'terminal.collapseAria': 'Collapse output',

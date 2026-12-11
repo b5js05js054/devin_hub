@@ -135,6 +135,7 @@
             name: '@deepseek-ai/dsh-tool-browser'
             config:
               headed: !!js "process.platform === 'win32' && ctx.get('profileContext')?.name === 'desktop'"
+              unbound: !!js "ctx.get('profileContext')?.name === 'desktop' ? 'refuse' : 'cli'"
           - id: tool-cordis
             name: '@deepseek-ai/dsh-tool-cordis'
           - id: skill-filesystem

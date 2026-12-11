@@ -7,6 +7,7 @@ import { IconPaperclipOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitiv
 import { createSnapshotStore, type BoundActions } from '@deepseek-ai/dsh-client-store'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ImageAttachmentLimits } from '@deepseek-ai/dsh-attachment'
 // Type-only service and declaration merges used by this assembly.
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -32,6 +33,7 @@ import type { IConversation } from './service.ts'
 import { ComposerBlockRegistry } from './input/blocks.ts'
 import type { ComposerBlock } from './contract/composer-blocks.ts'
 import { InputHub } from './input/hub.ts'
+import { imageBatchLimitError, previewImageDimensionError } from './image-labels.ts'
 import { ComposerSubmissionPolicy } from './input/submission-policy.ts'
 import { queueDockEntry } from './queue/QueueDock.tsx'
 import { EnterBehaviorRow } from './settings/EnterBehaviorRow.tsx'
@@ -85,6 +87,7 @@ const ABSENT_BLOCK = {
   subscribe: () => () => {},
 }
 const EMPTY_LEXICON: ReadonlyMap<'/' | '@', readonly string[]> = new Map()
+const ABSENT_CONTINUATION = createSnapshotStore<undefined>(undefined)
 const ABSENT_LEXICON = {
   getSnapshot: () => EMPTY_LEXICON,
   subscribe: () => () => {},
@@ -309,7 +312,19 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   })
 
   const inputHub = new InputHub(ctx, t)
+  ctx.effect(() => {
+    const unsubscribe = ctx.uiSession.adapter.current.subscribe(() => { inputHub.previewImageDrop.validate() })
+    return () => { unsubscribe(); inputHub.previewImageDrop.dispose() }
+  }, 'ui-conversation: mounted preview image drop')
   const composerBlocks = new ComposerBlockRegistry()
+  const mainComposerAvailable = (binding: SessionBinding): boolean => {
+    const { sessionId } = binding
+    const current = ctx.uiSession.adapter.current.getSnapshot()
+    return current.key === sessionId && 'ctx' in current && current.ctx === binding.ctx
+      && sessions.binding(sessionId) === binding
+      && ctx.uiSession.sessionStatus.getSnapshot().get(sessionId)?.pendingInteraction === undefined
+      && composerBlocks.storeFor(sessionId).getSnapshot() === undefined
+  }
 
   ctx.inject(['commandUi'], (scope) => {
     const commands = scope.get('commandUi') as FileCommandRegistry
@@ -346,6 +361,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     name: 'main.conversation',
     children: {
       'conversation.header': { kind: 'single', scope: 'session-maybe' },
+      'conversation.session.panel': { kind: 'single', scope: 'session' },
     },
   }, ConversationRoot)
 
@@ -367,32 +383,41 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       views: { scope: 'session' },
       widthControls: { scope: 'root' },
     },
-    inject: (sessionId: SessionId | undefined): ConversationInjected => ({
-      hooks: {
-        composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId),
-      },
-      selectWorkspace: workspaceId => workspaceNavigation.openWorkspace(workspaceId, (nextId) => {
-        if (sessionId !== undefined && nextId !== sessionId) {
-          const from = inputHub.shell(sessionId)
-          const draft = from.draftSnapshot
-          const attachmentIds = from.snapshot.attachmentIds
-          const next = inputHub.shell(nextId)
-          if (attachmentIds.length === 0 || next.addAttachments(attachmentIds)) {
-            if (sessions.binding(nextId) === undefined) {
-              throw new Error(`ui-conversation: session "${nextId}" resolved no binding`)
-            }
-            concreteConversation(ctx).rebindDraftFiles(nextId, attachmentIds)
-            if (draft.text !== '') {
-              next.setDraft(draft)
-              from.setDraft('')
-            }
-            if (attachmentIds.length > 0) {
-              for (const id of attachmentIds) from.removeAttachment(id)
+    inject: (sessionId: SessionId | undefined): ConversationInjected => {
+      const binding = sessionId === undefined ? undefined : sessions.binding(sessionId)
+      return {
+        appendQuote: (text) => {
+          if (binding === undefined || !mainComposerAvailable(binding)) return false
+          const session = binding.session.getSnapshot()
+          return !session.removed && session.openState === 'open' && session.subagent === null
+            && inputHub.shellFor(binding).appendQuote(text)
+        },
+        hooks: {
+          composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId),
+        },
+        selectWorkspace: workspaceId => workspaceNavigation.openWorkspace(workspaceId, (nextId) => {
+          if (sessionId !== undefined && nextId !== sessionId) {
+            const from = inputHub.shell(sessionId)
+            const draft = from.draftSnapshot
+            const attachmentIds = from.snapshot.attachmentIds
+            const next = inputHub.shell(nextId)
+            if (attachmentIds.length === 0 || next.addAttachments(attachmentIds)) {
+              if (sessions.binding(nextId) === undefined) {
+                throw new Error(`ui-conversation: session "${nextId}" resolved no binding`)
+              }
+              concreteConversation(ctx).rebindDraftFiles(nextId, attachmentIds)
+              if (draft.text !== '') {
+                next.setDraft(draft)
+                from.setDraft('')
+              }
+              if (attachmentIds.length > 0) {
+                for (const id of attachmentIds) from.removeAttachment(id)
+              }
             }
           }
-        }
-      }),
-    }),
+        }),
+      }
+    },
   }, ConversationContent)
 
   const registerConversationSession = () => slots.register({
@@ -486,7 +511,9 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           retryFileUpload: undefined,
           toggleCommandMenu: undefined,
           stop: undefined,
+          continueGeneration: undefined,
           hooks: {
+            continuation: ABSENT_CONTINUATION,
             stopShortcut,
             busyEnter: submissionPolicy.busyEnter,
             fileUploads: ABSENT_FILE_UPLOADS,
@@ -497,50 +524,80 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         }
       }
       const conversation = concreteConversation(ctx)
-      const shell = inputHub.shell(sessionId)
+      const binding = sessions.binding(sessionId)
+      if (binding === undefined) throw new Error(`conversation.input: session "${sessionId}" resolved no binding`)
+      const shell = inputHub.shellFor(binding)
       const inputTriggers = inputHub.inputTriggers(sessionId)
       const bridge = hostPathBridge()
-      return {
-        keyboard: shell,
-        addFiles: (files, directories = new Set()) => {
-          if (sessions.binding(sessionId) === undefined) return t('file.sessionUnavailable')
-          if (shell.snapshot.phase === 'adjudicating' || shell.snapshot.phase === 'submitting') {
+      const addFiles: NonNullable<ComposerBarInjected['addFiles']> = (files, directories = new Set()) => {
+        if (sessions.binding(sessionId) === undefined) return t('file.sessionUnavailable')
+        if (shell.snapshot.phase === 'adjudicating' || shell.snapshot.phase === 'submitting') {
+          return t('attachment.dropBlocked')
+        }
+        const uploads: File[] = []
+        const references: ReferenceInsert[] = []
+        const cwd = sessions.list.getSnapshot().byId[sessionId]?.cwd
+        for (const file of files) {
+          const directory = directories.has(file)
+          if (bridge === undefined && directory) return t('attachment.directoryDesktopOnly')
+          const path = bridge?.pathFor(file) ?? ''
+          if (directory && path === '') return t('attachment.pathUnavailable')
+          if (path === '' || (!directory && isImageMediaType(file.type))) {
+            uploads.push(file)
+            continue
+          }
+          const relative = relativizeToCwd(path, cwd)
+          // A completed directory chip needs closed quotes; the directory grammar keeps them open for drill.
+          const mention = formatFileMention({ path: directory ? `${relative}/` : relative, kind: 'file' }, false)
+          if (mention === undefined) return t('attachment.pathUnsupported')
+          const label = workspaceTitleOf(path) || file.name
+          references.push({
+            source: 'reference', ref: mention, label: directory ? `${label}/` : label,
+            appearance: directory ? 'folder' : 'file', clipboardText: mention,
+          })
+        }
+        try {
+          const drafts = conversation.createDrafts(sessionId, uploads)
+          if (!shell.addFiles(references, drafts.map(draft => draft.id))) {
+            conversation.releaseDraftAttachments(drafts)
             return t('attachment.dropBlocked')
           }
-          const uploads: File[] = []
-          const references: ReferenceInsert[] = []
-          const cwd = sessions.list.getSnapshot().byId[sessionId]?.cwd
-          for (const file of files) {
-            const directory = directories.has(file)
-            if (bridge === undefined && directory) return t('attachment.directoryDesktopOnly')
-            const path = bridge?.pathFor(file) ?? ''
-            if (directory && path === '') return t('attachment.pathUnavailable')
-            if (path === '' || (!directory && isImageMediaType(file.type))) {
-              uploads.push(file)
-              continue
+          return null
+        } catch (error: unknown) {
+          if (error instanceof UnsupportedImageMediaTypeError) return t('image.unsupportedType')
+          return error instanceof Error ? error.message : String(error)
+        }
+      }
+      return {
+        keyboard: shell,
+        addFiles,
+        bindPreviewImageDrop: card => inputHub.previewImageDrop.bind(card, {
+          sessionId,
+          available: () => {
+            if (!mainComposerAvailable(binding)) return false
+            const state = binding.session.getSnapshot()
+            const access = ctx.uiSession.adapter.current.getSnapshot().keyedHooks.access?.('session.prompt')
+            return state.openState === 'open' && !state.removed && state.subagent === null
+              && shell.snapshot.phase !== 'adjudicating' && shell.snapshot.phase !== 'submitting'
+              && access?.getSnapshot() === true
+          },
+          add: ({ file, width, height }) => {
+            const limits = binding.session.projections.faceOf('imageLimits').getSnapshot() as ImageAttachmentLimits | undefined
+            if (limits === undefined) {
+              shell.notify('error', t('attachment.dropBlocked'))
+              return
             }
-            const relative = relativizeToCwd(path, cwd)
-            // A completed directory chip needs closed quotes; the directory grammar keeps them open for drill.
-            const mention = formatFileMention({ path: directory ? `${relative}/` : relative, kind: 'file' }, false)
-            if (mention === undefined) return t('attachment.pathUnsupported')
-            const label = workspaceTitleOf(path) || file.name
-            references.push({
-              source: 'reference', ref: mention, label: directory ? `${label}/` : label,
-              appearance: directory ? 'folder' : 'file', clipboardText: mention,
-            })
-          }
-          try {
-            const drafts = conversation.createDrafts(sessionId, uploads)
-            if (!shell.addFiles(references, drafts.map(draft => draft.id))) {
-              conversation.releaseDraftAttachments(drafts)
-              return t('attachment.dropBlocked')
-            }
-            return null
-          } catch (error: unknown) {
-            if (error instanceof UnsupportedImageMediaTypeError) return t('image.unsupportedType')
-            return error instanceof Error ? error.message : String(error)
-          }
-        },
+            const sizes = conversation.resolveDraftAttachments(shell.snapshot.attachmentIds)
+              .filter(attachment => attachment.kind === 'image').map(attachment => attachment.file.size)
+            const mediaTypes: readonly string[] = limits.mediaTypes
+            const rejected = !isImageMediaType(file.type) || !mediaTypes.includes(file.type)
+              ? t('image.unsupportedType')
+              : previewImageDimensionError(t, limits, width, height) ?? imageBatchLimitError(t, limits, sizes, [file])
+            const failure = rejected ?? addFiles([file])
+            if (failure !== null) shell.notify('error', failure)
+          },
+          failed: () => { shell.notify('error', t('image.previewDropFailed')) },
+        }),
         removeAttachment: (id) => {
           if (shell.removeAttachment(id)) conversation.releaseDraftAttachment(id)
         },
@@ -562,7 +619,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             })
           },
         stop: () => { stop(sessionId) },
+        continueGeneration: (seq) => {
+          if (mainComposerAvailable(binding)) inputHub.continueGeneration(binding, seq)
+        },
         hooks: {
+          continuation: shell.continuation,
           stopShortcut,
           busyEnter: submissionPolicy.busyEnter,
           fileUploads: conversation.fileUploads,

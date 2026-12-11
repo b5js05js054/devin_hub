@@ -21,6 +21,8 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
     imageLimits: null
     /** Durable model selection already used by a request and still pending for a later request. */
     modelSelection: ModelSelectionProjectionState
+    /** Turn facts used to validate manual continuation. */
+    conversationContinuation: ConversationContinuationState
   }
   interface SessionProjectionMap {
     /** Persisted facts used to summarize a Session without activating it. */
@@ -29,6 +31,8 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
     imageLimits: ImageAttachmentLimits
     /** Durable model selection already used and selected for the next request. */
     modelSelection: ModelSelectionProjection
+    /** Exact `turn/end` sequence eligible for manual continuation, or null. */
+    conversationContinuation: SessionSeq | null
   }
 }
 
@@ -40,6 +44,13 @@ declare module '@deepseek-ai/dsh-session/types' {
      */
     'model/selection': ModelSelection
   }
+}
+
+/** Durable turn facts that determine eligibility for manual continuation. */
+export interface ConversationContinuationState {
+  readonly admitted: boolean
+  readonly failedAttempt: boolean
+  readonly ending: SessionSeq | null
 }
 
 /** Persisted hints used to summarize a cold Session. */
@@ -138,6 +149,8 @@ export interface ModelCatalogModel {
   readonly id: string
   readonly name: string
   readonly description?: string
+  /** Optional presentation-only tag, separate from the name and selection identity. */
+  readonly badge?: string
   readonly reasoning?: ModelReasoning
 }
 
@@ -172,7 +185,11 @@ export type QueueAction =
     readonly content: readonly TextBlock[]
   }
   | { readonly kind: 'remove' }
-  | { readonly kind: 'steer' }
+  | {
+    readonly kind: 'steer'
+    /** Cancel the active ordinary Session turn before steering this row. */
+    readonly interrupt?: boolean
+  }
 
 /** One Session list entry. */
 export interface SessionSummary {
@@ -216,6 +233,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
       readonly existingCwd?: string
     }
     'session/projections-unavailable': Record<string, never>
+    'session/reading-changed': { readonly sessionId: SessionId }
+    'session/reading-unavailable': { readonly sessionId: SessionId }
     'session/writer-held': { readonly sessionId: SessionId }
     'session/agent-busy': { readonly reason: string }
     'session/invalid-time-zone': { readonly value: string }
@@ -399,8 +418,10 @@ export interface SessionPromptRequest {
   readonly requestId: SessionRequestId
   readonly sessionId: SessionId
   readonly mode: 'queue' | 'steer'
-  /** At least one non-whitespace text part or attachment. */
+  /** At least one non-whitespace text part or attachment, or an empty array for manual continuation. */
   readonly content: readonly PromptContentPart[]
+  /** Exact failed `turn/end` sequence to continue. Requires empty content and queue mode. */
+  readonly continueFromSeq?: SessionSeq
   readonly clientTimeZone?: string
 }
 
@@ -469,6 +490,11 @@ declare module '@deepseek-ai/dsh-llm' {
      * caller other than the owner, so an absent `principal` means the owner.
      */
     'user-rpc': { kind: 'user'; rpcId: SessionRequestId; clientTimeZone?: string; principal?: Principal }
+    /**
+     * Empty retry submitted by a caller through the Session prompt endpoint.
+     * @persistenceAttribution
+     */
+    'retry-rpc': { kind: 'retry'; rpcId: SessionRequestId; clientTimeZone?: string; principal?: Principal }
   }
 }
 
@@ -633,9 +659,31 @@ export type SessionFollowFrame =
   | SessionEventEntry
   | { readonly type: 'assistant-stream'; readonly frame: SessionAssistantStreamFrame }
 
+/** Opaque version of one Host reading record, unique across Host lifetimes. */
+export type SessionReadingRevision = Branded<'SessionReadingRevision'>
+
+/** Host-memory reminder for one ordinary Session, ordered by exact durable completion sequence. */
+export interface SessionReadingState {
+  readonly sessionId: SessionId
+  readonly completedSeq: SessionSeq | null
+  readonly readSeq: SessionSeq | null
+  readonly manualUnread: boolean
+  readonly revision: SessionReadingRevision
+}
+
+/** Owner action based on the reading record or on a completion displayed by the main view. */
+export interface SessionReadingRequest {
+  readonly sessionId: SessionId
+  readonly action:
+    | { readonly kind: 'mark'; readonly unread: boolean; readonly revision: SessionReadingRevision | null }
+    | { readonly kind: 'acknowledge'; readonly completedSeq: SessionSeq }
+}
+
 /** Complete live control baseline emitted once per control stream generation. */
 export interface SessionControlBaseline {
   readonly projections: Readonly<Record<SessionId, SessionProjectionBaseline>>
+  /** Complete reading state, present only when the Host shares it with the owner. */
+  readonly reading?: readonly SessionReadingState[]
 }
 
 /** One finished projection value and its durable watermark. */
@@ -644,6 +692,8 @@ export interface SessionProjectionUpdate {
   readonly key: string
   readonly value: JsonValue
   readonly seq: number
+  /** Owner reading update. Legacy Clients safely consume the reserved projection key. */
+  readonly reading?: SessionReadingState
 }
 
 /** Host-wide live state stream. Each generation starts with exactly one baseline. */

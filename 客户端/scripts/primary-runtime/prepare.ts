@@ -259,10 +259,14 @@ export function smokePrimaryRuntime(root: string, environment: NodeJS.ProcessEnv
     }
     if (!lstatSync(join(dirname(entries.python), interpreter)).isFile()) throw new Error('primary runtime: versioned Python must be a regular file')
   }
-  const options = { stdio: 'inherit', timeout: 120_000, env: environment } as const
+  const timeout = Number(environment.DSH_PRIMARY_RUNTIME_SMOKE_TIMEOUT_MS ?? '600000')
+  if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 3_600_000) {
+    throw new Error('DSH_PRIMARY_RUNTIME_SMOKE_TIMEOUT_MS must be an integer from 1 to 3600000')
+  }
+  const options = { stdio: 'inherit', timeout, env: environment } as const
   execFileSync(entries.python, ['-I', '-B', '-c', 'import decimal, xml.parsers.expat, lzma, uuid, numpy, pandas; assert numpy.arange(4).sum() == 6; assert pandas.DataFrame({"n": [1, 2]}).n.sum() == 3'], options)
   execFileSync(entries.python, ['-I', '-B', join(import.meta.dirname, 'smoke.py'), JSON.stringify(manifest.pythonPackages),
-    manifest.python], options)
+    manifest.python, String(timeout)], { ...options, timeout: timeout + 5_000 })
   execFileSync(entries.python, ['-I', '-B', '-m', 'pip', 'check'], options)
   if (entries.node !== undefined) execFileSync(entries.node, ['-e', `if (process.versions.node !== ${JSON.stringify(manifest.node)}) process.exit(1)`], options)
   if (entries.pnpm !== undefined && entries.node !== undefined) execFileSync(entries.node, [entries.pnpm, '--version'], options)

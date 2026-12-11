@@ -1,4 +1,4 @@
-// Session-header job list driven by a real background bash run: the job row
+// Session-header job list driven by a real background shell run: the job row
 // arrives over the job roster stream, expanding it opens the output
 // observation stream, and the panel shows the process's real output while it
 // is still running. No model call is involved.
@@ -20,8 +20,10 @@ import { newEnglishPage, saveFailureShot } from './support.ts'
 
 const FIXTURE = fileURLToPath(new URL('../../../snapshots/web/fresh-round-trip/session.v2.jsonl', import.meta.url))
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/live-job-stream', import.meta.url))
-const STREAMING_EXPECTED = join(SNAPSHOT_DIR, 'streaming.expected.md')
-const SETTLED_EXPECTED = join(SNAPSHOT_DIR, 'settled.expected.md')
+const SHELL = process.platform === 'win32' ? 'pwsh' : 'bash'
+const PLATFORM_SUFFIX = process.platform === 'win32' ? '.win32' : ''
+const STREAMING_EXPECTED = join(SNAPSHOT_DIR, `streaming${PLATFORM_SUFFIX}.expected.md`)
+const SETTLED_EXPECTED = join(SNAPSHOT_DIR, `settled${PLATFORM_SUFFIX}.expected.md`)
 const MODE = webSnapshotMode()
 const SEED_ID = 'live-job-stream-web-e2e'
 // One fixed line of early output, then a hold on a barrier file the test owns
@@ -29,7 +31,9 @@ const SEED_ID = 'live-job-stream-web-e2e'
 // settle it before the scenario kills it. The bounded loop only caps an
 // orphan's lifetime if the runner dies before `afterAll` releases the barrier.
 const RELEASE = '.live-job-stream.release'
-const COMMAND = `printf 'streamed-%s\\n' marker-line; for _ in $(seq 1 3000); do [ -e ${RELEASE} ] && break; sleep 0.2; done`
+const COMMAND = process.platform === 'win32'
+  ? `Write-Output 'streamed-marker-line'; for ($i = 0; $i -lt 3000; $i++) { if (Test-Path '${RELEASE}') { break }; Start-Sleep -Milliseconds 200 }`
+  : `printf 'streamed-%s\\n' marker-line; for _ in $(seq 1 3000); do [ -e ${RELEASE} ] && break; sleep 0.2; done`
 
 /**
  * Wait for opening a session to publish its live Agent.
@@ -84,20 +88,21 @@ describe.skipIf(MODE === 'record')('web e2e: live job stream', () => {
   it('streams a running job\'s real output into the expanded panel, then settles it in place on kill', async () => {
     let phase = 'streaming'
     onTestFailed(() => saveFailureShot(page, `web-e2e-live-job-${phase}`))
-    const trigger = page.getByRole('button', { name: '1 background job running' })
+    const trigger = page.getByRole('button', { name: '1 background job', exact: true })
     expect(await trigger.count()).toBe(0)
 
     const started = await scaffold.ctx.tools.execute({
       signal: new AbortController().signal,
       callId: ToolCallId('live-job-stream-e2e'),
-      name: 'bash',
+      name: SHELL,
       arguments: { command: COMMAND, description: 'Emit one live line then hold', run_in_background: true },
       agent,
     })
     const reported = started.content.map(block => block.type === 'text' ? block.text : '').join('')
-    const matched = /\bbash-[0-9a-f]{16}\b/.exec(reported)
-    if (matched === null) throw new Error(`background bash reported no job id: ${reported}`)
+    const matched = new RegExp(`\\b${SHELL}-[0-9a-f]{16}\\b`).exec(reported)
+    if (matched === null) throw new Error(`background ${SHELL} reported no job id: ${reported}`)
     const jobId = JobId(matched[0])
+    expect(scaffold.ctx.jobs.get(jobId, agent.id)).toMatchObject({ status: 'running' })
 
     // The job row reaches the header over the job roster stream.
     await trigger.waitFor({ timeout: 15_000 })
@@ -108,7 +113,7 @@ describe.skipIf(MODE === 'record')('web e2e: live job stream', () => {
     const expand = page.getByRole('button', { name: /Show live output/ })
     await expand.waitFor({ timeout: 10_000 })
     await expand.click()
-    await page.getByText('streamed-marker-line').waitFor({ timeout: 15_000 })
+    await page.getByText('streamed-marker-line', { exact: true }).waitFor({ timeout: 15_000 })
 
     const streaming = await captureStableAria(page, '[class*="menu"]', scaffold.workspaceCwd, { runningJobs: 'keep' })
     await compareOrRefreshGolden(STREAMING_EXPECTED, streaming, MODE)
@@ -121,16 +126,25 @@ describe.skipIf(MODE === 'record')('web e2e: live job stream', () => {
     // Settlement arrives on the observation stream itself, so the open panel
     // flips without any further interaction; the roster trigger follows.
     const idle = page.getByRole('button', { name: '1 background job', exact: true })
+    await expect.poll(() => scaffold.ctx.jobs.get(jobId, agent.id)?.status, { timeout: 20_000 }).toBe('killed')
     await idle.waitFor({ timeout: 20_000 })
-    await page.getByText('streamed-marker-line').waitFor({ timeout: 10_000 })
+    await page.getByText('streamed-marker-line', { exact: true }).waitFor({ timeout: 10_000 })
 
     const settled = await captureStableAria(page, '[class*="menu"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(SETTLED_EXPECTED, settled, MODE)
+
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
+    await page.getByRole('button', { name: 'Copy current retained output', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(process.platform === 'win32' ? 'streamed-marker-line\r\n' : 'streamed-marker-line\n')
+    await page.getByRole('button', { name: 'Copy task label', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(COMMAND)
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   }, 90_000)
 
   it('keeps its snapshot inventory closed', async () => {
-    await assertFixtureInventory(SNAPSHOT_DIR, ['settled.expected.md', 'streaming.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, [
+      'settled.expected.md', 'streaming.expected.md', 'settled.win32.expected.md', 'streaming.win32.expected.md',
+    ])
   })
 })

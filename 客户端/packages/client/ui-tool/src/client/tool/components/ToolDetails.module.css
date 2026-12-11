@@ -132,7 +132,7 @@
 
 .field {
   display: grid;
-  grid-template-columns: 5.5em minmax(0, 1fr);
+  grid-template-columns: minmax(0, min(30%, 7em)) minmax(0, 1fr);
   gap: 12px;
 }
 

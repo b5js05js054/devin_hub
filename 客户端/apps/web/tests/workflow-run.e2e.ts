@@ -79,7 +79,7 @@ describe.skipIf(MODE === 'record')('web e2e: durable workflow run in Chat', () =
     await scaffold?.close()
   })
 
-  it('shows the live member, opens its local child, then retains the settled record beside the tool row', async () => {
+  it('opens the live and completed local child from its workflow record beside the tool row', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-workflow-run-live'))
     const settled = waitForParentSettlement()
     onTestFinished(() => {
@@ -194,10 +194,12 @@ describe.skipIf(MODE === 'record')('web e2e: durable workflow run in Chat', () =
     expect(await terminalPhase.evaluate(element => getComputedStyle(element).cursor)).toBe('pointer')
     await terminalPhase.click()
     await page.getByText(CHILD_PROMPT, { exact: false }).waitFor()
-    await expect.poll(
-      () => page.getByRole('button', { name: /^Open Reply with exactly the word/ }).count(),
-      { timeout: 10_000 },
-    ).toBe(0)
+    const completedMember = page.getByRole('button', { name: /^Open Reply with exactly the word/ })
+    await completedMember.waitFor({ timeout: 10_000 })
+    await completedMember.click()
+    await page.getByText(CHILD_PROMPT, { exact: true }).waitFor({ timeout: 15_000 })
+    await page.getByText('WF_CHILD_OK', { exact: true }).waitFor({ timeout: 15_000 })
+    await sessions.getByRole('treeitem', { name: /Use the workflow tool exactly/ }).click()
   }, 90_000)
 
   it('rebuilds the terminal record from history after reload', async () => {
@@ -208,24 +210,22 @@ describe.skipIf(MODE === 'record')('web e2e: durable workflow run in Chat', () =
     const workflow = page.getByRole('button', { name: /^snapshot-flow/ })
     await workflow.waitFor({ timeout: 15_000 })
     expect(await workflow.getAttribute('aria-expanded')).toBe('false')
-    const snapshot = await captureStableAria(page, '[data-chat-flow]', scaffold.workspaceCwd)
-    await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
     await workflow.click()
     const phase = page.locator('[data-workflow-run][data-run-status="completed"] [data-disclosure-row]').nth(1)
     await phase.waitFor()
     expect(await phase.getAttribute('aria-expanded')).toBe('false')
     await phase.click()
     await page.getByText(CHILD_PROMPT, { exact: false }).waitFor()
-    expect(await page.getByRole('button', { name: /^Open Reply with exactly the word/ }).count()).toBe(0)
-
-    await page.getByRole('button', { name: '1 subagent', exact: true }).hover()
-    const catalog = page.getByRole('tree', { name: 'Subagent sessions' })
-    await catalog.getByRole('treeitem', { name: /snapshot-flow child 1/ }).click()
+    const completedMember = page.getByRole('button', { name: /^Open Reply with exactly the word/ })
+    await completedMember.waitFor({ timeout: 10_000 })
+    const snapshot = await captureStableAria(page, '[data-chat-flow]', scaffold.workspaceCwd)
+    await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
+    await completedMember.click()
     await page.getByText(CHILD_PROMPT, { exact: true }).waitFor({ timeout: 15_000 })
     expect(await page.locator('[data-composer-input][contenteditable="true"]').count()).toBe(1)
   }, 60_000)
 
-  it('stays clean and owns only its one golden', async () => {
+  it('stays clean and owns only its live and history goldens', async () => {
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
     await assertFixtureInventory(SNAPSHOT_DIR, ['ui-live.expected.md', 'ui.expected.md'])

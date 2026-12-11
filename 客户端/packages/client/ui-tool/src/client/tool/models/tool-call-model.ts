@@ -127,7 +127,7 @@ const TOOL_TITLE_KEYS: Record<string, ToolTitleKey> = {
  * @returns matching variant, others when unknown.
  */
 export function classifyTool(toolName: string): ToolRowVariant {
-  return TOOL_VARIANTS[toolName] ?? 'others'
+  return Object.hasOwn(TOOL_VARIANTS, toolName) ? TOOL_VARIANTS[toolName] ?? 'others' : 'others'
 }
 
 /**
@@ -136,7 +136,8 @@ export function classifyTool(toolName: string): ToolRowVariant {
  * @returns the localized title key.
  */
 export function toolTitleKey(toolName: string): ToolTitleKey {
-  return TOOL_TITLE_KEYS[toolName] ?? VARIANT_TITLE_KEYS[classifyTool(toolName)]
+  const title = Object.hasOwn(TOOL_TITLE_KEYS, toolName) ? TOOL_TITLE_KEYS[toolName] : undefined
+  return title ?? VARIANT_TITLE_KEYS[classifyTool(toolName)]
 }
 
 /** Everything ToolRow needs, derived once from the frozen slice. */
@@ -312,7 +313,8 @@ export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: strin
   const filePath = argumentPath === undefined ? undefined
     : recordedPath ?? (canUseArgumentPath ? argumentPath : undefined)
   const state: ToolRowState = !done ? block.phase === 'preparing' ? 'preparing' : 'running'
-    : block.error?.code === 'interrupted' ? 'stopped'
+    : block.error?.code === 'interrupted' || (block.error?.name === 'AbortError'
+      && (block.error.code === 'ABORTED' || block.error.code === 'ABORTED_BEFORE_DISPATCH')) ? 'stopped'
       : block.isError ? 'error' : 'ok'
   // The argument view serves every stage; the raw text is the fallback when it carries nothing useful.
   const base = primary.summary !== '' || argsRaw === null ? primary.summary
@@ -323,7 +325,7 @@ export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: strin
   // call with blank content has nothing to expand, and a blank first line
   // would erase the collapsed error row's summary slot.
   const output = done ? (resultText(block) || null) : null
-  const errorSummary = state === 'error' && output !== null ? firstLine(output) : null
+  const errorSummary = state === 'error' && output !== null ? firstLine(output.trimStart()) || null : null
   const bodyRaw = argsRaw === '' ? null : argsRaw
   return {
     variant,

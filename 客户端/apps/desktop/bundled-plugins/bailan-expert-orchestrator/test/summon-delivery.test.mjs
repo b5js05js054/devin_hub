@@ -159,6 +159,20 @@ test('overflowing batch error summaries keep the saved spill reference readable'
   assert.deepEqual(JSON.parse(store.calls[0].content), value)
 })
 
+test('keeps the original result when saving the line-readable copy fails', async () => {
+  const store = spillStore()
+  const result = await prepareSummonResult({ expert: 'reader', answer: '界'.repeat(6000) }, {
+    maxResultBytes: 4096,
+    spillStore: { async saveText(input) {
+      if (input.suggestedName === 'summon-result-chunks.jsonl') throw new Error('copy unavailable')
+      return store.saveText(input)
+    } },
+  })
+  assert.equal(result.delivery.spill.locator, 'spill://result-1')
+  assert.equal(result.delivery.spill.readable, undefined)
+  assert.ok(Buffer.byteLength(renderSummonResult(result)) <= 4096)
+})
+
 test('oversized answers fail instead of claiming truncation when spill is unavailable', async () => {
   const value = { expert: 'reader', answer: 'x'.repeat(10000) }
   await assert.rejects(

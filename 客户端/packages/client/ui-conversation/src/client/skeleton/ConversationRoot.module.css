@@ -1,10 +1,40 @@
 .root {
   position: relative; /* positioning context for slot-owned absolute chrome */
+  container: conversation-main / inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-width: 0;
   background: var(--dsw-alias-bg-base);
+}
+
+.mainBody {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.sessionPanel {
+  flex: 0 0 clamp(240px, 30%, 360px);
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.sessionPanel:not(:has(> :global([data-slot='conversation.session.panel']) > *)) {
+  display: none;
+}
+
+@container conversation-main (max-width: 720px) {
+  .mainBody {
+    flex-direction: column;
+  }
+
+  .sessionPanel {
+    flex: 0 1 auto;
+    max-height: 45%;
+  }
 }
 
 /* 76px with its rule: the height of the Sidebar's tab strip and header row
@@ -342,6 +372,10 @@ button.crumb:hover {
   gap: var(--dsh-composer-stack-gap);
 }
 
+.quoteButton {
+  align-self: center;
+}
+
 /* Common seat for the composer chain (fallback + elected overlay siblings). */
 .composerSeat {
   display: flex;
@@ -377,6 +411,7 @@ button.crumb:hover {
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
 
   /* Shared width axis for the transcript, dock cards, composer, and takeover
      cards. Main width controls publish the live body width and optional user

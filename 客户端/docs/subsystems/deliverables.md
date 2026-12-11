@@ -137,6 +137,28 @@ interface WorkspaceChanges {
 
 `tool-present` declaration-merges `deliverables/presented: { turn; callId; files: PresentedFile[] }` into `SessionEventMap`, appended once per successful final `present` result. `workspace-changes` merges `workspace/changes: { turn }`, appended when a top-level turn stops; the summary that event announced is not in the log but is returned by `workspaceChanges.summary(sessionId, seq)` for the event's sequence until the Session is disposed, so a conversation reopened after a Host restart has no changed-files card for its earlier turns. `workspaceChanges.diff(sessionId, seq, index, signal)` compares one listed file on the same terms. A later event for the same turn replaces the earlier one, so a client keeps only the latest. The generated [persistence catalog](../persistence-catalog.md#deliverablespresented--log-only) records both declaration sites. Neither event reaches the model.
 
+<a id="review-artifacts"></a>
+
+## `ReviewArtifact` — the source of a review comment
+
+The Client's type-only [`ui-deliverables/types`](../../packages/client/ui-deliverables/src/types.ts) entry declares `ReviewArtifact` and the shared feedback Factory without loading feature implementations. Every variant carries the originating `sessionId`; the discriminant identifies the coordinates needed for its comment:
+
+- `plan` carries the resource `address`, displayed `title`, and optional originating tool `callId`. The [plan source resolver](../../packages/client/ui-plan/src/client/feedback-source.ts) requires a logged plan's Session and call id to match the displayed document, or a temporary plan-review address to name that Session. A missing document, mismatched source, or non-live logged resource cannot be submitted.
+- `diff` carries the announcing event `seq`, `turn`, file `index`, recorded `path`, and `display` label. The feedback consumer requires a served text comparison; loading, missing, failed, binary, and oversized comparisons do not supply a review artifact.
+- `screenshot` carries a Session-qualified file `address`, matching `path`, prompt-supported `mediaType`, and the complete displayed `Uint8Array<ArrayBuffer>` in `bytes`. The [image consumer](../../packages/client/ui-sidebar-documentpreview/src/client/image/ImageBody.tsx) offers feedback only after successful image loading for PNG, JPEG, WebP, or GIF belonging to that Session. Other image previews do not imply feedback eligibility.
+
+<a id="review-feedback"></a>
+
+## Feedback Factory and draft lifetime
+
+`conversation.review.feedback` is a Session-scoped Factory with `artifact` and optional `unavailable` props, a declared `FeedbackStore`, and an injected `sendFeedback(artifact, comment, location)` callback. Consumers compose it through slots rather than importing another feature's implementation. The optional location is user-entered text, not a separate line-range or image-annotation protocol. Plan approval remains independent: submitting a comment neither approves a plan nor answers its pending approval.
+
+`FeedbackState.byArtifact` uses Session-qualified keys: plan and screenshot addresses, or the diff's event sequence, file index, and path. `FeedbackDraft` retains the source artifact on the first comment or location edit, alongside `comment`, `location`, `phase` (`draft`, `sending`, `failed`, or `accepted`), and optional `error` and `queued` state. Drafts survive component remounts, not through Session-log persistence. A screenshot draft keeps the displayed source bytes across resource refresh and retry; sending does not reread a newer file at the same path.
+
+Submission resolves the exact artifact Session binding; the [sender](../../packages/client/ui-deliverables/src/client/review-feedback.ts) submits source coordinates and trimmed comment through `session.prompt(content, 'queue')`. Screenshots additionally submit those retained bytes as an image prompt part after Session, path, and media-type checks. The selected UI Session is not a substitute destination. Missing or removed Sessions, unavailable resources, mismatched sources, empty comments, and failed or unaccepted prompts do not clear the draft.
+
+Only Host prompt acceptance clears the draft and marks it `accepted`; this means admitted or queued input, not completed model work. Submission failures retain the comment, location, and original artifact for retry. The [review UI](../../packages/client/ui-deliverables/README.md#review-comments) owns the controls and localized feedback.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>

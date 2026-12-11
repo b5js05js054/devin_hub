@@ -1,9 +1,26 @@
 /** Backend-published release lookup and its native prompt flow, exercised through injected effects. */
+import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { en, zh, type DesktopMessages } from '../src/locale.ts'
-import { isNewerRelease, parseRelayUpdateLookup, type RelayUpdate, type RelayUpdateLookup } from '../src/relay-update.ts'
+import { isNewerRelease, launchWindowsRelayInstaller, parseRelayUpdateLookup, type RelayUpdate, type RelayUpdateLookup } from '../src/relay-update.ts'
 import { DesktopRelayUpdateFlow, type RelayUpdateFlowHost } from '../src/relay-update-flow.ts'
 import type { UpdateDialogOptions } from '../src/update-dialog.ts'
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  return { ...actual, spawn: vi.fn(actual.spawn) }
+})
+
+it('passes the sender PID and download directory to Windows and reports a missing installer', async () => {
+  const file = join(tmpdir(), randomUUID(), 'BaiLan Setup.exe')
+  await expect(launchWindowsRelayInstaller(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(spawn).toHaveBeenCalledExactlyOnceWith(file, ['--updated', `--wait-for-pid=${process.pid}`], {
+    cwd: dirname(file), detached: true, stdio: 'ignore',
+  })
+})
 
 const release: RelayUpdate = {
   version: '1.2.0', url: 'https://downloads.example.com/BaiLan-Setup-1.2.0.exe', sha256: '', mandatory: false, note: 'Faster startup',
@@ -62,7 +79,8 @@ describe('backend release lookup decoding', () => {
     expect(isNewerRelease('1.0.0.1', '1.0.0')).toBe(true)
     expect(isNewerRelease('0.2.3', '0.2.2-rc.6')).toBe(true)
     expect(isNewerRelease('1.2', '1.2.0')).toBe(false)
-    expect(isNewerRelease('0.2.2', '0.2.2-rc.6')).toBe(false)
+    expect(isNewerRelease('0.2.2', '0.2.2-rc.6')).toBe(true)
+    expect(isNewerRelease('0.2.2', '0.2.2+build-7')).toBe(false)
     expect(isNewerRelease('1.1.0', '1.2.0')).toBe(false)
   })
 })
@@ -96,6 +114,22 @@ describe('automatic backend release check', () => {
     // The download gives no other sign of life, so a notice covers it and closes with it.
     expect(notices.map(entry => [entry.options.message, entry.options.detail, entry.closed]))
       .toEqual([[en.relayUpdateDownloading, en.relayUpdateDownloadingDetail, true]])
+  })
+
+  it('closes download progress before the installer can ask for a quit decision', async () => {
+    const { flow, host, notices, answers } = fixture(published)
+    const entered = Promise.withResolvers<undefined>()
+    const decision = Promise.withResolvers<undefined>()
+    host.install.mockImplementationOnce(() => { entered.resolve(undefined); return decision.promise })
+    answers.push(0)
+    const check = flow.check()
+    await entered.promise
+    try {
+      expect(notices[0]?.closed).toBe(true)
+    } finally {
+      decision.resolve(undefined)
+      await check
+    }
   })
 
   it('does not offer a declined release again until the user asks', async () => {

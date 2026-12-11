@@ -15,11 +15,14 @@
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-tool-browser/use-this-package:
-  en: b0b9b4e65aa363ef
-  zh: 8cbf19ee438ee44c
+  en: 07ddcbb665c2459c
+  zh: 86d7f16c12783866
 /deepseek-ai-dsh-tool-browser/use-this-package/call-the-tool:
-  en: ce2ae18e9490d6cc
-  zh: eab865bb7f294a87
+  en: f3d747b9172a5185
+  zh: aedf2b3cb2c45812
+/deepseek-ai-dsh-tool-browser/use-this-package/authorized-desktop-page:
+  en: 8fe4abcdb305643c
+  zh: 5e38304658bc74cc
 /deepseek-ai-dsh-tool-browser/use-this-package/commands:
   en: f77daf20d473e8b6
   zh: 7ea609f063d44f71
@@ -30,8 +33,8 @@
   en: c371af4017e9a281
   zh: 6a906d07fa4fda50
 /deepseek-ai-dsh-tool-browser/use-this-package/errors:
-  en: fa02977a978f05de
-  zh: e3b3ec014c1e0be9
+  en: b5203bdf28cadb97
+  zh: 354bb6bf8aefa9ab
 /deepseek-ai-dsh-tool-browser/understand-the-implementation:
   en: ce7e776e9d516bdb
   zh: 249760e7e808f275

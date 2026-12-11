@@ -28,6 +28,7 @@ import type { DocumentContent } from './document/contract.ts'
 import { binaryDocumentPath, matchingDocumentPreviews } from './document/registry.ts'
 import type { DocumentPreviewDefinition } from './document/registry.ts'
 import { unviewableBinaryPath } from './document/unviewable.ts'
+import { DownloadOriginal } from './document/DownloadOriginal.tsx'
 import { PLAIN_BODY_ID } from './text/index.ts'
 import { loadedPages, lastLineLoaded, scrollToLine } from './text/lines.ts'
 import css from './TextPreview.module.css'
@@ -56,7 +57,7 @@ export type TextPreviewProps =
 export function TextPreview({
   useTabInfo, useResource, useStore, actions, loadPage, reloadPages,
   loadAll, reloadAll, prepareRenderer, useDocumentPreviews, renderSlot, t,
-  addResource, setResources,
+  addResource, setResources, readOriginal,
 }: TextPreviewProps): ReactNode {
   const { tab } = useTabInfo()
   const { navigation, signal } = tab
@@ -92,6 +93,8 @@ export function TextPreview({
   const [menuOpen, setMenuOpen] = useState(false)
   const absolutePath = meta.value?.absolutePath ?? current?.complete?.absolutePath
   const displayPath = absolutePath ?? file.path
+  const download = tab.visible && meta.status === 'live'
+    ? <DownloadOriginal key={JSON.stringify([tab.id, tab.contentId])} file={file} read={readOriginal} signal={signal} t={t} /> : null
   // Contributions that hand the file to the Host wait for its Host path.
   const fileOwner = absolutePath === undefined ? undefined : { absolutePath }
   // Every tab of this type is a `file` resource address, so its params are the
@@ -186,7 +189,7 @@ export function TextPreview({
     }
     if (mode === 'bytes-complete') {
       return current?.complete === undefined ? undefined : {
-        kind: 'bytes', data: current.complete.data,
+        kind: 'bytes', data: current.complete.data, version: current.complete.version,
       }
     }
     if (current === undefined || loaded.length === 0) return undefined
@@ -202,6 +205,7 @@ export function TextPreview({
       <div className={css.preview} data-textpreview-state="unsupported" data-textpreview-url={tab.contentId}>
         <div className={css.header}>
           <PathLabel path={displayPath} className={css.path} data-textpreview-path />
+          {download}
           {fileOwner !== undefined && renderSlot('sidebar.right.tab.document.actions', fileOwner)}
         </div>
         <div className={css.body} data-textpreview-body>
@@ -323,6 +327,7 @@ export function TextPreview({
           </button>
         </Tooltip>
         {/* jscpd:ignore-end */}
+        {download}
         {fileOwner !== undefined && renderSlot('sidebar.right.tab.document.actions', fileOwner)}
       </div>
       <div

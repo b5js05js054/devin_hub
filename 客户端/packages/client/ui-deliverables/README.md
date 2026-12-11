@@ -52,6 +52,11 @@ The selected-file title uses the shared `ui-primitives` [`PathLabel`](../ui-prim
 
 Without wrapping, the two columns synchronize vertical scrolling and horizontal offsets up to each side’s available range. Line backgrounds, including empty alignment rows, cover each column’s full scrollable width. Both columns suppress elastic edge feedback and scroll chaining on both axes; the browser retains control of native momentum within each column’s scrollable range. Both horizontal scrollbars remain at the bottom of the visible comparison; scrolling vertically preserves a long line’s horizontal offset when the other side fits without horizontal scrolling.
 
+<a id="review-comments"></a>
+### Review comments
+
+The Session-scoped `conversation.review.feedback` Factory submits comments from plan previews, changed-file comparisons, and decoded PNG, JPEG, WebP, or GIF previews to the artifact’s originating Session through its existing prompt queue. An optional location accompanies the comment. Drafts survive remounts and failures; only Host acceptance clears them. A screenshot draft retains the displayed bytes across refresh and retry, rather than rereading a newer file. Missing or mismatched Sessions disable submission. The type-only `/types` entry declares the Factory without importing another feature implementation. Comments do not approve a plan.
+
 ### Inline-code links
 
 The closing prose links produced or delivered paths: an inline-code token resolves by exact target, by an exact argument recorded for that target, or by a unique basename. Every matching fact must identify the same file; ambiguous arguments and basenames stay inert. No suffix or current-directory guess is used. A resolved mention keeps its code chip and takes the markdown sheet's link language, with the full path as its title.

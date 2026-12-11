@@ -138,7 +138,7 @@ function renderTab(
   const standard = {
     usePanelInfo: unusedStandardHook,
     useWorkspaces: unusedStandardHook,
-    useSessions: unusedStandardHook,
+    useSessions: bindSnapshotSelector(createSnapshotStore<Parameters<Parameters<PluginManagerPageProps['useSessions']>[0]>[0]>({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} })),
     useSessionStatus: unusedStandardHook,
     useSessionRetainInfo: unusedStandardHook,
     useResource: unusedStandardHook,
@@ -152,6 +152,8 @@ function renderTab(
     resolveText,
     ...actions,
     usePluginManager: bindSnapshotSelector(store),
+    useClientSync: selector => selector({ syncing: false, failures: [] }),
+    retryClient: vi.fn(),
     useConfigLedger: bindSnapshotSelector(ledger),
     usePluginTabs: bindSnapshotSelector(tabLedger),
     useConfigurations: bindSnapshotSelector(createSnapshotStore<SettingsMirrorSnapshot>({
@@ -614,6 +616,56 @@ describe('PluginManagerPage', () => {
     expect(document.querySelector('[data-plugin-detail]')).not.toBeNull()
   })
 
+  it('separates profile selection from component runtime and updates dependency waiting states', () => {
+    const offered = pkg({ installed: false, optional: true, availability: 'installation', rows: [row({ phase: 'pending' })] })
+    const { set, setLanguage } = renderTab({ packages: [offered] })
+    const card = screen.getByRole('listitem')
+    expect(card.getAttribute('data-plugin-status')).toBe('enabled')
+    expect(within(card).getByText('Enabled in profile')).toBeTruthy()
+    fireEvent.click(within(card).getByRole('button', { name: en.openDetail.replace('{name}', offered.name) }))
+    const facts = document.querySelector('[data-plugin-availability]') as HTMLElement
+    expect(within(facts).getByText('Shipped with app')).toBeTruthy()
+    expect(within(facts).getByText('Enabled in profile')).toBeTruthy()
+    expect(within(facts).getByText('1 total · 1 waiting for dependencies')).toBeTruthy()
+    expect(within(facts).getByText('Enabled plugins may still be unavailable to the current Session: its Agent preset, permissions, model, and external services determine which tools can run.')).toBeTruthy()
+    set({ packages: [{ ...offered, rows: [row()] }] })
+    expect(within(facts).getByText('1 total · 1 running')).toBeTruthy()
+    setLanguage(zh)
+    expect(within(facts).getByText('随应用提供')).toBeTruthy()
+    expect(within(facts).getByText('已在配置中启用')).toBeTruthy()
+  })
+
+  it.each([
+    { installed: false, availability: 'missing' as const, expected: 'Not installed' },
+    { installed: true, availability: 'missing' as const, expected: en.statusMissingFiles },
+    { installed: true, availability: 'profile' as const, expected: 'Installed in profile' },
+  ])('shows package availability independently of a disabled selection: $expected', ({ installed, availability, expected }) => {
+    const offered = pkg({ installed, availability, enabled: false, optional: true })
+    renderTab({ packages: [offered] })
+    fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', offered.name) }))
+    const facts = document.querySelector('[data-plugin-availability]') as HTMLElement
+    expect(within(facts).getByText(expected)).toBeTruthy()
+    expect(within(facts).getByText('Disabled in profile')).toBeTruthy()
+    expect(within(facts).getByText('No running components reported')).toBeTruthy()
+  })
+
+  it('counts startup, teardown, and unstarted components without reporting them as running', () => {
+    const offered = pkg({ rows: [
+      row(),
+      row({ rowId: 'waiting', phase: 'pending' }),
+      row({ rowId: 'starting', phase: 'loading' }),
+      row({ rowId: 'stopping', phase: 'unloading' }),
+      row({ rowId: 'idle', phase: null }),
+      row({ rowId: 'failed', phase: 'failed' }),
+      row({ rowId: 'off', enabled: false, phase: null }),
+    ] })
+    renderTab({ packages: [offered] })
+    expect(screen.getByRole('listitem').getAttribute('data-plugin-status')).toBe('problem')
+    fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', offered.name) }))
+    const facts = document.querySelector('[data-plugin-availability]') as HTMLElement
+    expect(within(facts).getByText('7 total · 1 running · 1 waiting for dependencies · 1 loading · 1 unloading · 1 not running · 1 off · 1 failed')).toBeTruthy()
+  })
+
   it('lists the installed bundles as cards, the installation\'s offered ones as official, and tags a problem the Host reports', () => {
     const { actions } = renderTab({
       packages: [
@@ -633,7 +685,7 @@ describe('PluginManagerPage', () => {
     expect(cards.map(card => card.getAttribute('data-plugin-package'))).toEqual([
       '@deepseek-ai/dsh-experimental-agent-team-profile', 'dsh-better-sidebar', 'dsh-broken', 'dsh-protected', '@acme/dsh-tool', 'dsh-selected',
     ])
-    expect(cards.map(card => card.getAttribute('data-plugin-status'))).toEqual(['disabled', 'running', 'problem', 'running', 'disabled', 'problem'])
+    expect(cards.map(card => card.getAttribute('data-plugin-status'))).toEqual(['disabled', 'enabled', 'problem', 'enabled', 'disabled', 'problem'])
     // Group titles have no counts; the official bundle retains its experimental marker.
     expect(screen.getByRole('heading', { name: en.bundlesTitle })).toBeTruthy()
     expect(screen.getByRole('heading', { name: en.extensionsTitle })).toBeTruthy()
@@ -1341,7 +1393,7 @@ describe('PluginManagerPage', () => {
     const rows = within(detail).getAllByRole('listitem').filter(item => item.hasAttribute('data-plugin-row'))
     expect(rows.map(item => item.getAttribute('data-plugin-row'))).toEqual(['include:sidebar', 'include:theme'])
     expect(rows[1]?.getAttribute('data-state')).toBe('off')
-    expect(within(detail).getByText(en.partsCountTotal.replace('{count}', '2'), { exact: false })).toBeTruthy()
+    expect(within(detail.querySelector<HTMLElement>('[data-plugin-rows]')!).getByText(en.partsCountTotal.replace('{count}', '2'), { exact: false })).toBeTruthy()
     expect(within(detail).getByRole('switch', { name: en.partToggle.replace('{name}', 'dsh-better-sidebar/theme') })).toBeTruthy()
     expect(within(detail).getByText(en.rowPhaseActive)).toBeTruthy()
     expect(within(detail).getByText(en.partOff)).toBeTruthy()
@@ -1396,7 +1448,7 @@ describe('PluginManagerPage', () => {
     const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
     const toggle = (id: string): HTMLElement => within(detail.querySelector<HTMLElement>(`[data-plugin-row="${id}"]`)!)
       .getByRole('switch', { name: en.partToggle.replace('{name}', 'dsh-better-sidebar') })
-    expect(within(detail).getByText(`${en.partsCountTotal.replace('{count}', '12')} · ${en.partsCountRunning.replace('{count}', '8')} · ${en.partsCountOff.replace('{count}', '1')} · ${en.partsCountFailed.replace('{count}', '1')}`)).toBeTruthy()
+    expect(within(detail.querySelector<HTMLElement>('[data-plugin-rows]')!).getByText(`${en.partsCountTotal.replace('{count}', '12')} · ${en.partsCountRunning.replace('{count}', '8')} · ${en.partsCountLoading.replace('{count}', '1')} · ${en.partsCountUnloading.replace('{count}', '1')} · ${en.partsCountOff.replace('{count}', '1')} · ${en.partsCountFailed.replace('{count}', '1')}`)).toBeTruthy()
     fireEvent.click(toggle('include:row-0'))
     expect(actions.setRowEnabled).toHaveBeenCalledWith('include:row-0', false)
     // A protected row, a row without a live entry, and a row with a write in flight cannot be switched.
@@ -1407,7 +1459,7 @@ describe('PluginManagerPage', () => {
     fireEvent.click(toggle('row-2'))
     expect(actions.setRowEnabled).toHaveBeenCalledTimes(1)
     expect(toggle('include:row-5')).toHaveProperty('disabled', true)
-    expect(within(detail).getByText(en.rowPhaseFailed)).toBeTruthy()
+    expect(within(detail.querySelector<HTMLElement>('[data-plugin-rows]')!).getByText(en.rowPhaseFailed)).toBeTruthy()
     expect(within(detail).getByText(en.rowPhaseLoading)).toBeTruthy()
     expect(within(detail).getByText(en.rowPhaseUnloading)).toBeTruthy()
     expect(document.querySelector('[data-plugin-row="include:row-3"]')?.getAttribute('data-state')).toBe('failed')
@@ -2332,6 +2384,33 @@ it('supplies the accepted entry values and atomic mutation action to a custom pl
   expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['count'], value: 3 }], 7)
 })
 
+
+it('lists automatic session resume under More while disabled and pins it when enabled', () => {
+  const title = 'Automatic session resume'
+  const bundle = pkg({ name: '@deepseek-ai/dsh-session-auto-resume', official: true, enabled: false, meta: { title } })
+  const { set } = renderTab({ packages: [bundle] })
+
+  expect(screen.queryByText(title)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: en.moreAction }))
+  expect(screen.getByText(title)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: en.backToList }))
+  set({ packages: [{ ...bundle, enabled: true }] })
+  expect(screen.getByText(title)).toBeTruthy()
+})
+
+it('explains Session auto-resume before enabling it and follows the interface language', () => {
+  const name = '@deepseek-ai/dsh-session-auto-resume'
+  const title = 'Session auto-resume'
+  const { actions, setLanguage } = renderTab({ packages: [pkg({ name, official: true, enabled: false, meta: { title } })] })
+  fireEvent.click(screen.getByRole('button', { name: en.moreAction }))
+  fireEvent.click(screen.getByRole('button', { name: `View ${title}` }))
+  const rules = screen.getByRole('region', { name: 'How recovery works' })
+  expect(rules.textContent).toContain('choose which sessions to continue')
+  expect(rules.textContent).toContain('model and tool calls')
+  setLanguage(zh)
+  expect(screen.getByRole('region', { name: '续跑规则' }).textContent).toContain('开启新回合')
+  expect(actions.setEnabled).not.toHaveBeenCalled()
+})
 
 describe('on-demand Official bundles', () => {
   const name = '@deepseek-ai/dsh-subagent-codex'

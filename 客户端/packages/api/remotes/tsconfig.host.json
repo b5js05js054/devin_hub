@@ -11,6 +11,7 @@
     "src/types.ts"
   ],
   "references": [
+    { "path": "../../browser-use/browser-use" },
     {
       "path": "../../../vendor/cordis"
     },

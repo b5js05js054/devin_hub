@@ -46,7 +46,7 @@ function props(
   function useJobs<T>(select: (value: JobsSnapshot) => T): T {
     return select(jobsState)
   }
-  return { sessionId: SESSION, useJobs, watchRows, observe, killJob, t } as JobListActionProps
+  return { sessionId: SESSION, useJobs, watchRows, observe, killJob, renderFactorySlot: () => null, t } as JobListActionProps
 }
 
 function openList(): void {
@@ -75,6 +75,19 @@ describe('session recovery job roster', () => {
 })
 
 describe('JobListAction visibility', () => {
+  it('offers identity beside live and settled job rows using the real owner, never their labels', () => {
+    const identity = vi.fn((_name: string, _input: object) => <span>Provider identity</span>)
+    render(<JobListAction {...props([job({ owner: SESSION, label: 'expert:fake' }),
+      job({ id: 'settled' as JobView['id'], owner: SESSION, status: 'completed' }),
+      job({ id: 'unowned' as JobView['id'] })])} renderFactorySlot={identity} />)
+    openList()
+    fireEvent.click(screen.getByRole('button', { name: /已结束/ }))
+    expect(screen.getAllByText('Provider identity')).toHaveLength(2)
+    expect(identity).toHaveBeenCalledWith('delegation.identity', { parentSessionId: SESSION, jobId: 'bash-1' })
+    expect(identity).toHaveBeenCalledWith('delegation.identity', { parentSessionId: SESSION, jobId: 'settled' })
+    expect(identity).not.toHaveBeenCalledWith('delegation.identity', { parentSessionId: SESSION, jobId: 'unowned' })
+  })
+
   it('renders nothing while the session sees no jobs', () => {
     const { container } = render(<JobListAction {...props([])} />)
     expect(container.innerHTML).toBe('')
@@ -345,6 +358,97 @@ describe('JobListAction rows', () => {
 })
 
 describe('JobListAction observation', () => {
+  it('copies the current retained output without replacing the task label copy', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const view: ObservedJob = {
+      jobId: 'bash-1' as JobView['id'],
+      text: '编译中…\nwarning: retained tail\n',
+      gapBefore: true,
+      streaming: true,
+    }
+    render(<JobListAction {...props([outputJob()], undefined, { 'bash-1': view })} />)
+    openList()
+    fireEvent.click(screen.getByRole('button', { name: zh['row.expandAria'].replace('{label}', 'pnpm run build') }))
+    expect(writeText).not.toHaveBeenCalled()
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '复制当前保留输出' })) })
+    expect(writeText).toHaveBeenNthCalledWith(1, '编译中…\nwarning: retained tail\n')
+    expect(screen.getByText(zh['output.gap'])).toBeDefined()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh['terminal.copy'] })) })
+    expect(writeText).toHaveBeenNthCalledWith(2, 'pnpm run build')
+  })
+
+  it('disables retained-output copy until output arrives while keeping the label copy available', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const view: ObservedJob = {
+      jobId: 'bash-1' as JobView['id'],
+      text: '',
+      gapBefore: false,
+      streaming: true,
+    }
+    const rendered = render(<JobListAction {...props([job()], undefined, { 'bash-1': view })} />)
+    openList()
+    fireEvent.click(screen.getByRole('button', { name: zh['row.expandAria'].replace('{label}', 'pnpm run build') }))
+    const copy = screen.getByRole('button', { name: '复制当前保留输出' })
+    expect(copy.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(copy)
+    expect(writeText).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh['terminal.copy'] })) })
+    expect(writeText).toHaveBeenCalledWith('pnpm run build')
+
+    rendered.rerender(<JobListAction {...props([outputJob()], undefined, { 'bash-1': { ...view, text: 'ready\n' } })} />)
+    expect(screen.getByRole('button', { name: '复制当前保留输出' }).hasAttribute('disabled')).toBe(false)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '复制当前保留输出' })) })
+    expect(writeText).toHaveBeenLastCalledWith('ready\n')
+  })
+
+  it.each([
+    [zh, '复制当前保留输出', '复制任务标签'],
+    [en, 'Copy current retained output', 'Copy task label'],
+  ] as const)('names output and label copy as separate localized actions', (dictionary, outputCopy, labelCopy) => {
+    const view: ObservedJob = {
+      jobId: 'bash-1' as JobView['id'],
+      text: 'ready\n',
+      gapBefore: false,
+      streaming: false,
+    }
+    render(<JobListAction {...props([outputJob()], undefined, { 'bash-1': view })} t={makeTranslate(dictionary)} />)
+    openList()
+    fireEvent.click(screen.getByRole('button', { name: dictionary['row.expandAria'].replace('{label}', 'pnpm run build') }))
+    expect(screen.getByRole('button', { name: outputCopy })).toBeDefined()
+    expect(screen.getByRole('button', { name: labelCopy })).toBeDefined()
+  })
+
+  it.each([
+    [zh, '复制当前保留输出', '已复制当前保留输出'],
+    [en, 'Copy current retained output', 'Current retained output copied'],
+  ] as const)('acknowledges a successful retained-output copy without changing the action name', async (dictionary, action, copied) => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } })
+    const view: ObservedJob = { jobId: 'bash-1' as JobView['id'], text: 'ready\n', gapBefore: false, streaming: true }
+    render(<JobListAction {...props([outputJob()], undefined, { 'bash-1': view })} t={makeTranslate(dictionary)} />)
+    openList()
+    fireEvent.click(screen.getByRole('button', { name: dictionary['row.expandAria'].replace('{label}', 'pnpm run build') }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: action })) })
+    expect(screen.getByRole('button', { name: action }).textContent).toBe(copied)
+  })
+
+  it.each([
+    [zh, '复制当前保留输出', '复制失败，请选择输出文本后手动复制'],
+    [en, 'Copy current retained output', 'Copy failed. Select the output text and copy it manually.'],
+  ] as const)('reports a refused output copy without hiding retained text or claiming success', async (dictionary, action, failed) => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error('clipboard denied')) } })
+    const view: ObservedJob = { jobId: 'bash-1' as JobView['id'], text: 'still readable\n', gapBefore: true, streaming: false }
+    render(<JobListAction {...props([outputJob()], undefined, { 'bash-1': view })} t={makeTranslate(dictionary)} />)
+    openList()
+    fireEvent.click(screen.getByRole('button', { name: dictionary['row.expandAria'].replace('{label}', 'pnpm run build') }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: action })) })
+    expect(screen.getByRole('button', { name: action }).textContent).toBe(failed)
+    expect(screen.getByText('still readable')).toBeDefined()
+    expect(screen.getByText(dictionary['output.gap'])).toBeDefined()
+  })
+
   it('marks killed rows, renders every output line unfolded, and copies the command', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })

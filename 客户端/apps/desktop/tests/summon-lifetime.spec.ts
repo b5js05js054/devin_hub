@@ -16,6 +16,7 @@ import * as JobTools from '@deepseek-ai/dsh-tool-jobs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 import { mountRuntime } from '../../../packages/ptc-runtime/ptc-runtime-node/tests/setup.ts'
+import { mountExpertIdentityFixture } from './expert-identity-fixture.ts'
 
 // Each case boots a profile and starts real Node subprocesses.
 vi.setConfig({ testTimeout: 30_000 })
@@ -52,6 +53,7 @@ async function setup(
   const configFile = join(root, 'cordis.yml')
   await writeFile(configFile, '- name: cordis:desktopExperts\n  config:\n    autoClaim: false\n')
   await mountAgentLoopTestDependencies(ctx, { tools: { mode }, workingDirectory: true })
+  await mountExpertIdentityFixture(ctx, join(root, 'identity'))
   await mountRuntime(ctx)
   await ctx.plugin(Persistence, { root: join(root, 'sessions') })
   await ctx.plugin(AgentLoop, { agents: [] })
@@ -250,7 +252,7 @@ it('delivers a job settling at the final step boundary without another user mess
   ])
   const answer = Promise.withResolvers<{ expert: string; answer: string }>()
   const dispatch = createSummonDispatcher(ctx)
-  const receipt = dispatch({
+  const receipt = await dispatch({
     agent: parent, parent: 'run_code', callId: ToolCallId('nested'), rootCallId: ToolCallId('dispatch'),
     signal: new AbortController().signal,
   }, 'expert:reviewer', () => answer.promise)

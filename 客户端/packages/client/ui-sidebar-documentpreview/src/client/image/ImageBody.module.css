@@ -1,3 +1,16 @@
+.preview {
+  position: relative;
+  height: 100%;
+}
+
+.copy {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  border-radius: var(--dsw-radius-sm);
+}
+
 /* The frame follows the scroller's width, so the image's percentage maximum
    resolves against the pane and never scrolls horizontally; a taller image
    grows the frame and scrolls vertically. */
@@ -37,6 +50,8 @@
   border-radius: var(--dsw-radius-md);
   user-select: none;
 }
+
+.image[draggable="true"] { cursor: grab; }
 
 .status {
   display: flex;

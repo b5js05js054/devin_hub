@@ -98,6 +98,7 @@ export class Session implements SessionFace {
   private baseSeq = SessionLogOffset(0)
   private hasMore = false
   private openState: OpenState = 'cold'
+  private completedSeq: SessionSeq | undefined
   private openError: RemoteFailure | null = null
   private openPromise: Promise<void> | null = null
   /** Bumped by stream replacement to invalidate an in-flight doOpen. Stale
@@ -249,6 +250,7 @@ export class Session implements SessionFace {
    * @param mode - queue appends after the current turn; steer interrupts it.
    * @param signal - optional caller cancellation for the complete admission round-trip.
    * @param requestId - identity from {@link beginSubmission}; a failed identified prompt retires its echo.
+   * @param continueFromSeq - exact failed turn ending for an empty ordinary Session queue request.
    * @returns the prompt result (also mirrored into promptError on failure).
    */
   async prompt(
@@ -256,6 +258,7 @@ export class Session implements SessionFace {
     mode: 'queue' | 'steer',
     signal?: AbortSignal,
     requestId?: SessionRequestId,
+    continueFromSeq?: SessionSeq,
   ): Promise<RemoteResult<{ accepted: true }>> {
     this.promptError = null
     this.lastAgentError = null
@@ -274,7 +277,15 @@ export class Session implements SessionFace {
         mode,
         content,
         clientTimeZone,
+        ...(continueFromSeq === undefined ? {} : { continueFromSeq }),
       }, signal)
+    } else if (continueFromSeq !== undefined) {
+      result = {
+        ok: false,
+        error: new RemoteError('subagent/not-resumable', 'manual continuation requires an ordinary session', {
+          childSessionId: this.address.childSessionId,
+        }),
+      }
     } else if (content.some(part => part.type === 'file')) {
       result = {
         ok: false,
@@ -684,6 +695,8 @@ export class Session implements SessionFace {
     }
     if (visible.some(entry => entry.event.type === 'turn/start')) this.firstPromptPendingTurn = false
     if (projections !== undefined) this.projections.seed(projections)
+    const latestTurn = visible.findLast(entry => entry.event.type === 'turn/end')?.event
+    this.completedSeq = latestTurn?.type === 'turn/end' ? latestTurn.seq : undefined
     this.eventSource.replace(visible, hasMore)
     // A new follow baseline replaces confirmed optimistic inputs with Host-owned rows.
     // Receipt-backed inputs are accepted, not failed, even if their history is outside this window.
@@ -752,12 +765,13 @@ export class Session implements SessionFace {
     const event = entry.event
     const awaitingFirstTurn = this.firstPromptPendingTurn
     if (event.type === 'turn/start') this.firstPromptPendingTurn = false
+    if (event.type === 'turn/end') this.completedSeq = event.seq
     this.eventSource.append(entry)
     // After the feed append: the conversation assembly's animation frame is
     // registered by the feed subscribers above, so the echo-retirement frame
     // scheduled here always runs after the durable node became renderable.
     this.observeSubmissionEvent(event)
-    return awaitingFirstTurn !== this.firstPromptPendingTurn
+    return event.type === 'turn/end' || awaitingFirstTurn !== this.firstPromptPendingTurn
   }
 
   /** Observe durable acceptance even when insertion and claim share one projection notification. */
@@ -901,6 +915,7 @@ export class Session implements SessionFace {
         },
       removed: this.removed,
       openState: this.openState,
+      ...(this.completedSeq === undefined ? {} : { completedSeq: this.completedSeq }),
       openError: this.openError,
       hasMore: this.hasMore,
       loadingOlder: this.loadingOlder,

@@ -25,6 +25,9 @@
       "path": "../locale/tsconfig.client.json"
     },
     {
+      "path": "../modules"
+    },
+    {
       "path": "../store"
     },
     {
@@ -50,6 +53,21 @@
     },
     {
       "path": "../product-analytics/tsconfig.client.json"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.client.json"
+    },
+    {
+      "path": "../resources"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../typert/protocol"
+    },
+    {
+      "path": "../ui-session"
     }
   ],
   "include": [

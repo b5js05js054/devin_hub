@@ -38,12 +38,13 @@ kind: "package-reference"
 |---|---|---|
 | `executablePath` | 无 | 要驱动的浏览器的绝对路径。省略时使用已安装的 Chrome，其次是已安装的 Microsoft Edge |
 | `headed` | `false` | 在某次调用设置 `headed` 之前，Session 的浏览器窗口是否可见 |
+| `unbound` | `cli` | `cli` 允许在没有同页消费者处理 Session 时执行 CLI；`refuse` 要求存在已授权的同页消费者 |
 | `browserArgs` | `[]` | 额外的浏览器启动参数，每项以短横线开头 |
 | `restore` | `off` | `off` 在浏览器关闭时丢弃 Cookie 和存储；`session` 为每个 Session 分别保存；`shared` 让每个 Session 从最近一次保存的状态开始 |
 | `maxCommands` | `25` | 一次调用的最大命令数 |
 | `timeoutMs` | `180000` | 一次调用的时间预算 |
 | `maxResultChars` | `50000` | 单条命令渲染结果的最大字符数 |
-| `maxOutputBytes` | `8388608` | 一次调用解析的 CLI 输出最大字节数 |
+| `maxOutputBytes` | `8388608` | 每次调用解析的 CLI 输出或接收的同页完整序列化结果的最大字节数 |
 | `stderrMaxBytes` | `16384` | 保留的 CLI 诊断输出最大字节数 |
 | `graceMs` | `3000` | 被取消的 CLI 进程在被强制结束前可用于退出的时间 |
 | `closeTimeoutMs` | `5000` | 插件卸载时关闭一个 Session 的浏览器所允许的时间 |
@@ -68,6 +69,12 @@ kind: "package-reference"
 ```
 
 返回值在 `results` 中给出每条命令的结果，在 `skipped` 中给出后续未执行的命令数，在 `files` 中给出新保存文件的绝对路径。命令失败是 `success: false` 的一项结果；只有命令被拒绝或 CLI 无法给出报告时，调用本身才失败。
+
+<a id="authorized-desktop-page"></a>
+
+### 已授权的 Desktop 页面
+
+启动 CLI 前，工具先询问调用会话的 `browser/request` 瀑布事件。Desktop 可在用户授权的侧栏客体中处理该批命令。已停止、销毁或释放的绑定仍返回已处理的拒绝，不启动替代浏览器。随包分发的 Desktop preset 设置 `unbound: refuse`，因此即使从未授权，没有同页消费者也会拒绝；用户必须通过 Allow 授权侧栏页面。Web 与 headless 组合保留默认的 `unbound: cli`，只允许从未被处理的未绑定 Session 使用 CLI 路径。同页操作限于 `snapshot`、`click`、`fill`、`type`、`press`、`open`/`navigation`、`back`、`reload`、`check`、`select`、`scroll`、`get url`、`get title` 和 `screenshot`；其他命令和不支持的选项明确失败，不回退到 CLI。`snapshot` 包含页面文本，`-i` 只列控件，`-s` 限定范围，`-u` 包含链接 URL。`scroll` 接受方向和可选像素距离；`fill` 和 `type` 接受放在短横线开头文本之前的 `--`。`select` 要求目标为选择控件且存在可用的选项值；缺失选项时失败并保持原选择。同页截图只捕获可见视口。完整结果过大时以 `BROWSER_OUTPUT_OVERFLOW` 失败，已递送的页面操作不会撤销。
 
 ### 命令
 
@@ -107,7 +114,7 @@ kind: "package-reference"
 | `BROWSER_UNAVAILABLE` | 未安装适用于本主机的 CLI 可执行文件 |
 | `BROWSER_FAILED` | CLI 无法运行或未返回可用的报告 |
 | `BROWSER_ABORTED` | 调用被取消或超时；已发送的命令可能已经生效 |
-| `BROWSER_OUTPUT_OVERFLOW` | CLI 输出超过 `maxOutputBytes` |
+| `BROWSER_OUTPUT_OVERFLOW` | CLI 输出或完整序列化同页结果超过 `maxOutputBytes` |
 
 -----
 

@@ -77,6 +77,7 @@ describe.skipIf(MODE === 'record')('web e2e: recorded collapse timing', () => {
   async function selectPreference(title: string, choice: string): Promise<void> {
     await openSettings(page, 'en')
     const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
+    await dialog.getByRole('button', { name: 'General', exact: true }).click()
     const row = dialog.getByText(title, { exact: true }).locator('../..')
     await row.getByRole('button').click()
     await page.getByRole('menuitem', { name: choice, exact: true }).click()

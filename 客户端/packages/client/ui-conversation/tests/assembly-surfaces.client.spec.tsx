@@ -87,22 +87,263 @@ async function bench(opts?: { blank?: boolean }) {
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
+  const prompt = vi.fn<ISession['prompt']>(async () => ({ ok: true, value: { accepted: true } }))
   await runtime.sessions.add({
     id: SID,
     summary: { title: 'S', displayTitle: 'S', cwd: '/proj' },
     ...(opts?.blank === true ? { snapshot: { blank: true } } : {}),
-    session: {
-      loadOlder: vi.fn<ISession['loadOlder']>(),
-      prompt: vi.fn<ISession['prompt']>(async () => ({ ok: true, value: { accepted: true } })),
-    },
+    session: { loadOlder: vi.fn<ISession['loadOlder']>(), prompt },
   })
   openSession(SID)
   await runtime.root.declare(LAYOUT_CHILDREN, AppRoot)
   await runtime.mount({ inject: [...inject], apply })
-  return { runtime, openSession }
+  return { runtime, openSession, prompt }
 }
 
+describe('session information panel', () => {
+  it('renders the single registered panel beside the resident composer and allows its owner to close it', async () => {
+    const { runtime } = await bench()
+    onTestFinished(() => runtime.dispose())
+    const panel = runtime.slots.spec('conversation.session.panel')
+    expect(panel).toEqual({ kind: 'single', scope: 'session' })
+    runtime.slots.register({ name: 'conversation.session.panel' }, function Panel({ sessionId }) {
+      const [open, setOpen] = useState(true)
+      return open ? (
+        <aside aria-label="Session information" data-session-id={sessionId}>
+          <button type="button" onClick={() => { setOpen(false) }}>Close session information</button>
+        </aside>
+      ) : null
+    })
+    const view = runtime.renderRoot()
+    const editor = view.getByRole('textbox')
+    expect(await view.findByRole('complementary', { name: 'Session information' })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Close session information' }))
+    expect(view.queryByRole('complementary', { name: 'Session information' })).toBeNull()
+    expect(view.getByRole('textbox')).toBe(editor)
+  })
+})
+
+function previewTransfer(): DataTransfer {
+  const data = new Map<string, string>()
+  const fileInput = document.createElement('input')
+  fileInput.type = 'file'
+  const items: DataTransferItem[] = []
+  return {
+    files: fileInput.files!,
+    items: {
+      length: 0, add: () => null, remove: () => {}, clear: () => { data.clear() },
+      [Symbol.iterator]: () => items.values(),
+    },
+    get types() { return [...data.keys()] },
+    clearData: (type) => { if (type === undefined) data.clear(); else data.delete(type) },
+    getData: type => data.get(type) ?? '',
+    setData: (type, value) => { data.set(type, value) },
+    setDragImage: () => {},
+    dropEffect: 'none',
+    effectAllowed: 'none',
+  }
+}
+
+const PREVIEW_LIMITS = {
+  mediaTypes: ['image/png'] as const,
+  maxImageBytes: 64,
+  maxImagesPerMessage: 1,
+  maxMessageImageBytes: 64,
+  maxImagePixels: 16,
+  maxImageDimension: 4,
+}
+
+async function previewBench() {
+  const { runtime, openSession, prompt } = await bench()
+  onTestFinished(() => runtime.dispose())
+  vi.stubGlobal('URL', class extends URL {
+    static override createObjectURL() { return 'blob:https://preview.invalid/draft' }
+    static override revokeObjectURL() {}
+  })
+  await runtime.sessions.setProjection(SID, 'imageLimits', PREVIEW_LIMITS)
+  const view = runtime.renderRoot()
+  const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(SID)!)
+  const transfer = previewTransfer()
+  const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'raw.png', { type: 'image/png' })
+  const source = new AbortController()
+  const original = Promise.withResolvers<{ file: File; width: number; height: number } | undefined>()
+  const read = vi.fn(() => original.promise)
+  const start = (id = SID) => runtime.ctx.conversation.input.beginPreviewImageDrag(id, transfer, { signal: source.signal, read })
+  const drop = (dataTransfer = transfer) => fireEvent.drop(view.getByRole('textbox'), { dataTransfer })
+  return { runtime, view, openSession, input, prompt, transfer, file, source, original, start, drop, read }
+}
+
+describe('preview image drop into the main Composer', () => {
+  it('adds the authorized original through a token-only drop while preserving the existing draft', async () => {
+    const b = await previewBench()
+    act(() => { b.input.setDraft('Keep this draft') })
+    b.transfer.setData('text/plain', 'private/workspace/raw.png')
+    const gesture = b.start()
+    expect(gesture).toBeDefined()
+    expect(b.transfer.types).toHaveLength(1)
+    expect(b.transfer.getData('text/plain')).toBe('')
+    expect(b.read).not.toHaveBeenCalled()
+    expect(b.transfer.files.length).toBe(0)
+    b.drop()
+    gesture?.end()
+    await act(async () => { b.original.resolve({ file: b.file, width: 2, height: 2 }) })
+
+    expect(b.input.state.getSnapshot()).toMatchObject({ draft: 'Keep this draft', attachmentIds: [expect.any(String)] })
+    expect(b.prompt).not.toHaveBeenCalled()
+    b.drop()
+    expect(b.read).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { reason: 'unsupported media type', type: 'image/svg+xml', width: 2, height: 2, bytes: 8 },
+    { reason: 'a raster excluded by the Host', type: 'image/gif', width: 2, height: 2, bytes: 8 },
+    { reason: 'pixels over the configured limit', type: 'image/png', width: 5, height: 5, bytes: 8 },
+    { reason: 'one side over the configured limit', type: 'image/png', width: 5, height: 1, bytes: 8 },
+    { reason: 'bytes over the configured limit', type: 'image/png', width: 2, height: 2, bytes: 65 },
+  ])('refuses $reason after the authorized read', async ({ type, width, height, bytes }) => {
+    const b = await previewBench()
+    b.start()
+    b.drop()
+    const file = new File([new Uint8Array(bytes)], 'raw.png', { type })
+    await act(async () => { b.original.resolve({ file, width, height }) })
+    expect(b.read).toHaveBeenCalledTimes(1)
+    expect(b.input.state.getSnapshot().attachmentIds).toEqual([])
+  })
+
+  it('ignores a forged marker and a drop outside the bound composer card', async () => {
+    const b = await previewBench()
+    b.start()
+    fireEvent.drop(document.body, { dataTransfer: b.transfer })
+    const forged = previewTransfer()
+    forged.setData(b.transfer.types[0]!, 'dsh-resource://file/session/s1/private.png')
+    b.drop(forged)
+    expect(b.read).not.toHaveBeenCalled()
+    expect(b.input.state.getSnapshot().attachmentIds).toEqual([])
+  })
+
+  it('rejects an expired token even while its scheduled cleanup is delayed', async () => {
+    const b = await previewBench()
+    const time = vi.spyOn(performance, 'now')
+    onTestFinished(() => { time.mockRestore() })
+    time.mockReturnValue(1)
+    b.start()
+    time.mockReturnValue(30_002)
+    b.drop()
+    expect(b.read).not.toHaveBeenCalled()
+    expect(b.input.state.getSnapshot().attachmentIds).toEqual([])
+  })
+
+  it.each(['gesture ended', 'tab closed'] as const)('ignores an unused token after the %s', async (retirement) => {
+    const b = await previewBench()
+    const gesture = b.start()
+    if (retirement === 'gesture ended') gesture?.end()
+    else b.source.abort()
+    b.drop()
+    expect(b.read).not.toHaveBeenCalled()
+    expect(b.input.state.getSnapshot().attachmentIds).toEqual([])
+  })
+
+  it('refuses a different Session and discards the offer on rebinding the original Session', async () => {
+    const b = await previewBench()
+    const other = await b.runtime.sessions.add({ id: 'other-session' })
+    const previous = b.runtime.sessions.binding(SID)
+    expect(b.start(other)).toBeUndefined()
+    expect(b.start()).toBeDefined()
+    act(() => { b.openSession(other) })
+    await b.runtime.flush()
+    b.drop()
+    act(() => { b.openSession(SID) })
+    await b.runtime.flush()
+    expect(b.runtime.sessions.binding(SID)).not.toBe(previous)
+    b.drop()
+    expect(b.read).not.toHaveBeenCalled()
+    expect(b.runtime.ctx.conversation.input.for(b.runtime.sessions.scope(SID)!).state.getSnapshot().attachmentIds).toEqual([])
+  })
+
+  it('checks live prompt permission before the read and again before adding the image', async () => {
+    const b = await previewBench()
+    const access = b.runtime.ctx.get('remoteAccess')!
+    const permission = createSnapshotStore(false)
+    const source = vi.spyOn(access, 'source').mockReturnValue(permission)
+    onTestFinished(() => { source.mockRestore() })
+    expect(b.start()).toBeUndefined()
+    permission.set(true)
+    expect(b.start()).toBeDefined()
+    permission.set(false)
+    b.drop()
+    expect(b.read).not.toHaveBeenCalled()
+    permission.set(true)
+    expect(b.start()).toBeDefined()
+    b.drop()
+    permission.set(false)
+    await act(async () => { b.original.resolve({ file: b.file, width: 2, height: 2 }) })
+    expect(b.read).toHaveBeenCalledTimes(1)
+    expect(b.input.state.getSnapshot().attachmentIds).toEqual([])
+  })
+
+  it('reports a refused original reread in the Composer without adding an attachment', async () => {
+    const b = await previewBench()
+    b.start()
+    b.drop()
+    await act(async () => { b.original.resolve(undefined) })
+    expect(b.view.getByRole('alert').textContent).toContain('无法添加原图')
+    expect(b.input.state.getSnapshot().attachmentIds).toEqual([])
+  })
+
+  it('discards a pending reread when the current Session changes', async () => {
+    const b = await previewBench()
+    const other = await b.runtime.sessions.add({ id: 'other-session' })
+    b.start()
+    b.drop()
+    act(() => { b.openSession(other) })
+    await b.runtime.flush()
+    await act(async () => { b.original.resolve({ file: b.file, width: 2, height: 2 }) })
+
+    expect(b.read).toHaveBeenCalledTimes(1)
+    expect(b.input.state.getSnapshot().attachmentIds).toEqual([])
+    expect(b.runtime.ctx.conversation.input.for(b.runtime.sessions.scope(other)!).state.getSnapshot().attachmentIds).toEqual([])
+  })
+})
+
 describe('resident composer', () => {
+  it('continues a projected generation failure through exactly one empty prompt', async () => {
+    const { runtime, prompt } = await bench()
+    onTestFinished(() => runtime.dispose())
+    const view = runtime.renderRoot()
+    expect(view.queryByRole('button', { name: '继续生成' })).toBeNull()
+    await runtime.sessions.setProjection(SID, 'conversationContinuation', SessionSeq(14))
+
+    const button = view.getByRole('button', { name: '继续生成' })
+    fireEvent.keyDown(view.getByRole('textbox'), { key: 'Enter' })
+    expect(prompt).not.toHaveBeenCalled()
+
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await waitFor(() => {
+      expect(prompt).toHaveBeenCalledExactlyOnceWith([], 'queue', undefined, undefined, SessionSeq(14))
+      expect(view.queryByRole('button', { name: '继续生成' })).toBeNull()
+    })
+    await runtime.sessions.setProjection(SID, 'conversationContinuation', SessionSeq(24))
+    expect(view.getByRole('button', { name: '继续生成' })).toBeTruthy()
+  })
+
+  it('sends existing draft text normally when a failure is eligible for continuation', async () => {
+    const { runtime, prompt } = await bench()
+    onTestFinished(() => runtime.dispose())
+    const view = runtime.renderRoot()
+    await runtime.sessions.setProjection(SID, 'conversationContinuation', SessionSeq(14))
+    const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(SID)!)
+    act(() => { input.setDraft('Follow-up question') })
+
+    expect(view.queryByRole('button', { name: '继续生成' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '发送消息' }))
+    await waitFor(() => {
+      expect(prompt).toHaveBeenCalledExactlyOnceWith(
+        [{ type: 'text', text: 'Follow-up question' }], 'queue', expect.any(AbortSignal), expect.any(String),
+      )
+    })
+  })
+
   it('recalls each Session’s own sent text and keeps an edited draft across navigation', async () => {
     const { runtime, openSession } = await bench()
     onTestFinished(() => runtime.dispose())
@@ -223,6 +464,102 @@ describe('resident composer', () => {
     })
     expect(view.container.querySelector<HTMLDivElement>('[data-composer-input]')).toBe(hero)
     await runtime.dispose()
+  })
+})
+
+describe('quoting an assistant reply', () => {
+  it('keeps a quoted draft and its attachment in their Session after navigation and a rejected send', async () => {
+    const { runtime, openSession, prompt } = await bench()
+    onTestFinished(() => runtime.dispose())
+    const other = await runtime.sessions.add({ id: 's2' })
+    const keepDraft = runtime.sessions.retain(SID, { source: 'testFixture' })
+    onTestFinished(() => { keepDraft.release() })
+    runtime.slots.register({ name: 'conversation.view', id: 'chat' }, () => (
+      <div data-chat-flow-kind="assistant-step"><p>Only the selected reply belongs in the quote.</p></div>
+    ))
+    const upload = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        receiptId: 'quote-receipt' as never,
+        file: { attachmentId: 'quote-file' as never, name: 'source.txt', bytes: 6 },
+      },
+    }))
+    runtime.fileUpload.upload = upload
+    const view = runtime.renderRoot()
+    const reply = await view.findByText('Only the selected reply belongs in the quote.')
+    const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(SID)!)
+    await runtime.sessions.setProjection(SID, 'conversationContinuation', SessionSeq(14))
+    expect(view.getByRole('button', { name: '继续生成' })).toBeTruthy()
+    const fileInput = view.container.querySelector('input[type=file]')!
+    fireEvent.change(fileInput, { target: { files: [new File(['source'], 'source.txt', { type: 'text/plain' })] } })
+    await waitFor(() => { expect(upload).toHaveBeenCalledOnce() })
+    const attachmentIds = input.state.getSnapshot().attachmentIds
+    expect(attachmentIds).toHaveLength(1)
+    expect(view.queryByRole('button', { name: '继续生成' })).toBeNull()
+
+    const selection = document.getSelection()!
+    selection.setBaseAndExtent(reply.firstChild!, 9, reply.firstChild!, 23)
+    fireEvent(document, new Event('selectionchange'))
+    fireEvent.click(view.getByRole('button', { name: '引用选中文字' }))
+    await waitFor(() => { expect(view.getByRole('textbox').textContent).toContain('> selected reply') })
+    act(() => { openSession(other) })
+    await runtime.flush()
+    const otherInput = runtime.ctx.conversation.input.for(runtime.sessions.scope(other)!)
+    expect(otherInput.state.getSnapshot().draft).toBe('')
+    expect(otherInput.state.getSnapshot().attachmentIds).toEqual([])
+
+    act(() => { openSession(SID) })
+    await runtime.flush()
+    expect(view.getByRole('textbox').textContent).toContain('> selected reply')
+    expect(input.state.getSnapshot().attachmentIds).toEqual(attachmentIds)
+    expect(view.queryByRole('button', { name: '继续生成' })).toBeNull()
+    prompt.mockResolvedValueOnce({
+      ok: false, error: new RemoteError('session/agent-busy', 'prompt rejected', { reason: 'busy' }),
+    })
+    fireEvent.click(view.getByRole('button', { name: '发送消息' }))
+    await waitFor(() => {
+      expect(prompt).toHaveBeenCalledExactlyOnceWith(
+        [{ type: 'file', receiptId: 'quote-receipt' }, { type: 'text', text: '> selected reply' }],
+        'queue', expect.any(AbortSignal), expect.any(String),
+      )
+      expect(view.getByRole('textbox').textContent).toContain('> selected reply')
+      expect(input.state.getSnapshot().attachmentIds).toEqual(attachmentIds)
+    })
+  })
+
+  it('appends the chosen text as editable Markdown and sends it in the ordinary prompt', async () => {
+    const { runtime, prompt } = await bench()
+    onTestFinished(() => runtime.dispose())
+    const reply = 'Skip this. Keep *literal* text.\n  缩进要保留。 Skip this too.'
+    runtime.slots.register({ name: 'conversation.view', id: 'chat' }, () => (
+      <>
+        <div data-chat-flow-kind="assistant-step"><pre>{reply}</pre></div>
+        <div data-chat-flow-kind="assistant-step"><p>A separate reply.</p></div>
+      </>
+    ))
+    const view = runtime.renderRoot()
+    const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(SID)!)
+    act(() => { input.setDraft('My draft') })
+    const text = (await view.findByText(/Keep \*literal\* text/u)).firstChild!
+    const otherReply = view.getByText('A separate reply.').firstChild!
+    const selection = document.getSelection()!
+    selection.setBaseAndExtent(text, 11, otherReply, 5)
+    fireEvent(document, new Event('selectionchange'))
+    expect(view.queryByRole('button', { name: '引用选中文字' })).toBeNull()
+
+    selection.setBaseAndExtent(text, 11, text, reply.indexOf(' Skip this too.'))
+    fireEvent(document, new Event('selectionchange'))
+
+    fireEvent.click(view.getByRole('button', { name: '引用选中文字' }))
+    expect(view.getByRole('textbox').textContent).toContain('> Keep *literal* text.')
+    expect(prompt).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: '发送消息' }))
+    await waitFor(() => {
+      expect(prompt).toHaveBeenCalledExactlyOnceWith(
+        [{ type: 'text', text: 'My draft\n\n> Keep *literal* text.\n>   缩进要保留。' }],
+        'queue', expect.any(AbortSignal), expect.any(String),
+      )
+    })
   })
 })
 

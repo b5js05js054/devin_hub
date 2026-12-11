@@ -12,13 +12,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {
   ISessions, SessionBinding, SessionFace,
 } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type {
-  CodeReference, CodeReferenceResult, DraftAttachmentId, DraftAttachmentSerializationResult, DraftInitializationOptions, DraftInitializationResult, InputTriggerController,
-  SessionInputResolver, SessionInput, SubmitOutcome,
+  CodeReference, CodeReferenceResult, DraftAttachmentId, DraftAttachmentSerializationResult,
+  DraftInitializationOptions, DraftInitializationResult, InputTriggerController,
+  PreviewImageDrag, PreviewImageDragSource, SessionInputResolver, SessionInput, SubmitOutcome,
 } from '../contract/input.ts'
 import type { ComposerKeyboard, ReferenceInsert } from '../contract/draft-editor.ts'
 import { formatFileMention } from '@deepseek-ai/dsh-file-reference/grammar'
@@ -27,6 +28,7 @@ import type { InputSubmitMode } from '../contract/composer-submission.ts'
 import type { PopupDismissFace } from './facade.ts'
 import { SessionInputShell } from './facade.ts'
 import { reportMessageSubmission } from './submission-analytics.ts'
+import { PreviewImageDrop } from './preview-image-drop.ts'
 import { readConversationDraft } from '../stores.ts'
 
 /** Structural command face for per-session popup resolution. */
@@ -56,6 +58,8 @@ interface ConversationAttachmentFace {
 /** Session-addressed input facade registry (SessionInputResolver face + composer-layer extras). */
 export class InputHub implements SessionInputResolver {
   private readonly shells = new WeakMap<SessionBinding, SessionInputShell>()
+  /** Native image drops bound to the mounted main composer. */
+  readonly previewImageDrop = new PreviewImageDrop()
 
   /**
    * @param ctx - client root context (services resolved lazily per call — boot order stays free).
@@ -65,6 +69,10 @@ export class InputHub implements SessionInputResolver {
     private readonly rootCtx: Context,
     private readonly t: TranslateNS<'conversation'>,
   ) {}
+
+  beginPreviewImageDrag(id: SessionId, transfer: DataTransfer, source: PreviewImageDragSource): PreviewImageDrag | undefined {
+    return this.previewImageDrop.begin(id, transfer, source)
+  }
 
   /**
    * Resolve the facade for one session-scope ctx (SessionInputResolver face).
@@ -234,6 +242,24 @@ export class InputHub implements SessionInputResolver {
    */
   keyboard(id: SessionId): ComposerKeyboard {
     return this.shell(id)
+  }
+
+  /**
+   * Continue an eligible failure in the same retained Session generation.
+   * @param binding - Session generation addressed by the mounted composer.
+   * @param seq - failure sequence displayed by that composer.
+   */
+  continueGeneration(binding: SessionBinding, seq: SessionSeq): void {
+    if (this.sessions().binding(binding.sessionId) !== binding) return
+    const { session } = binding
+    if (session.projections.faceOf('conversationContinuation').getSnapshot() !== seq) return
+    const snapshot = session.getSnapshot()
+    const inbox = session.projections.faceOf('inbox').getSnapshot() as InboxState | undefined
+    if (snapshot.running || snapshot.removed || snapshot.openState !== 'open' || snapshot.subagent !== null
+      || snapshot.pendingSubmissions.length > 0 || (inbox?.['next-turn'].length ?? 0) > 0
+      || inbox?.['next-step'].some(message => message.source.kind === 'user' || message.source.kind === 'retry')) return
+    const shell = this.shells.get(binding)
+    void shell?.continueGeneration(seq, async () => (await session.prompt([], 'queue', undefined, undefined, seq)).ok)
   }
 
   /**

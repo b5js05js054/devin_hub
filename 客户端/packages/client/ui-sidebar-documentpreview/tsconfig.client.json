@@ -33,6 +33,9 @@
       "path": "../store"
     },
     {
+      "path": "../ui-conversation/tsconfig.client.json"
+    },
+    {
       "path": "../ui-dockkit"
     },
     {
@@ -67,6 +70,9 @@
     },
     {
       "path": "../ui-settings/tsconfig.client.json"
+    },
+    {
+      "path": "../ui-deliverables/tsconfig.host.json"
     }
   ]
 }

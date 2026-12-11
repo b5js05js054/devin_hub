@@ -6,7 +6,21 @@ Browser use lets a model inspect and operate web pages. DSH owns the task loop; 
 
 ## Built-in browser tool
 
-The `standard`, `ptc`, and `cordis` agent presets mount [`dsh-tool-browser`](../../packages/browser-use/tool-browser/README.md). Its single `browser` tool runs ordered commands of the packaged agent-browser CLI in the user's installed Chrome or Edge, and its system-prompt section teaches the commands for navigation, reading, form filling, sign-in, and capture. Each Session owns one browser that stays open between calls and closes when the plugin unloads. The tool needs no provider and takes no registration, so the rest of this page does not apply to it.
+The `standard`, `ptc`, and `cordis` agent presets mount [`dsh-tool-browser`](../../packages/browser-use/tool-browser/README.md). Its single `browser` tool first submits ordered commands to the calling Session's `browser/request` waterfall. With explicit user authorization, Desktop operates the exact Electron Sidebar guest the user sees, sharing that page and its existing browser state rather than opening a separate browser. Desktop presets require the same-page consumer and refuse when none is authorized. Other compositions retain the packaged agent-browser CLI path in the user's installed Chrome or Edge according to the [tool's unbound policy](../../packages/browser-use/tool-browser/README.md#authorized-desktop-page). The tool does not occupy the experimental provider registration.
+
+<a id="same-page-control"></a>
+
+## Same-page control types
+
+[`AgentBrowserRequest`](../../packages/browser-use/browser-use/src/agent-control-types.ts) carries the originating `SessionId` and ordered `commands`, a readonly array of readonly string arrays. `AgentBrowserDispatchRequest` adds the exact Host `Agent` and required local `AbortSignal` for the Session-scoped `browser/request` waterfall. The [Remote relay](../../packages/api/remotes/README.md) sends only the Session id and commands as JSON; the Client resolves its own Agent context and cancellation lifetime.
+
+`AgentBrowserOutcome` distinguishes `handled`, which owns the batch even when execution is refused, from `unbound`, which permits delegation. Its `AgentBrowserOutput` contains `results` in execution order, the remaining-command count in `skipped`, and saved absolute paths in `files`. Each result carries its command, `success`, an optional failure `error`, and optional lossless-JSON `result` data. A failed command stops the batch. The Desktop-owned executor bound by [guest ownership](../../apps/desktop/src/browser-guests.ts) supports a limited set of real page operations; unsupported commands fail rather than use the CLI. The [tool README](../../packages/browser-use/tool-browser/README.md) owns that command set.
+
+`AgentBrowserStatus` contains the authorized `sessionId`, branded guest `lease`, and `state: 'active' | 'stopped'`. The [Desktop bridge types](../../packages/client/ui-sidebar-browser/src/types.ts) distinguish the main-issued `DesktopBrowserLeaseId` from the renderer-issued `DesktopBrowserRequestId`. A reservation's storage partition is not authorization: the main process binds a window-owned guest to the exact Session only after the user grants control.
+
+Stop, guest destruction, and lease release leave a process-local stopped Session binding, including after the guest record is removed. Queued and later commands remain handled refusals until explicit authorization grants control again. Once the tool receives a handled outcome for a Session, losing the Client listener also refuses further calls instead of launching the CLI. Closing or reopening a tab is not renewed consent; these bindings are not restored from the Session log. The [Sidebar browser](../../packages/client/ui-sidebar-browser/README.md) owns the Allow/Stop controls.
+
+No `AbortSignal` crosses JSON transport or Electron IPC. The Client submits `runAgent(sessionId, requestId, commands)` and translates cancellation into `cancelAgent(requestId)` for that exact window-owned batch. Cancellation waits for its page work to reach quiescence without revoking the user grant; Stop revokes the grant and drains all its batches. Navigation cancellation also awaits stop-loading work before debugger release. Neither operation can undo an action already delivered to the page.
 
 ## Choose a provider
 
@@ -18,7 +32,7 @@ An experimental provider is an alternative to the built-in tool; a deployment th
 | [Chrome DevTools MCP](../../packages/experimental/browser-use-chrome-devtools-mcp/README.md) | Chrome DevTools inspection and control through MCP |
 | [Stagehand](../../packages/experimental/browser-use-stagehand-native/README.md) | Native browser operations with AI-assisted actions, observation, and extraction |
 
-The shared service registers only a name and rejects any second provider, including another instance with the same name. It has no common browser-operation methods, browser resources, or model-controlled selector. Provider configuration in a profile or preset selects launch or attachment for that activation.
+The provider registry registers only a name and rejects any second provider, including another instance with the same name. It has no common browser-operation methods, browser resources, or model-controlled selector; the same-page controller does not use this registration. Provider configuration in a profile or preset selects launch or attachment for that activation.
 
 ## Session ownership
 
@@ -40,7 +54,7 @@ Provider tools use the normal DSH execution pipeline and Session log. The provid
 
 Browser MCP connections also expose [resources and server instructions](mcp.md). Resource calls addressed to a browser server use its Session queue and reject other Sessions; server instructions are assembled only for its owning Session.
 
-The [decision record](../../.agents/notes/implemented/architecture/2026-09-12-browser-use-provider-registration.md) explains the registration-only service and per-Session ownership.
+The [decision record](../../.agents/notes/implemented/architecture/2026-09-12-browser-use-provider-registration.md) explains the registration-only provider registry and per-Session ownership.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 

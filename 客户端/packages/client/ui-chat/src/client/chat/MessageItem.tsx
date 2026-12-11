@@ -1,19 +1,23 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots'
 import type { UserTextFacts } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { JsonBlock, StateDot, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { DisclosureRow, IconRefreshOutlineRegular, IconWarningOutlineRegular, JsonBlock, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, UserContentAttachment, UserContentData, UserContentInput,
 } from '../contract/slots.ts'
-import type { ModelRetryNode, TurnErrorNode, UserMessageNode } from '../contract/snapshot.ts'
+import type { RetryChatData } from '../contract/chat-nodes.ts'
+import type { TurnErrorNode, UserMessageNode } from '../contract/snapshot.ts'
 import { CompactionItem } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
 import { MessageIconActions } from './MessageIconActions.tsx'
+import a11yCss from './accessibility.module.css'
 import css from './MessageItem.module.css'
 
 const EMPTY_TEXT_FACTS: Readonly<Partial<UserTextFacts>> = {}
+const RETRY_ICON = <IconRefreshOutlineRegular />
+const RETRY_WARNING_ICON = <IconWarningOutlineRegular />
 
 type UserImage = Extract<UserMessageNode['content'][number], { type: 'image' }>
 type UserFile = Extract<UserMessageNode['content'][number], { type: 'file' }>
@@ -60,26 +64,22 @@ function failureMessage(
   return code === 'AUTH' ? t('message.failure.auth') : message
 }
 
-function ModelRetryItem({ node, active, t }: {
-  node: ModelRetryNode
-  active: boolean
+function ModelRetryItem({ current: node, inFlight, failed, t }: Pick<RetryChatData, 'current' | 'inFlight' | 'failed'> & {
   t: ChatViewSlotProps['t']
 }) {
-  // Anchor the host-scheduled delay to this browser's first render of the
-  // retry node. Host event time and Date.now() may belong to different clocks.
+  const [open, setOpen] = useState(false)
+  const toggle = useCallback(() => { setOpen(value => !value) }, [])
+  const waiting = node.retryState === 'scheduled'
+  const retrying = waiting || inFlight
+  // The host and browser may use different clocks. Measure the wait locally.
   const deadline = useMemo(() => Date.now() + node.delayMs, [node.delayMs, node.seq])
-  const scheduledSeconds = retrySeconds(node.delayMs)
-  const maximum = node.mode === 'normal' ? node.maxRetries : '∞'
   const [countdown, setCountdown] = useState<RetryCountdown>(() => ({
     deadline,
     seconds: retrySeconds(deadline - Date.now()),
   }))
-  const remainingSeconds = countdown.deadline === deadline
-    ? countdown.seconds
-    : retrySeconds(deadline - Date.now())
 
   useEffect(() => {
-    if (!active) return
+    if (!waiting) return
     const updateCountdown = (): number => {
       const next = retrySeconds(deadline - Date.now())
       setCountdown(current => (
@@ -94,37 +94,55 @@ function ModelRetryItem({ node, active, t }: {
       if (updateCountdown() === 1) window.clearInterval(timer)
     }, 250)
     return () => { window.clearInterval(timer) }
-  }, [active, deadline])
+  }, [waiting, deadline])
 
-  const label = active
+  const label = retrying
     ? t('message.retry.active')
-    : node.retryState === 'cancelled'
-      ? t('message.retry.cancelled')
-      : node.retryState === 'started'
-        ? t('message.retry.started')
-        : t('message.retry.scheduled')
-  const seconds = active ? remainingSeconds : scheduledSeconds
+    : failed
+      ? t('message.retry.failed')
+      : node.retryState === 'cancelled'
+        ? t('message.retry.cancelled')
+        : t('message.retry.started')
+  const maximum = node.mode === 'normal' ? node.maxRetries : '∞'
+  const title = t('message.retry.title', { label, retry: node.retry, maximum })
+  const seconds = waiting && countdown.deadline === deadline ? countdown.seconds : retrySeconds(node.delayMs)
+  const delay = inFlight ? undefined : t('duration.compactSeconds', { seconds })
+  const status = delay === undefined ? title : t('message.retry.status', { title, delay })
+  const emptyResponse = node.failure.code === 'EMPTY_RESPONSE'
+  const failure = failureMessage(node.failure.message, node.failure.code, t)
+  const reason = emptyResponse ? t('message.retry.emptyResponse', { failure }) : failure
 
   return (
-    <details className={css.retryRow} data-active={active || undefined}>
-      <summary className={css.retrySummary}>
-        <span className={css.retryText} role="status">
-          <TextShimmer active={active}>
-            {t('message.retry.status', { label, retry: node.retry, maximum, seconds })}
-          </TextShimmer>
-        </span>
-      </summary>
-      <div className={css.retryDetails}>
-        <div>
-          <span className={css.retryDetailLabel}>{t('message.retry.delay')}</span>
-          {t('duration.milliseconds', { milliseconds: Math.round(node.delayMs) })}
+    <div>
+      <span className={a11yCss.visuallyHidden} role="status" aria-atomic="true">{status}</span>
+      <DisclosureRow
+        icon={emptyResponse || failed ? RETRY_WARNING_ICON : RETRY_ICON}
+        title={title}
+        rowClassName={css.retryRow}
+        titleClassName={css.retryTitle}
+        running={retrying}
+        open={open}
+        expandable
+        expandOnRowClick
+        keepContentWhenOpen
+        onToggle={toggle}
+        collapsedContent={delay === undefined ? undefined : <>
+          <span className={css.retrySeparator} data-shimmer-decoration aria-hidden />
+          <span className={css.retryProgress}>{delay}</span>
+        </>}
+      >
+        <div className={css.retryDetails}>
+          <div>
+            <span className={css.retryDetailLabel}>{t('message.retry.delay')}</span>
+            {t('duration.milliseconds', { milliseconds: Math.round(node.delayMs) })}
+          </div>
+          <div>
+            <span className={css.retryDetailLabel}>{t('message.retry.failure')}</span>
+            {reason}
+          </div>
         </div>
-        <div>
-          <span className={css.retryDetailLabel}>{t('message.retry.failure')}</span>
-          {failureMessage(node.failure.message, node.failure.code, t)}
-        </div>
-      </div>
-    </details>
+      </DisclosureRow>
+    </div>
   )
 }
 
@@ -341,8 +359,8 @@ export const CompactionNodeView = memo(function CompactionNodeView({ node, t }: 
 
 /** Correlated retry-chain keyed Chat renderer. */
 export const RetryNodeView = memo(function RetryNodeView({ node, t }: ChatNodeViewProps<'model-retry'>) {
-  const data = node.data
-  return <ModelRetryItem node={data.current} active={data.current.retryState === 'scheduled'} t={t} />
+  const { current, inFlight, failed } = node.data
+  return <ModelRetryItem current={current} inFlight={inFlight} failed={failed} t={t} />
 })
 
 /** Terminal turn-error keyed Chat renderer. */

@@ -8,9 +8,11 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use this package to expose Session catalog, retain information, and unified UI status through standard Slot hooks. It materializes per-`SessionBinding` hooks and props, while `SessionProvider` can inherit an outer binding or bind an explicit `SessionReference`. It owns process-local pending-interaction and completion-reminder policy without owning Controller transport, history, or references.
+Use this package to expose Session catalog, retain information, and unified UI status through standard Slot hooks. It materializes per-`SessionBinding` hooks and props, while `SessionProvider` can inherit an outer binding or bind an explicit `SessionReference`. It combines local pending interactions with the Controller's reading reminders.
 
-Running status comes from Host list baselines or status events. Subagent catalog rows and retained subagent fallback rows do not establish running status; main view references still acknowledge completions.
+Running status comes from Host list baselines or status events. For ordinary Sessions, owner Clients use the shared [reading records](../../api/session-controller/README.md#session-reading) and hide reading reminders while reconnecting. Subagents and Clients without a shared baseline from their Host use local off-screen stop reminders, which clear when opened.
+
+The `conversation.session.panel.section` list supplies the current Session binding to information-panel contributions. The [Workspace UI](../ui-workspace/README.md#session-information) owns its outlet and section labels.
 
 ## Table of Contents
 

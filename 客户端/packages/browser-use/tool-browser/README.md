@@ -38,12 +38,13 @@ The `standard`, `ptc`, and `cordis` agent presets mount this plugin. Mount it in
 |---|---|---|
 | `executablePath` | none | Absolute path of the browser to drive. Omitted uses installed Chrome, then installed Microsoft Edge |
 | `headed` | `false` | Whether a Session's browser window is visible until a call sets `headed` |
+| `unbound` | `cli` | `cli` permits CLI execution when no same-page consumer handles a Session; `refuse` requires an authorized same-page consumer |
 | `browserArgs` | `[]` | Extra browser launch arguments, each starting with a dash |
 | `restore` | `off` | `off` discards cookies and storage when the browser closes; `session` saves them for each Session; `shared` starts every Session from the most recently saved state |
 | `maxCommands` | `25` | Maximum commands in one call |
 | `timeoutMs` | `180000` | Time budget of one call |
 | `maxResultChars` | `50000` | Maximum characters of one command's rendered result |
-| `maxOutputBytes` | `8388608` | Maximum bytes of CLI output one call parses |
+| `maxOutputBytes` | `8388608` | Maximum parsed CLI output bytes or accepted serialized same-page result bytes per call |
 | `stderrMaxBytes` | `16384` | Maximum bytes kept from the CLI's diagnostic output |
 | `graceMs` | `3000` | Time a cancelled CLI process gets to exit before it is killed |
 | `closeTimeoutMs` | `5000` | Time allowed to close one Session's browser when the plugin unloads |
@@ -68,6 +69,12 @@ Numeric fields must be positive integers, `executablePath` must be absolute, and
 ```
 
 The value reports each command's outcome in `results`, how many later commands did not run in `skipped`, and the absolute paths of newly saved files in `files`. A command that fails is an outcome with `success: false`; the call itself fails only when the commands are rejected or the CLI cannot report.
+
+<a id="authorized-desktop-page"></a>
+
+### Authorized Desktop page
+
+Before launching the CLI, the tool asks the calling Session’s `browser/request` waterfall. Desktop may handle the batch in the user-authorized Sidebar guest. A stopped, destroyed, or released binding remains a handled refusal; it never launches a replacement browser. The shipped Desktop presets set `unbound: refuse`, so a missing same-page consumer also refuses before any authorization; the user must Allow the Sidebar page. Web and headless compositions keep the default `unbound: cli`, which permits the CLI path only for a never-handled unbound Session. Same-page operations are limited to `snapshot`, `click`, `fill`, `type`, `press`, `open`/`navigation`, `back`, `reload`, `check`, `select`, `scroll`, `get url`, `get title`, and `screenshot`. Other commands and unsupported flags fail explicitly without CLI fallback. `snapshot` includes page text, `-i` limits it to controls, `-s` scopes it, and `-u` includes link URLs. `scroll` takes a direction and optional pixel distance; `fill` and `type` accept `--` before dash-prefixed text. `select` requires an enabled option value on a select control; an absent option fails without changing the selection. Same-page screenshots capture only the visible viewport. An oversized complete result fails with `BROWSER_OUTPUT_OVERFLOW`; page actions already delivered are not undone.
 
 ### Commands
 
@@ -107,7 +114,7 @@ Failures are `BrowserToolError` values with a stable `code`:
 | `BROWSER_UNAVAILABLE` | The CLI binary for this host is not installed |
 | `BROWSER_FAILED` | The CLI could not run or returned no usable report |
 | `BROWSER_ABORTED` | The call was cancelled or timed out; commands already sent may have taken effect |
-| `BROWSER_OUTPUT_OVERFLOW` | The CLI output exceeded `maxOutputBytes` |
+| `BROWSER_OUTPUT_OVERFLOW` | The CLI output or complete serialized same-page result exceeded `maxOutputBytes` |
 
 -----
 

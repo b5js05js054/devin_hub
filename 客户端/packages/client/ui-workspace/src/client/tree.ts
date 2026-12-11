@@ -52,7 +52,7 @@ export interface SessionNode {
   running: boolean
   /** Running direct children in the loaded subagent catalog. */
   runningSubagentCount: number
-  /** Finished running while not selected and not yet opened (the green "done" reminder dot). */
+  /** Unread reminder, either for a completed turn or from a manual mark. */
   completed: boolean
   /** In the registry-global pin set: leads its section, reorderable only among pinned rows. */
   pinned: boolean
@@ -93,7 +93,7 @@ export interface SearchResultNode {
   running: boolean
   /** Running direct children in the loaded subagent catalog. */
   runningSubagentCount: number
-  /** Finished running while not selected and not yet opened (the green "done" reminder dot). */
+  /** Unread reminder, either for a completed turn or from a manual mark. */
   completed: boolean
   /** In the registry-global archive set: shown grayed and not openable. */
   archived: boolean

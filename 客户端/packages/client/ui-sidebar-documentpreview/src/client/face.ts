@@ -27,6 +27,8 @@ import { ResourceGroup } from './document/resource-group.ts'
 
 /** The preview's injected business face, as the body receives it. */
 export interface TextInjected {
+  /** Read the original file under its addressed Session without changing the preview state. */
+  readonly readOriginal: ReadDocumentBytes
   /** Observe one renderer dependency. @param tabId - owning tab. @param address - resource address. @param signal - tab lifetime. */
   readonly addResource: (tabId: TabId, address: string, signal: AbortSignal) => void
   /** Replace dependency membership. @param tabId - owning tab. @param addresses - resource addresses. @param signal - tab lifetime. */
@@ -204,6 +206,7 @@ export function textFace(
       else loadAll(tabId, file, signal, observedVersion)
     }
     return {
+      readOriginal: readAll,
       addResource: (tabId, address, signal) => {
         if (!signal.aborted) readsOf(tabId, signal).group.add(address)
       },

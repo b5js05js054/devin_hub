@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/api-session-auto-resume/README.md
+/:
+  en: a448309dd6e7786b
+  zh: 74b5e3a2b76d6ec3
+/deepseek-ai-dsh-experimental-api-session-auto-resume:
+  en: a5fb0e488651ba9c
+  zh: dba09edbb1c30991
+/deepseek-ai-dsh-experimental-api-session-auto-resume/summary:
+  en: 471721e634e8fa67
+  zh: a615d66cd42f3dff
+/deepseek-ai-dsh-experimental-api-session-auto-resume/use-this-package:
+  en: 78b307930025ac1b
+  zh: f984dedd6006cc26
+/deepseek-ai-dsh-experimental-api-session-auto-resume/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-experimental-api-session-auto-resume/model-experience/continuation-message:
+  en: 4773ee34cc0f4f5c
+  zh: 3f72c14b38cca88f
+/deepseek-ai-dsh-experimental-api-session-auto-resume/model-experience/continuation-message/what-the-model-sees:
+  en: 02ab140122c6a9d9
+  zh: edb9b2a29b558622
+/deepseek-ai-dsh-experimental-api-session-auto-resume/model-experience/continuation-message/token-effect:
+  en: e7bf393a6c3ef4fe
+  zh: 6687f516794a1082
+/deepseek-ai-dsh-experimental-api-session-auto-resume/model-experience/continuation-message/kv-cache-effect:
+  en: f42a9a2b416df60d
+  zh: 0a1f62bd565791e6
+/deepseek-ai-dsh-experimental-api-session-auto-resume/known-limitations-and-deferred-work:
+  en: e16031aa900bbbfd
+  zh: dcba6a5acc9ff3ef

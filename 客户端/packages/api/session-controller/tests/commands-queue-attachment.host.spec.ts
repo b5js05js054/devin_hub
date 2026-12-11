@@ -123,6 +123,20 @@ async function expectFailure(operation: Promise<unknown>, code: string): Promise
 }
 
 describe('Session queue commands', () => {
+  it('interrupts only for an explicitly promoted main-session row', async () => {
+    const { ctx, controller, agent, inbox, steer, cancel } = await commandHarness()
+    try {
+      const selected = createUserMessage({ content: [{ type: 'text', text: 'send now' }], source: { kind: 'user' } })
+      const remaining = createUserMessage({ content: [{ type: 'text', text: 'keep queued' }], source: { kind: 'user' } })
+      inbox.append('next-turn', selected)
+      inbox.append('next-turn', remaining)
+      await controller.updateQueue({ sessionId: agent.id, itemId: selected.id, action: { kind: 'steer', interrupt: true } })
+      expect(cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'user' }, { keepInbox: true })
+      expect(steer).toHaveBeenCalledExactlyOnceWith(selected)
+      expect(inbox.nextTurn).toEqual([remaining])
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('preserves the cold Agent resolver rejection', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)

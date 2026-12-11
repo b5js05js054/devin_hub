@@ -1,6 +1,7 @@
 /** Carrier-independent tab commands and renderer-facing state. */
 import { createSnapshotStore, type BoundActions, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { LocalDebugReply, LocalDebugRequest } from '@deepseek-ai/dsh-browser-use'
+import type { AgentBrowserStatus, LocalDebugReply, LocalDebugRequest } from '@deepseek-ai/dsh-browser-use'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { BrowserFrameState } from './BrowserFrame.ts'
@@ -16,6 +17,10 @@ export interface BrowserControllerState {
   readonly restoreTarget: BrowserTarget | undefined
   readonly addressFailure: BrowserAddressFailure | undefined
   readonly addressRevision: number
+  /** One user-requested grant transition, retained across body remounts. */
+  readonly agentPending?: 'authorize' | 'stop' | undefined
+  /** A failed grant transition; the renderer owns localized recovery copy. */
+  readonly agentFailure?: 'authorize' | 'stop' | undefined
 }
 
 /** Construction inputs for one tab occurrence. */
@@ -39,6 +44,7 @@ export class BrowserController implements HostObservable<BrowserControllerState>
   private started = false
   private disposed = false
   private disposal: Promise<void> | undefined
+  private agentOperation: Promise<AgentBrowserStatus> | undefined
   private readonly abort = (): void => { void this.dispose() }
 
   /** @param options - identity, persistence, page factory and source-tab navigation. */
@@ -66,7 +72,7 @@ export class BrowserController implements HostObservable<BrowserControllerState>
       const current = this.store.getSnapshot()
       const frame = this.page.frame.getSnapshot()
       const changed = frame.target?.url !== current.frame.target?.url
-      this.store.set({ frame, restoreTarget: frame.target === undefined ? currentBrowserTarget(this.checkpoint) : undefined,
+      this.store.set({ ...current, frame, restoreTarget: frame.target === undefined ? currentBrowserTarget(this.checkpoint) : undefined,
         addressFailure: changed ? undefined : current.addressFailure,
         addressRevision: current.addressRevision + Number(changed) })
     })
@@ -119,6 +125,21 @@ export class BrowserController implements HostObservable<BrowserControllerState>
   goBack(): void { this.command(() => { this.page.frame.goBack() }) }
   /** Delegate Forward to the page's navigation provider. */
   goForward(): void { this.command(() => { this.page.frame.goForward() }) }
+  /** @param sessionId - Session explicitly granted this page. @returns the committed Desktop grant. */
+  authorizeAgent(sessionId: SessionId): Promise<AgentBrowserStatus> {
+    return this.agentCommand('authorize', () => {
+      if (this.page.frame.authorizeAgent === undefined) throw new Error('Agent control unavailable')
+      return this.page.frame.authorizeAgent(sessionId)
+    })
+  }
+  /** @returns the stopped binding after the provider has quiesced owned commands. */
+  stopAgent(): Promise<AgentBrowserStatus> {
+    return this.agentCommand('stop', () => {
+      if (this.page.frame.stopAgent === undefined) throw new Error('Agent control unavailable')
+      return this.page.frame.stopAgent()
+    })
+  }
+
   /** @param request - explicit gesture for this frame. @returns its live debug result or refusal. */
   async debug(request: LocalDebugRequest): Promise<LocalDebugReply> {
     return this.disposed || !this.page.frame.debug ? { ok: false, reason: 'unavailable' } : this.page.frame.debug(request)
@@ -155,6 +176,21 @@ export class BrowserController implements HostObservable<BrowserControllerState>
     this.unsubscribe()
     this.disposal = this.page.frame.dispose()
     return this.disposal
+  }
+
+  private agentCommand(kind: 'authorize' | 'stop', run: () => Promise<AgentBrowserStatus>): Promise<AgentBrowserStatus> {
+    if (this.disposed) return Promise.reject(new Error('The browser tab is no longer available.'))
+    if (this.agentOperation !== undefined) return this.agentOperation
+    this.store.set({ ...this.store.getSnapshot(), agentPending: kind, agentFailure: undefined })
+    const operation = Promise.resolve().then(run).catch((error: unknown) => {
+      if (!this.disposed) this.store.set({ ...this.store.getSnapshot(), agentFailure: kind })
+      throw error
+    }).finally(() => {
+      this.agentOperation = undefined
+      if (!this.disposed) this.store.set({ ...this.store.getSnapshot(), agentPending: undefined })
+    })
+    this.agentOperation = operation
+    return operation
   }
 
   private publishSaved(): void {
@@ -205,6 +241,10 @@ export interface BrowserInjected {
   goForward(tabId: TabId): void
   /** Restore a saved address or reload its page. @param tabId - owning tab. */
   reload(tabId: TabId): void
+  /** @param tabId - selected tab. @param sessionId - Session being granted. @returns the confirmed active grant. */
+  authorizeAgent(tabId: TabId, sessionId: SessionId): Promise<AgentBrowserStatus>
+  /** @param tabId - selected tab. @returns the confirmed stopped binding. */
+  stopAgent(tabId: TabId): Promise<AgentBrowserStatus>
   /** @param tabId - selected tab. @param request - user debug gesture. @returns scoped result. */
   debug(tabId: TabId, request: LocalDebugRequest): Promise<LocalDebugReply>
   /** @param tabId - owning tab. @param enabled - provider's optional sandbox control. */
@@ -269,6 +309,16 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
     goBack: (id) => { controller(id)?.goBack() },
     goForward: (id) => { controller(id)?.goForward() },
     reload: (id) => { controller(id)?.reload() },
+    authorizeAgent: async (id, sessionId) => {
+      const selected = controller(id)
+      if (selected === undefined) throw new Error('The browser tab is no longer available.')
+      return selected.authorizeAgent(sessionId)
+    },
+    stopAgent: async id => {
+      const selected = controller(id)
+      if (selected === undefined) throw new Error('The browser tab is no longer available.')
+      return selected.stopAgent()
+    },
     debug: async (id, request) => controller(id)?.debug(request) ?? { ok: false, reason: 'expired' },
     setSandbox: (id, enabled) => { controller(id)?.setSandbox(enabled) },
   }

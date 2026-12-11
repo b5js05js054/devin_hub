@@ -38,6 +38,9 @@ kind: "package-group"
 |---|---|---|
 | [`tool-session-query`](tool-session-query/README.zh.md) | 按工作区授权的模型会话搜索、追踪与事件读取 | — |
 | [`session-search`](session-search/README.zh.md) | 可选实验性全局会话搜索工具 | — |
+| [`session-auto-resume`](session-auto-resume/README.zh.md) | Host 重启后的可选会话续跑 | — |
+| [`api-session-auto-resume`](api-session-auto-resume/README.zh.md) | Host 恢复、用户决定与重启报告 | `ctx.sessionAutoResume` |
+| [`client-ui-session-auto-resume`](client-ui-session-auto-resume/README.zh.md) | Web 与桌面客户端的恢复卡片 | — |
 | [`ralph-bundle`](ralph-bundle/README.zh.md) | 带隔离 workflow 引擎的可选重复委派 | — |
 | [`terminal-bundle`](terminal-bundle/README.zh.md) | 可选全局持久终端工具 | — |
 | [`badge-skill-bundle`](badge-skill-bundle/README.zh.md) | 可选 powered-by-dsh 徽章技能 | — |

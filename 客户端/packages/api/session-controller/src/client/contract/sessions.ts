@@ -15,6 +15,7 @@ import type { SessionBinding, SessionListState } from '../sessions/service.ts'
 import type { SessionFace } from './session.ts'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { SessionReferenceSource } from '../index.ts'
+import type { SessionReadingRequest, SessionReadingState } from '../../types.ts'
 
 export type { AgentContext } from '../scope.ts'
 
@@ -45,10 +46,30 @@ export interface SessionRetainInfo {
   readonly retainedBy: Readonly<Partial<Record<SessionReferenceSource, number>>>
 }
 
+/** Owner reading state from the current control stream generation. */
+export interface SessionReadingSnapshot {
+  readonly phase: 'pending' | 'unavailable' | 'ready'
+  readonly records: ReadonlyMap<SessionId, SessionReadingState>
+}
+
+/** Control of Host-authoritative reminders, when supported by the Client adapter. */
+export interface SessionReading {
+  readonly state: ObservableSnapshot<SessionReadingSnapshot>
+  /**
+   * Submit one Host update, without changing the observable until a control frame arrives.
+   * @param request - mark or acknowledge action for an ordinary Session.
+   * @param signal - optional cancellation for the call.
+   * @returns completion of the request, or a Host or transport rejection.
+   */
+  mark(request: SessionReadingRequest, signal?: AbortSignal): Promise<void>
+}
+
 /** The sessions-service face injected as `ctx.sessions`. */
 export interface ISessions {
   /** Host catalog and local reference-source counts; navigation belongs to view owners. */
   readonly list: ObservableSnapshot<SessionListState>
+  /** Shared reminders supplied by a supporting Host to an owner Client. */
+  readonly reading?: SessionReading
   /**
    * Retain an exact Client generation and start its shared initial history opening.
    * @param target - known identity or durable direct-parent address.

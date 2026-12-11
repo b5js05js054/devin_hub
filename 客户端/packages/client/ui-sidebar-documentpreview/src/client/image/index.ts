@@ -5,8 +5,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '../index.ts'
 import type { DocumentPreviewDefinition } from '../document/registry.ts'
 import { retainDocumentTabs } from '../document/tab-lifetime.ts'
-import { createZoomStore, type ZoomInjected, type ZoomStore } from '../zoom/store.ts'
-import { ImageBody } from './ImageBody.tsx'
+import { createZoomStore, type ZoomStore } from '../zoom/store.ts'
+import { ImageBody, type ImageInjected } from './ImageBody.tsx'
+import type { ReadDocumentBytes } from '../rpc.ts'
 import { en, zh } from './locales.ts'
 
 /** Image implementation identity, shared by metadata and the keyed slot. */
@@ -38,8 +39,9 @@ export function imageBodyDefinition(title: () => string): DocumentPreviewDefinit
 /**
  * Register the image dictionary, metadata, and body with reversible effects.
  * @param ctx - owning plugin context.
+ * @param readOriginal - authorized complete-file reader shared with the preview owner.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, readOriginal: ReadDocumentBytes): void {
   const t = ctx.locale.bind('sidebarImage')
   ctx.effect(() => ctx.locale.register('sidebarImage', { zh, en }), 'document-image: dictionaries')
   ctx.effect(() => ctx.documentPreviews.register(imageBodyDefinition(() => t('title'))), 'document-image: metadata')
@@ -47,7 +49,9 @@ export function apply(ctx: Context): void {
   const retainTab = retainDocumentTabs(ctx)
   ctx.effect(() => ctx.slots.inject('sidebar.right.tab.document', () => ctx.slots.register({
     name: 'sidebar.right.tab.document', key: IMAGE_BODY_ID, locale: 'sidebarImage', store,
-    inject: (_sessionId: SessionId, actions: BoundActions<ZoomStore>): ZoomInjected => ({
+    inject: (sessionId: SessionId, actions: BoundActions<ZoomStore>): ImageInjected => ({
+      readOriginal,
+      beginImageDrag: (transfer, source) => ctx.get('conversation')?.input.beginPreviewImageDrag(sessionId, transfer, source),
       retainTab: (tabId, signal) => { retainTab(tabId, signal, actions.forget) },
     }),
   }, ImageBody)), 'document-image: body')

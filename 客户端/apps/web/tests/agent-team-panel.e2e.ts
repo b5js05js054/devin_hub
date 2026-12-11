@@ -117,6 +117,12 @@ describe('web e2e: Agent Teams panel', () => {
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
     await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Session information', exact: true }).click()
+    const sessionInfo = page.getByRole('complementary', { name: 'Session information', exact: true })
+    const shared = sessionInfo.getByRole('region', { name: 'Shared tasks', exact: true })
+    await shared.getByText('Agent task', { exact: true }).waitFor()
+    expect(await shared.getByText('In progress', { exact: true }).count()).toBe(1)
+    await sessionInfo.getByRole('button', { name: 'Close session information' }).click()
   }, 60_000)
 
   it('keeps the panel inside the viewport and closes on outside click or Escape', async () => {

@@ -31,7 +31,10 @@ it('an existing Desktop profile selects the installed expert browser even with a
   const entries = composeEntries([...loaded.layers.map(layer => layer.patches), loaded.patches])
   expect(entries.find(row => row.id === 'preset-expert-orchestrator')?.config).toMatchObject({
     id: 'expert-orchestrator', plugins: expect.arrayContaining([expect.objectContaining({
-      id: 'tool-browser', name: '@deepseek-ai/dsh-tool-browser', config: { headed: expect.anything() },
+      id: 'tool-browser', name: '@deepseek-ai/dsh-tool-browser', config: {
+        headed: { __jsExpr: "process.platform === 'win32'" },
+        unbound: { __jsExpr: "ctx.get('profileContext')?.name === 'desktop' ? 'refuse' : 'cli'" },
+      },
     })]),
   })
   expect(await readFile(join(profile, 'cordis.patch.yml'), 'utf8')).toBe(userPatch)
@@ -58,7 +61,10 @@ it('cold-resumes only the browser permission saved by the summon, including pre-
   expect(summonPresetKey(allowed)).toBe(bailan5Key)
   await writeFile(join(directory, newId + '.json'), JSON.stringify(allowed))
   expect(readSummonPreset(root, newId).plugins).toContainEqual(expect.objectContaining({
-    id: 'tool-browser', config: { headed: process.platform === 'win32' },
+    id: 'tool-browser', config: {
+      headed: process.platform === 'win32',
+      unbound: { __jsExpr: "ctx.get('profileContext')?.name === 'desktop' ? 'refuse' : 'cli'" },
+    },
   }))
   saveSummonPreset(root, newId, allowed)
   expect(readSummonPreset(root, newId).plugins).toContainEqual(browserRow)

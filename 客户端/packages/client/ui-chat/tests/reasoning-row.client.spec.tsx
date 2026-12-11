@@ -96,12 +96,55 @@ describe('AssistantMarkdown reasoning blocks', () => {
     expect(tailToggle.getAttribute('aria-expanded')).toBe('false')
   })
 
-  it.each(['Partial thought', '', ' \t\r\n'])('retains the stopped marker with blank reasoning around %j', (text) => {
+  it.each(['Partial thought', '', ' \t\r\n'])('shows a stopped marker only beside readable interrupted reasoning %j', (text) => {
     const blocks = ['', text, ' \t\r\n'].map(text => ({ kind: 'reasoning' as const, text }))
     const view = render(<AssistantMarkdown {...props} blocks={blocks} groupPart="reasoning" streaming={false} interrupted />)
     expect(view.queryAllByRole('button')).toHaveLength(text.trim() === '' ? 0 : 1)
-    expect(view.getByText(t('message.stopped'))).toBeTruthy()
+    expect(view.queryAllByText(t('message.stopped'))).toHaveLength(text.trim() === '' ? 0 : 1)
+    if (text.trim() === '') expect(view.container.innerHTML).toBe('')
     expect(view.queryByText('运行中')).toBeNull()
+  })
+
+  it.each([undefined, 'reasoning', 'response'])('omits a tool-only interrupted reply in the %s part', (groupPart) => {
+    const view = render(<AssistantMarkdown {...props} groupPart={groupPart} streaming={false} interrupted
+      blocks={[{ kind: 'tool-call', callId: 'stopped-call', name: 'read', argsRaw: '{}' }]} />)
+    expect(view.queryByText(t('message.stopped'))).toBeNull()
+    expect(view.container.innerHTML).toBe('')
+  })
+
+  it.each([false, true])('omits the shell of a filtered or blank part when streaming=%s', (streaming) => {
+    const view = render(<AssistantMarkdown {...props} groupPart="reasoning" streaming={streaming}
+      blocks={[{ kind: 'text', text: 'Visible answer' }]} />)
+    expect(view.container.innerHTML).toBe('')
+    view.rerender(<AssistantMarkdown {...props} groupPart="response" streaming={streaming}
+      blocks={[{ kind: 'reasoning', text: 'Visible thought' }, { kind: 'text', text: ' \t\n' }]} />)
+    expect(view.container.innerHTML).toBe('')
+  })
+
+  it('places one stopped marker beside the readable part of a split interrupted reply', () => {
+    const blocks: AssistantMarkdownProps['blocks'] = [
+      { kind: 'reasoning', text: 'Checking the file' },
+      { kind: 'text', text: 'Partial answer' },
+    ]
+    const view = render(<>
+      <AssistantMarkdown {...props} blocks={blocks} groupPart="reasoning" streaming={false} interrupted />
+      <AssistantMarkdown {...props} blocks={blocks} groupPart="response" streaming={false} interrupted />
+    </>)
+    expect(view.getAllByText(t('message.stopped'))).toHaveLength(1)
+    expect(view.getByText(t('message.stopped')).parentElement?.textContent).toContain('Partial answer')
+    expect(view.getByRole('button')).toBeTruthy()
+  })
+
+  it('does not duplicate the stopped marker in an empty response beside interrupted reasoning', () => {
+    const blocks: AssistantMarkdownProps['blocks'] = [{ kind: 'reasoning', text: 'An unfinished thought' }]
+    const view = render(<>
+      <AssistantMarkdown {...props} blocks={blocks} groupPart="reasoning" streaming={false} interrupted />
+      <AssistantMarkdown {...props} blocks={blocks} groupPart="response" streaming={false} interrupted />
+    </>)
+    expect(view.getAllByText(t('message.stopped'))).toHaveLength(1)
+    expect(view.container.children).toHaveLength(1)
+    fireEvent.click(view.getByRole('button'))
+    expect(view.getByText('An unfinished thought')).toBeTruthy()
   })
 
   it('keeps non-blank rows and their expanded bodies across modes, excluding them from the response part', () => {

@@ -2311,48 +2311,36 @@ describe('ChatView', () => {
     expect(view.getByText('TXT 23B')).toBeTruthy()
   })
 
-  it('animates only the latest unresolved model retry', () => {
-    const retryNode = retry(2)
-    const nextRetry = { ...retry(3), turn: 2, retry: 2 }
-    const context = {
-      kind: 'context', seq: 4, time: 4_000, content: [], source: null,
-      producer: { role: 'inject', label: null },
-      form: null,
-    } as const satisfies ConversationNode
-    const h = makeHarness({ nodes: [user(1, 'try'), retryNode] }, { running: true })
+  it('keeps the retry disclosure open as attempts advance and preserves the final answer', () => {
+    const first = retry(2)
+    const next = { ...retry(3), retry: 2, delayMs: 1_250, failure: { code: 'TRANSPORT', message: '再次断开' } } as const
+    const input = user(1, 'try')
+    const h = makeHarness({ nodes: [input, first] }, { running: true })
     const view = render(<h.ChatView {...h.props} />)
-    const disclosure = view.container.querySelector('details') as HTMLDetailsElement
-    expect(disclosure.dataset.active).toBe('true')
-    expect(within(disclosure).getByRole('status').textContent).toBe('正在重试模型请求（1/2） · 1s')
+    const retryRow = view.container.querySelector('[data-chat-flow-kind="model-retry"]') as HTMLElement
+    const row = within(retryRow)
+    expect(row.queryByText('连接被重置')).toBeNull()
+    const toggle = row.getByRole('button', { name: /正在重试模型请求（1\/2）/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.keyDown(toggle, { key: 'Enter' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(row.getByText('连接被重置')).toBeTruthy()
+
+    act(() => { h.setChat({ nodes: [input, next] }) })
+    expect(row.getByRole('button', { name: /正在重试模型请求（2\/2）/ })).toBe(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(row.getByText('重试延迟：').parentElement?.textContent).toBe('重试延迟：1250毫秒')
+    expect(row.getByText('再次断开')).toBeTruthy()
 
     act(() => {
-      h.setChat({ nodes: [user(1, 'try'), nextRetry] })
-    })
-    expect(within(disclosure).getAllByRole('status')).toHaveLength(1)
-    expect(view.container.querySelector('details')).toBe(disclosure)
-    expect(within(disclosure).getByRole('status').textContent).toBe('正在重试模型请求（2/2） · 1s')
-
-    act(() => {
-      h.setChat({
-        nodes: [
-          user(1, 'try'),
-          { ...nextRetry, retryState: 'started' },
-          context,
-          assistant(5, 'done'),
-        ],
-      })
+      h.setChat({ nodes: [input, { ...next, retryState: 'started' }, assistant(5, 'Final answer after retry')] })
       h.setSession({ running: false })
     })
-    expect(disclosure.dataset.active).toBeUndefined()
-    expect(within(disclosure).getByRole('status').textContent).toBe('已重试模型请求（2/2） · 1s')
+    expect(row.getByRole('status').textContent).toContain('已重试模型请求（2/2）')
+    expect(view.getByText('Final answer after retry')).toBeTruthy()
 
-    act(() => {
-      h.setChat({ nodes: [user(1, 'try'), { ...retry(6), retryState: 'cancelled' }] })
-      h.setSession({ running: true })
-    })
-    const cancelledDisclosure = view.container.querySelector('details') as HTMLDetailsElement
-    expect(cancelledDisclosure.dataset.active).toBeUndefined()
-    expect(within(cancelledDisclosure).getByRole('status').textContent).toContain('重试已取消')
+    act(() => { h.setChat({ nodes: [input, { ...retry(6), retryState: 'cancelled' }] }) })
+    expect(row.getByRole('status').textContent).toContain('重试已取消')
   })
 
   it('renders every terminal failure inline with neutral quota copy and no transient notice', () => {
@@ -3443,6 +3431,29 @@ describe('ChatView', () => {
     })
     expect(view.getByText('已停止')).toBeTruthy()
     expect(view.container.querySelectorAll('h1')).toHaveLength(2)
+  })
+
+  it('keeps other Markdown blocks visible when one math fence cannot render', async () => {
+    const markdown = [
+      'Before the fences.',
+      '```ts\nconst answer = 42\n```',
+      '```math\n\\sqrt{4}\n```',
+      '```math\n\\frac{\n```',
+      '```diff\n-old diff line\n+new diff line\n```',
+      '```patch\n-old patch line\n+new patch line\n```',
+      'After the fences.',
+    ].join('\n\n')
+    const h = makeHarness({ nodes: [assistant(2, markdown)] })
+    const view = render(<h.ChatView {...h.props} />)
+
+    expect(view.getByText('Before the fences.')).toBeTruthy()
+    expect(view.getByText('After the fences.')).toBeTruthy()
+    expect(view.container.querySelector('.katex-display annotation')?.textContent).toContain('\\sqrt{4}')
+    expect(view.container.querySelector('.katex-error')?.textContent).toContain('\\frac{')
+    const expected = ['const answer = 42', '-old diff line\n+new diff line', '-old patch line\n+new patch line']
+    await waitFor(() => {
+      expect([...view.container.querySelectorAll('pre.shiki code')].map(code => code.textContent)).toEqual(expected)
+    })
   })
 
   it('streaming partial frames update the tail without replacing a sibling Tool row', () => {

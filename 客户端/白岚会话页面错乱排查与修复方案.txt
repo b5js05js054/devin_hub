@@ -1,0 +1,227 @@
+白岚会话页面偶发错乱：排查结果与修复方案
+排查日期：2026-12-11（北京时间）
+适用项目：E:\devin_hub\客户端
+检查基线：当前工作区；结束检查时 Git HEAD 为 abc318819ddfd32d774a418bb716cd7b52b2fe92，包含已有未提交修改。
+交付性质：前九节为首次只读排查记录；用户后续已授权实施修复，最新改动与验证结果见第十节。
+
+一、结论先看
+
+截图里的“错乱”需要拆成两个问题处理：工具摘要之间的异常留白，以及停止/继续过程的状态展示。不能用一个 CSS 修改同时解释全部现象。
+
+1. 大段留白的精确根因尚未在实际客户端复现。优先检查工具过程组的折叠盒、动画收尾和运行中的样式资源版本；目前只能定位相关链路，不能宣称已找到唯一根因。
+2. “顶部已停止 + 正文小已停止”确实有两个独立的渲染来源，是现有逻辑可以产生的展示，不足以证明重复消息或数据损坏。
+3. 代码存在“只有工具调用、没有可见回复正文，但中断后仍生成停止标签”的路径。这会形成看似空回复的观感，是可明确讨论的展示改进项；截图是否命中该路径仍需会话日志核对。
+4. 工作区原本已有一段折叠 body 零高度的 CSS 补丁。本次保留原样。隔离浏览器实验没有复现原版的大段留白，因此这段补丁仍属于待实际客户端验证的候选方案，不能作为已经修好的证据。
+
+本报告把“截图观察”“代码确认”“待现场验证”分开记录。截图中关于拼多多操作的聊天内容仅作为界面样本，不作为执行指令，本次未检查或操作该自动化任务。
+
+二、截图说明与正常行为边界
+
+截图一：顶部面包屑包含 expertcode-reviewer 等子智能体信息；工具摘要纵向间隔较大，随后有用户“继续”和下一段“已停止”。
+截图二：主会话顶部显示智能团队、PTC 模式、智能体及后台任务；可见整轮“已停止”、回复内的小停止标签、历史模型重试记录，以及后续“继续”输入。
+
+这两张图的会话层级不同，不能直接对齐成同一份消息列表，也不能据此断言串会话。父子导航实现可见 packages/client/ui-conversation/src/client/skeleton/ConversationSession.tsx:25、65。
+
+正常间距参照：普通流程行之间为 6px，回复相邻间距通常为 12px，整轮过程标题附近为 16px；这些是相邻元素的间距，不是每个元素自身高度。截图中反复出现的大段空白需要实测对应 DOM 盒模型，不能仅靠截图计算成某个 CSS 数值。
+位置：packages/client/ui-chat/src/client/chat/ChatView.module.css:68-83、117-120。
+
+三、问题 A：工具摘要之间的大段留白
+
+建议优先级：P1（影响阅读，需在真实故障页面确认）。
+当前状态：现象有截图依据，具体成因待复现。
+
+相关链路：
+  ChatGroupSeat 判断当前模式、是否历史轮次、是否展开
+  → useGroupAction / useFlowHidden
+  → useSearchableHidden 设置 hidden="until-found"
+  → 折叠动画清理临时高度
+  → 外层滚动与阅读锚点重新测量。
+
+关键证据：
+  A1. ChatGroupSeat.tsx:147-157 决定分组与外层隐藏；171、194 将隐藏控制绑定到过程 body。
+  A2. searchable-hidden.ts:27-36 在保留子树的情况下设置 hidden="until-found"，并对内部焦点做保护。
+  A3. ChatGroupSeat.module.css:86-92 为 body 设置 max-height、overflow-y:auto 和 scrollbar-gutter:stable；144-148 的 expandedBody 会切换成无高度上限、overflow:visible。
+  A4. flow-motion.ts:344-360 会清除动画临时 height、marginTop、opacity、overflow、transition 和 translate；395-405 提交隐藏状态，并给非 held 的普通动画提供超时收尾。不能断言这里完全没有清理机制。
+  上述文件均位于 packages/client/ui-chat/src/client/chat/。
+
+为什么表现可能是“有时候”：
+同样的工具节点，在不同工作详情模式、折叠时机、是否历史轮次、用户是否展开、是否仍有焦点时，会使用不同的显示路径。detailed 使用历史分组，compact/standard 使用折叠分组，verbose 不做这类分组；next-input 还会将折叠推迟到下一次输入。运行中、停止后、发送“继续”后以及切换父子会话，都可能触发重新布局。因此应记录出错当时的组合条件，而不是把现象简单归为“缓存”或“电脑性能差”。这些条件能解释触发差异，并不等于已证实某一处有缺陷。
+模式依据：packages/client/ui-chat/src/client/presentation-policy.ts:23-52；ChatGroupSeat.tsx:142-182。
+
+已有补丁的准确状态：
+  ChatGroupSeat.module.css:94-101 已存在未提交规则：
+    .body[hidden="until-found"] {
+      height: 0;
+      max-height: 0;
+      overflow: hidden;
+      scrollbar-gutter: auto;
+    }
+  这不是本次新增的代码。其选择器优先级高于后面的 .expandedBody，单凭规则顺序不能判定它被覆盖。
+  hidden="until-found" 会保留元素盒，最终占位取决于元素自身的高度、边距、内边距、边框等约束；它不是“必然保留整块原内容高度”。
+
+本次最小实验的反证：
+  使用当前文件 CSS 与 Git HEAD CSS，在隔离页面中放入 8 个过程组。
+  初步实验：Chrome 158.0.8127.108，分别测试带/不带 expandedBody 的折叠状态；两版 body 高度均为 0。
+  后续矩阵：Chrome/Chromium 158.0.8127.108、140.0.7339.16、149.0.7827.55，分别测试初始隐藏及先显示后隐藏。后者隐藏前还设置了滚动位置，并加入超宽、超高内容。
+  18 个矩阵组合中的隐藏 body 高度均为 0，标题顶部差值均为 30px（实验固定标题高度 24px + 间距 6px），未出现截图那种重复大间距。
+  原版在实验中仍保留 15px 水平宽度方向的 scrollbar gutter；已有补丁消除了该 gutter。这只能证明该样例的宽度行为不同，不能证明它解释了截图的纵向留白。
+  实验没有加载完整客户端、真实会话、完整主题和真实折叠动画，也不是用户正在运行的 Electron 实例。因此结果既不能证明客户端没有 bug，也不能证明候选补丁已经修好。
+
+实施方案（根据现场证据选择）：
+  1. 若动画结束后 data-step-process-body 仍有 hidden 属性且实测高度大于 1px：检查已有零高度规则是否进入运行产物、是否匹配、是否被内联样式或其他约束影响；验证候选规则能消除实际占位，再决定是否采用。
+  2. 若 body 高度为 0，但两组之间仍有空白：沿摘要节点到公共列表父级逐层量取 rect、margin、padding、border，检查组外壳、空 assistant 节点和插槽包装；不要继续盲目缩小 body。
+  3. 若仅动画期间异常且结束后恢复：检查动画批次、取消和重复展开的生命周期；保留现有清理和焦点保护，用实际失败场景补回归测试。
+  4. 若问题只在页面尾部：检查 data-chat-turn-spacer，而不是给所有消息设置负边距。该 spacer 是保持阅读位置的既有设计；use-chat-viewport.ts:418-427 按滚动位置回收。它不能解释每两个摘要之间的重复空白。
+  5. 若源码正常但安装版仍异常：核对应用与 Electron 版本、实际加载的 CSS 和构建标识。源码中存在补丁不代表正在运行的安装包包含补丁。
+
+修复约束：保持展开后工具内容可读、内部滚动可用、浏览器查找能揭示隐藏内容。不要直接把全部 hidden="until-found" 改为 display:none；也不要统一删除隐藏节点或强行清空工具历史。
+
+四、问题 B：“已停止”重复观感与空回复壳
+
+建议优先级：P2（展示语义）；若真实日志证明输出丢失，另建数据完整性问题并提升优先级。
+
+代码已确认：
+  B1. TurnProcessNodeView.tsx:18-27：整轮关闭且原因为 aborted/interrupted 时，顶部过程标题显示“已停止”。
+  B2. AssistantMarkdown.tsx:71-74：interrupted 会让回复容器继续存在；132-133：tool-call 本身不绘制回复正文；149-151：中断回复可显示小“已停止”标签。
+  B3. conversation-nodes/assistant.ts:214-226：没有最终回复、已有流证据且 Step/Turn 关闭时，可以合成 interrupted 回复；350-353 使其可见。工具调用也可作为中断证据。
+  B4. contract/turn-process.ts:49-57：运行、停止和失败轮次保持过程展开，停止轮次不一定像成功轮次一样整体收起。
+  以上相对根目录均为 packages/client/ui-chat/src/client/。
+
+因此，“轮次标题已停止 + 只有工具调用的中断片段 + 片段停止标签”可以让页面看起来有一个空白回答区。这是具体可解释的展示路径，不等于后端生成了两份同样消息。
+
+还需考虑时序：
+  tests/turn-process-tail.client.spec.ts:112-134 明确覆盖 turn/end 先到、Assistant settlement 后到的路径：先出现 interrupted 工具片段，结算后数据被移除、节点转为隐藏。短暂状态不能直接判成永久丢消息，也不能通过随意延迟 1 秒掩盖问题。
+
+建议修复行为：
+  1. 保留整轮真实终态和已产生的可见回复内容。
+  2. 对“已结算、无可见正文或图片、仅含工具调用”的中断片段，考虑不单独绘制回复空壳，将停止状态留在整轮标题和工具条目上；不删除日志或工具结果。
+  3. 对存在可读中断正文的片段，保留片段级中断提示；文案可明确为“回复已中断”，与整轮“已停止”区分，产品文案仍走现有 locale 字典。
+  4. 临时缺少最终消息时，以现有 settlement/retirement 事件完成节点收敛；不要仅按“Turn 已关”覆盖所有 Step，也不要让后来到达的旧事件恢复已取消的执行。
+  5. 用真实事件序列验证刷新、重新打开后的结果，保证实时展示与最终日志重放一致。
+
+五、问题 C：“继续”、重试记录和父子视图的判断规则
+
+1. “继续”在截图中是用户消息气泡。不同次提交可以文本完全相同，不能按文字删重。现有 ChatView.tsx:155-176 按 requestId/rpcId 合并本地回显与持久输入；应核对同一 ID 是否最终只出现一次。
+2. “已重试模型请求（1/5）·1s”表示历史重试尝试，不代表任务仍在执行或请求已经成功。MessageItem.tsx:70-71、99-106 使用重试状态与计划延迟展示；conversation-nodes/retry.ts:78-83 只把未开始且所属边界已关闭的最后一次计划改为 cancelled。已开始的尝试保留为历史是合理的。
+3. 对真正的“主会话显示了子会话数据”，必须同时核对 sessionId、父子关系和节点来源。不能以两图标题/内容不同作为已确认串会话的依据。
+4. 本次没有发现足以确认重复提交、串会话、永久丢回复的证据；这些应作为复现时的核对项，而不是已成立的 bug 列表。
+
+六、下一次出现错乱时，开发人员应采集什么
+
+尽量在折叠前、停止/切换时、结算稳定后各采集一次。稳定时点应依据动画空闲和 Assistant settlement/retirement，而不是固定睡眠时间。
+
+必需字段：
+  - 实际应用版本、Electron 版本、界面缩放、工作详情模式、collapseTiming、是否主/子会话。
+  - sessionId、Turn/Step 编号、消息 ID、requestId/rpcId、retryId。
+  - 出错轮次从 turn/start 到 turn/end 的事件逻辑 seq、结束 reason，以及最终 assistant/message 或 attempt/settlement/retirement。
+  - 可见行与隐藏行的 data-chat-flow-key、data-chat-turn、groupPart、hidden、data-chat-motion；各层 rect.height、offsetHeight、margin/padding、inline height/opacity/overflow。
+  - data-chat-turn-spacer 的实际高度、真实滚动容器的 scrollTop/clientHeight/scrollHeight。
+  - 出错后重新打开同一会话，布局和内容是否仍异常。
+
+只读几何采样示例（供开发人员在发生问题的页面控制台手工执行，本次未注入实际客户端）：
+
+  console.table(Array.from(document.querySelectorAll(
+    '[data-chat-group-key], [data-step-process-body], [data-chat-flow-key], [data-chat-turn-spacer]'
+  ), el => {
+    const s = getComputedStyle(el), r = el.getBoundingClientRect();
+    return {
+      key: el.getAttribute('data-chat-flow-key') || el.getAttribute('data-chat-group-key'),
+      turn: el.getAttribute('data-chat-turn'), hidden: el.getAttribute('hidden'),
+      motion: el.getAttribute('data-chat-motion'), top: r.top, height: r.height,
+      offsetHeight: el.offsetHeight, marginTop: s.marginTop, marginBottom: s.marginBottom,
+      paddingTop: s.paddingTop, paddingBottom: s.paddingBottom, overflow: s.overflow,
+      inlineHeight: el.style.height, inlineOpacity: el.style.opacity,
+      scrollTop: el.scrollTop, clientHeight: el.clientHeight, scrollHeight: el.scrollHeight
+    };
+  }));
+
+判定分支：
+  日志有完整回复、DOM 无内容 → 优先查投影、隐藏与渲染。
+  只在实时态异常、重开后正常 → 优先查事件到达、settlement 与动画收尾。
+  重开后仍异常且日志本身缺失 → 转查生产端与持久化，不再只调页面样式。
+  相同 requestId 对应两条持久输入 → 查提交幂等；日志一条而 DOM 两条 → 查回显消重。
+
+七、复现与验收清单
+
+建议使用可控测试夹具或已有日志重放，避免为复现布局重复执行真实外部工具。
+
+测试维度：compact/standard/detailed/verbose 四种工作详情；completion/next-input 两种折叠时机；正常完成/用户停止/父任务取消/进程中断/重试中停止；主会话与子会话；默认与非默认缩放。
+
+用例 01：连续产生至少 8 组工具过程，依次折叠。验收：稳定后的每个隐藏过程 body 高度不大于 1px，摘要之间没有无法解释的重复占位；间距符合相应节点规则。
+用例 02：在展开、折叠动画中快速反向操作。验收：最终可见性与用户最后操作一致；动画空闲后无残留内联 opacity、translate 或临时高度。
+用例 03：过程末尾只有工具调用时停止。验收：工具历史可查、整轮终态正确；若采纳空壳优化，不再显示无内容的独立回复壳。
+用例 04：已有部分可读回复时停止。验收：部分正文完整保留，中断提示可辨；不能为了隐藏空壳而删除真实内容。
+用例 05：模拟 turn/end 先到、Assistant settlement 后到。验收：最终实时视图与日志重放一致，不长期保留过期的中断空壳。
+用例 06：先等待重试，再分别在计划阶段和已开始阶段停止。验收：计划取消与历史已重试记录区分清楚，页面没有错误显示仍在执行。
+用例 07：发送一次“继续”，等待持久输入到达；再有意发送第二次同文输入。验收：同一 requestId 只显示一个气泡，不同请求不被按文本误删。
+用例 08：折叠时切换父/子会话，再返回。验收：会话 ID、消息和面包屑一致，滚动位置合理，无其他会话的状态残留。
+用例 09：滚动阅读历史后发送新消息并触发折叠。验收：历史阅读时不被无故拉底；需要跟随新输入时能正确落位；spacer 按阅读策略回收。
+用例 10：使用浏览器查找命中隐藏工具内容；并测试焦点位于过程内部时的折叠。验收：仍能揭示命中内容，焦点不丢失，不因零高度规则永久遮蔽已展开内容。
+用例 11：在窄窗口、125%/150% 缩放、超长工具输出、图片加载后重新测量。验收：无横向挤压造成的内容错位，组内滚动正常。
+用例 12：关闭减少动画与开启减少动画分别验证，再重新打开同一会话。验收：终态和最终布局一致。
+
+八、本次实际执行的验证
+
+已完成：
+  - 对两张截图做现象分解；只读审查会话渲染、过程折叠、滚动、停止和重试逻辑。
+  - 对比 ChatGroupSeat.module.css 的 Git HEAD 与工作区已有未提交补丁。
+  - 执行上述隔离浏览器 CSS 实验；三个内核的矩阵未复现大段纵向留白。
+  - 运行现有回归测试：
+      node node_modules/vitest/vitest.mjs run
+        packages/client/ui-chat/tests/turn-process-tail.client.spec.ts
+        packages/client/ui-chat/tests/flow-motion-scope.client.spec.tsx
+        packages/client/ui-chat/tests/turn-tail-spacing.client.spec.ts
+    实际调用使用 C:\Program Files\nodejs\node.exe 的绝对路径，工作目录为本项目。
+    结果：3 个测试文件通过，6 条测试通过，退出码 0。
+    输出另有 vite-tsconfig-paths 可由 Vite 原生选项替代的提示，不影响这次测试通过。
+
+验证限制：
+  - 这些测试覆盖已存在的状态、折叠隔离与静态间距规则；jsdom/静态 CSS 断言不能代替 Electron 真实布局回归。
+  - 没有连接截图中的运行实例，没有获取这两次会话的实际事件日志，没有重放其完整故障序列。
+  - 没有执行项目全量构建或全量测试，没有修改或验证新的业务实现。
+  - 因此交付结论是“排查与修复方案已形成”，不是“页面 bug 已修复”。
+
+九、建议实施顺序
+
+第一步：先在真实故障页采样，判断空白来自隐藏 body、外壳/空回复节点，还是尾部 spacer，并核对运行资源版本。
+第二步：按采样结果选择最小修复；已有 CSS 补丁先验证再采用，空壳停止提示按单独展示问题处理。
+第三步：补能复现失败的浏览器/事件序列用例，再实现修改；不要只增加检查 CSS 文本是否出现的测试。
+第四步：执行受影响的组件测试、pnpm run test:gui，以及仓库要求的浏览器重放和构建检查；最后在实际桌面产物上验证上述场景。
+第五步：以“截图现象可复现、修改后消失、内容和历史未丢失”为关闭条件。若仍无故障数据，保留待验证状态，不承诺某一条 CSS 已彻底修好。
+
+十、后续授权实施记录（2026-12-11）
+
+用户追加要求：实施页面修复，并修复 Windows x64 免签名打包在 prepare:primary-runtime 阶段的失败；安装包由用户自行测试，本次不运行实际打包。
+
+页面已实施的修复：
+  - AssistantMarkdown.tsx 根据当前 reasoning/response 部分的实际可渲染内容决定是否保留回复容器，跳过空白文字和空白推理块。仅有工具调用的中断片段、被过滤为空的部分不再产生独立空回复壳或停止标签。
+  - 有实际正文、推理或图片的中断内容继续保留；拆分后的纯推理回复不再在另一个空部分重复显示停止标签。
+  - ChatGroupSeat.module.css 的组内间距选择器排除包含空 conversation.chat.node 插槽的节点外壳。原来这种外壳并不匹配 :empty，会额外参与兄弟间距计算。
+  - 保留原本已有的 hidden="until-found" 零高度补丁，不改原始日志、投影数据、工具历史或任务停止/继续逻辑。
+
+本次新增的真实浏览器证据：
+  - 使用 lightningcss 编译项目实际 CSS Modules，并用 Playwright 量取空插槽位于工具行前、中、后三种情况。
+  - 修复前：前方多出 6px、两条工具之间为 12px、末尾多出 6px；3 条用例均失败。
+  - 修复后：前方 0px、两条工具之间 6px、末尾 0px，空外壳高度和 margin 均为 0；3 条用例均通过。
+  - 对应回归文件：apps/web/tests/chat-process-spacing.e2e.ts。
+  - 这确认了具体间距缺陷，不能据此保证截图里的所有偶发现象都已被覆盖。
+
+打包失败的日志证据：
+  - apps/desktop/.desktop-build/package-desktop.log 显示 scripts/primary-runtime/smoke.py 创建 pip-enabled venv 时触发 subprocess.TimeoutExpired：超过固定的 60 秒。
+  - 日志中的 DEP0190 来自 scripts/package-desktop.mjs 使用 shell:true 启动带参数的 pnpm，是另一项启动方式问题，不是此次退出码 1 的直接异常。
+
+打包相关代码修复：
+  - 用同一单调时钟截止时间控制 Python 解释器/虚拟环境检查，移除 venv 独立的固定 60 秒上限，已耗时会从剩余预算中扣除；超时或子进程失败仍会终止检查。
+  - scripts/primary-runtime/prepare.ts 读取 DSH_PRIMARY_RUNTIME_SMOKE_TIMEOUT_MS，默认 600000 毫秒（10 分钟），接受 1 至 3600000 的整数；参数无效时不启动检查子进程。Python driver 与父进程预算对齐，父进程额外预留 5 秒报告和清理时间。
+  - 日志明确打印解释器别名、创建带 pip 的虚拟环境、环境隔离、pip check 等检查阶段及剩余预算，便于定位再次超时的位置。
+  - 仍执行 venv、pip、依赖版本、Office 文档往返等检查，没有跳过运行时验证或更换依赖版本。造成主机执行缓慢的底层原因本次未进行实际打包复测，不能进一步认定为某个系统组件。
+  - 一键打包入口改为当前 Node 直接启动工作区固定版本的 pnpm JavaScript 入口，去掉 shell:true。模拟入口回归覆盖成功/失败状态、重试记录和 DEP0190 不再出现。
+
+已确认的实施验证：
+  - 页面组件的新增失败用例修复后通过；空插槽浏览器几何用例 3/3、冷历史会话布局用例 3/3 通过。
+  - 运行时准备基础测试：16 条通过、1 条平台相关跳过；新的预算/启动入口/打包锁定向测试：18 条通过。Python 标准库单元测试最终为 6 条通过，检查子进程为模拟，不会创建或打包实际运行时。
+  - 普通 build：9 项构建与类型检查全部通过，包含 Host/Client 编译、聚合类型检查、Desktop/Client bundle 和 Web build。
+  - 最后一次 build:check 的两项聚合类型检查再次全部通过；涉及实现和新增用例的定向 lint 通过。
+  - 没有执行 package:desktop、package:win:x64:unsigned、prepare:runtime、release:pack 或生成安装包；原失败打包日志保留，用户可以继续使用原一键入口自行验证。
+  - 会话浏览器扩展回归未全绿：collapse-timing 初次因设置默认停留在账号页而超时，测试已显式切入 General；重跑进入折叠和继续输入流程后，在 next-message 快照遇到“Tools updated 预期 31 added、实际 34 added”差异，未刷新旧快照。reasoning-preview 用例等待 180 秒后超时，未宣称通过。
+  - 完整 GUI 检查目标为 684 个文件；执行期间已发现账户/设置快照、连接桥接、Git、工作流、主题等多项本次修改范围外的失败，因此停止继续遍历。该检查为“已中止、未全量通过”，没有完整最终计数，不能描述为全绿。停止后已确认其父进程和直属测试子进程退出。

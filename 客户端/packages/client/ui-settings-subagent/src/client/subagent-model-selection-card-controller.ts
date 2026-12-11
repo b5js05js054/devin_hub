@@ -17,12 +17,10 @@ export interface AllowedSubagentModel {
 /** Optional smart policy for local fresh subagents; authorization is controlled separately. */
 export interface SmartSubagentRoutingSettings {
   enabled: boolean
-  primaryModel?: AllowedSubagentModel
+  /** Historical static routes are readable; all new policy writes follow the main Session. */
+  primaryModel?: 'session' | AllowedSubagentModel
   lightweightModel?: AllowedSubagentModel
 }
-
-/** Configurable model roles in the smart policy. */
-export type SmartSubagentModelRole = 'primaryModel' | 'lightweightModel'
 
 /** Settings fields stored for subagent model selection. */
 export interface SubagentModelSelectionSettings {
@@ -54,8 +52,8 @@ export interface SubagentModelSelectionCardState extends SettingsFormShell {
   enabled: boolean
   /** Smart policy retained even while model authorization is off. */
   smartRouting: SmartSubagentRoutingSettings
-  /** Role errors apply only while both authorization and smart routing are enabled. */
-  smartRoutingInvalid: Record<SmartSubagentModelRole, boolean>
+  /** Missing, unavailable, or unauthorized lightweight model while smart routing is active. */
+  lightweightInvalid: boolean
   /** Live catalog joined with stored routes. */
   candidates: readonly SubagentModelCandidate[]
   /** Adapter-directory request state. */
@@ -74,17 +72,17 @@ export interface SubagentModelSelectionCardFace {
   }
   /** Stage the enabled state; enabling also loads the adapter directory. */
   toggleEnabled: () => void
-  /** Stage the smart switch independently of model authorization. */
+  /** Stage smart routing; enabling also enables model authorization. */
   toggleSmartRouting: () => void
-  /** Choose an available authorized route for one smart role. */
-  selectSmartModel: (role: SmartSubagentModelRole, key: string) => void
+  /** Choose and authorize one available lightweight provider/model route in the draft. */
+  selectLightweightModel: (key: string) => void
   /** Stage one exact route as allowed or denied. */
   toggleModel: (key: string) => void
   /** Retry the adapter directory. */
   retryCatalog: () => void
   /** Persist authorization and the optional smart policy as one revision-fenced mutation. */
   save: () => void
-  /** Drop all staged authorization and smart role choices. */
+  /** Drop all staged authorization and lightweight model choices. */
   discard: () => void
 }
 
@@ -149,8 +147,7 @@ function sameModel(left: AllowedSubagentModel | undefined, right: AllowedSubagen
 }
 
 function sameSmartRouting(left: SmartSubagentRoutingSettings, right: SmartSubagentRoutingSettings): boolean {
-  return left.enabled === right.enabled && sameModel(left.primaryModel, right.primaryModel)
-    && sameModel(left.lightweightModel, right.lightweightModel)
+  return left.enabled === right.enabled && sameModel(left.lightweightModel, right.lightweightModel)
 }
 
 /** Bridges one configuration form and the live adapter directory onto a staged card. */
@@ -212,7 +209,7 @@ export class SubagentModelSelectionCardController {
       hooks: { subagentModelSelectionCard: this.store },
       toggleEnabled: () => { this.toggleEnabled() },
       toggleSmartRouting: () => { this.toggleSmartRouting() },
-      selectSmartModel: (role, key) => { this.selectSmartModel(role, key) },
+      selectLightweightModel: (key) => { this.selectLightweightModel(key) },
       toggleModel: (key) => { this.toggleModel(key) },
       retryCatalog: () => { void this.loadCatalog() },
       save: () => { void this.save() },
@@ -232,7 +229,9 @@ export class SubagentModelSelectionCardController {
     const smart = this.scope.getSnapshot().value?.smartRouting
     return smart === undefined ? { enabled: false } : {
       enabled: smart.enabled,
-      ...(smart.primaryModel === undefined ? {} : { primaryModel: { ...smart.primaryModel } }),
+      ...(smart.primaryModel === undefined ? {} : {
+        primaryModel: smart.primaryModel === 'session' ? 'session' : { ...smart.primaryModel },
+      }),
       ...(smart.lightweightModel === undefined ? {} : { lightweightModel: { ...smart.lightweightModel } }),
     }
   }
@@ -253,7 +252,7 @@ export class SubagentModelSelectionCardController {
     if (this.draftRoutes === undefined) {
       const snapshot = this.scope.getSnapshot()
       this.draftEnabled = snapshot.value?.enabled ?? false
-      this.draftSmartRouting = this.currentSmartRouting()
+      this.draftSmartRouting = { ...this.currentSmartRouting(), primaryModel: 'session' }
       this.draftRoutes = new Map(
         snapshot.value?.allowedModels.map(route => [subagentModelKey(route), { ...route }]) ?? [],
       )
@@ -277,20 +276,23 @@ export class SubagentModelSelectionCardController {
     if (this.disposed || snapshot.status !== 'ready' || !snapshot.writable || this.saving) return
     this.beginDraft()
     this.draftSmartRouting = { ...this.smartRouting(), enabled: !this.smartRouting().enabled }
+    if (this.draftSmartRouting.enabled) {
+      this.draftEnabled = true
+      if (this.catalogStatus === 'idle') void this.loadCatalog()
+    }
     this.failed = false
     this.publish()
   }
 
-  private selectSmartModel(role: SmartSubagentModelRole, key: string): void {
+  private selectLightweightModel(key: string): void {
     const snapshot = this.scope.getSnapshot()
     if (this.disposed || snapshot.status !== 'ready' || !snapshot.writable || this.saving
       || !this.enabled() || !this.smartRouting().enabled || this.catalogStatus !== 'ready') return
-    const candidate = this.candidates().find(candidate => candidate.key === key && candidate.selected && candidate.available)
+    const candidate = this.candidates().find(candidate => candidate.key === key && candidate.available)
     if (candidate === undefined) return
-    this.beginDraft()
-    this.draftSmartRouting = {
-      ...this.smartRouting(), [role]: { provider: candidate.provider, model: candidate.model },
-    }
+    const route = { provider: candidate.provider, model: candidate.model }
+    this.beginDraft().set(key, route)
+    this.draftSmartRouting = { ...this.smartRouting(), lightweightModel: route }
     this.failed = false
     this.publish()
   }
@@ -335,7 +337,7 @@ export class SubagentModelSelectionCardController {
     const snapshot = this.scope.getSnapshot()
     const desiredEnabled = this.enabled()
     const desired = this.desiredRoutes()
-    const desiredSmart = this.smartRouting()
+    const desiredSmart = { ...this.smartRouting(), primaryModel: 'session' as const }
     const state = this.projection()
     if (this.disposed || snapshot.status !== 'ready' || !snapshot.writable || this.saving
       || !state.dirty || state.invalid) return
@@ -357,11 +359,13 @@ export class SubagentModelSelectionCardController {
         value: desired.map(route => ({ provider: route.provider, model: route.model })),
       },
     ]
-    if (snapshot.value?.smartRouting !== undefined || !sameSmartRouting(this.currentSmartRouting(), desiredSmart)) {
+    const writeSmartRouting = snapshot.value?.smartRouting !== undefined
+      || !sameSmartRouting(this.currentSmartRouting(), desiredSmart)
+    if (writeSmartRouting) {
       ops.push({
         op: 'set', path: ['smartRouting'], value: {
           enabled: desiredSmart.enabled,
-          ...(desiredSmart.primaryModel === undefined ? {} : { primaryModel: { ...desiredSmart.primaryModel } }),
+          primaryModel: 'session',
           ...(desiredSmart.lightweightModel === undefined ? {} : { lightweightModel: { ...desiredSmart.lightweightModel } }),
         },
       })
@@ -370,6 +374,7 @@ export class SubagentModelSelectionCardController {
     if (generation !== this.saveGeneration) return
     const landed = this.currentEnabled() === desiredEnabled && sameRoutes(this.currentRoutes(), desired)
       && sameSmartRouting(this.currentSmartRouting(), desiredSmart)
+      && (!writeSmartRouting || this.currentSmartRouting().primaryModel === 'session')
     this.saving = false
     this.failed = !landed
     if (landed) this.clearDraft()
@@ -421,21 +426,20 @@ export class SubagentModelSelectionCardController {
     const enabled = this.enabled()
     const smartRouting = this.smartRouting()
     const candidates = this.candidates()
-    const invalidRole = (role: SmartSubagentModelRole): boolean => enabled && smartRouting.enabled
+    const lightweightInvalid = enabled && smartRouting.enabled
       && (this.catalogStatus !== 'ready' || !candidates.some(candidate =>
-        candidate.selected && candidate.available && sameModel(candidate, smartRouting[role])))
-    const smartRoutingInvalid = { primaryModel: invalidRole('primaryModel'), lightweightModel: invalidRole('lightweightModel') }
+        candidate.selected && candidate.available && sameModel(candidate, smartRouting.lightweightModel)))
     return {
       available: snapshot.status === 'ready',
       writable: snapshot.writable,
       dirty: this.currentEnabled() !== enabled || !sameRoutes(current, desired)
         || !sameSmartRouting(this.currentSmartRouting(), smartRouting),
-      invalid: (enabled && desired.length === 0) || smartRoutingInvalid.primaryModel || smartRoutingInvalid.lightweightModel,
+      invalid: (enabled && desired.length === 0) || lightweightInvalid,
       saving: this.saving,
       failed: this.failed,
       enabled,
       smartRouting,
-      smartRoutingInvalid,
+      lightweightInvalid,
       candidates,
       catalogStatus: this.catalogStatus,
       catalogPartial: this.catalogPartial,

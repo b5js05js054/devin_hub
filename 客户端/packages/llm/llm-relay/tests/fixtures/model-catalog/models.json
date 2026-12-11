@@ -1,0 +1,15 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "gpt-6.2-astra-fuli",
+      "name": "GPT-6.2 Astra · 福利",
+      "ratio": 4,
+      "free": false,
+      "context_window": 1050000,
+      "max_output": 32768,
+      "supports_thinking": true,
+      "reasoning_efforts": ["low", "high", "xhigh"]
+    }
+  ]
+}

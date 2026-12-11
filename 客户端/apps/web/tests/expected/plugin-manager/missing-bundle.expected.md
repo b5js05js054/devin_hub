@@ -2,10 +2,18 @@
 - button "卸载 @fixture/missing-bundle": 卸载
 - switch "启用 @fixture/missing-bundle" [checked]
 - heading "@fixture/missing-bundle" [level=3]
-- text: 异常 未安装
+- text: 已在配置中启用 异常 未安装
 - paragraph:
   - code: "@fixture/missing-bundle"
-- status: "原因: dsh: cannot resolve profile bundle \"@fixture/missing-bundle\" from the dsh installation or {{home}}/profiles/scaffold; run 'dsh plugin --profile scaffold install' if its dependency is not installed"
+- status: "原因: dsh: cannot resolve profile bundle \"@fixture/missing-bundle\" from the dsh installation or C:\\Users\\Administrator\\AppData\\Local\\Temp\\{{workspace}}\\.dsh-home\\profiles\\scaffold; run 'dsh plugin --profile scaffold install' if its dependency is not installed"
+- heading "启用与运行状态" [level=4]
+- term: 插件文件
+- definition: 未安装
+- term: 配置选择
+- definition: 已在配置中启用
+- term: 组件状态
+- definition: 未报告运行组件
+- paragraph: 插件已启用不代表当前会话一定可用：Agent 预设、权限、模型和外部服务会决定哪些工具能够运行。
 - heading "来源信息" [level=4]
 - term: 代码来源
 - definition: 未安装

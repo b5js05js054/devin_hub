@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** Document extension registration and dispatch through the production Sidebar and Slot renderer. */
 import { byteResult } from './fixtures.client.ts'
+import type { Context } from '@deepseek-ai/cordis'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -33,6 +34,8 @@ afterEach(async () => {
   } finally {
     if (animations === undefined) Reflect.deleteProperty(Element.prototype, 'getAnimations')
     else Object.defineProperty(Element.prototype, 'getAnimations', animations)
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   }
 })
 
@@ -56,7 +59,7 @@ async function boot() {
     ok: true,
     value: { absolutePath: '/host/notes', version: 'v1', bytes: 18, offset: range.offset ?? 1, text: range.offset === 3 ? 'third' : 'first\nsecond', lines: range.offset === 3 ? 1 : 2, eof: range.offset === 3 },
   }))
-  const bytes = vi.fn(async () => byteResult(new TextEncoder().encode('all')))
+  const bytes = vi.fn<Context['remote']['workspaceFiles']['readBytes']>(async () => byteResult(new TextEncoder().encode('all')))
   rt.remote.provideNamespaces({ workspaceFiles: { read, readBytes: bytes } })
   rt.ctx.effect(() => rt.ctx.resources.register({
     protocol: 'file',
@@ -108,6 +111,41 @@ describe('document extension seat', () => {
       expect(h.bytes).not.toHaveBeenCalled()
     },
   )
+
+  it('retires the former tab download and routes the next one to its own file', async () => {
+    const h = await boot()
+    const label = h.rt.ctx.locale.bind('sidebarDocumentPreview')('downloadOriginal')
+    const first = Promise.withResolvers<Awaited<ReturnType<typeof h.bytes>>>()
+    h.bytes.mockReturnValueOnce(first.promise)
+    const revoke = vi.fn()
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: () => 'blob:https://preview.invalid/download', revokeObjectURL: revoke,
+    }))
+    const downloads: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download)
+    })
+    try {
+      act(() => { h.rt.ctx.sidebarRight.openResource(sessionFileAddress('address-session', 'out/原稿 #1.txt')) })
+      fireEvent.click(await screen.findByRole('button', { name: label }))
+      expect(h.bytes).toHaveBeenCalledExactlyOnceWith('address-session', 'out/原稿 #1.txt', {}, expect.any(AbortSignal))
+      const signal = h.bytes.mock.calls[0]![3]
+
+      h.open('next.txt')
+      const next = await screen.findByRole('button', { name: label })
+      expect(signal?.aborted).toBe(true)
+      await act(async () => { first.resolve(byteResult()); await first.promise })
+      expect(downloads).toEqual([])
+      expect(screen.queryByRole('alert')).toBeNull()
+
+      fireEvent.click(next)
+      await waitFor(() => { expect(downloads).toEqual(['next.txt']) })
+      expect(h.bytes).toHaveBeenLastCalledWith(SESSION, 'next.txt', {}, expect.any(AbortSignal))
+      await waitFor(() => { expect(revoke).toHaveBeenCalledOnce() })
+    } finally {
+      first.resolve(byteResult())
+    }
+  })
 
   it('rejects an unscoped absolute address through candidates before mounting a reader', async () => {
     const h = await boot()

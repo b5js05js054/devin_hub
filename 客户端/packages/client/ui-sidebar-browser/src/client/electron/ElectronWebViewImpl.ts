@@ -1,6 +1,7 @@
 /** Electron navigation and guest lifetime, independent from DOM placement. */
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { LocalDebugReply, LocalDebugRequest } from '@deepseek-ai/dsh-browser-use'
+import type { AgentBrowserStatus, LocalDebugReply, LocalDebugRequest } from '@deepseek-ai/dsh-browser-use'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DesktopBrowserBridge, DesktopBrowserLeaseId } from '../../types.ts'
 import type { ElectronWebviewPresentation, WebviewElement } from './ElectronWebviewPresentation.ts'
 import { emptyBrowserFrame, type BrowserFrame, type BrowserFrameState, type BrowserLoadError } from '../browser/BrowserFrame.ts'
@@ -29,6 +30,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
   private firstDocument = true
   private checkpoint: BrowserTarget | undefined
   private disposal: Promise<void> | undefined
+  private statusRevision = 0
   private attachment: AbortController | undefined
   private readonly releases = new Set<Promise<void>>()
 
@@ -37,18 +39,51 @@ export class ElectronWebViewImpl implements BrowserFrame {
    * @param bridge - main-process guest operations.
    * @param workspace - resolves the storage account once for this frame lifetime.
    * @param presentation - tag and Sidebar placement adapter.
+   * @param sessionId - Session owning this tab and every explicit Agent grant.
    */
   constructor(private readonly options: BrowserPageOptions, private readonly bridge: DesktopBrowserBridge,
     private readonly workspace: (signal: AbortSignal) => Promise<string>,
-    private readonly presentation: ElectronWebviewPresentation) {
+    private readonly presentation: ElectronWebviewPresentation, private readonly sessionId: SessionId) {
     this.checkpoint = currentBrowserTarget(options.initial)
-    this.store = createSnapshotStore({ ...emptyBrowserFrame(), debugAvailable: bridge.debug !== undefined })
+    this.store = createSnapshotStore({ ...emptyBrowserFrame(), debugAvailable: bridge.debug !== undefined,
+      agentAvailable: bridge.authorize !== undefined && bridge.stop !== undefined && bridge.runAgent !== undefined && bridge.cancelAgent !== undefined
+        && bridge.agentStatus !== undefined && bridge.onAgentStatus !== undefined, agentReady: false })
   }
 
   /** @returns immutable carrier-neutral navigation state. */
   getSnapshot = (): BrowserFrameState => this.store.getSnapshot()
   /** @param listener - state invalidation. @returns unsubscribe callback. */
   subscribe = (listener: () => void): (() => void) => this.store.subscribe(listener)
+
+  /** @param sessionId - this tab's Session, granted by an explicit gesture. @returns the active grant. */
+  async authorizeAgent(sessionId: SessionId): Promise<AgentBrowserStatus> {
+    const lease = this.lease
+    if (sessionId !== this.sessionId || !this.ready || lease === undefined || this.lifetime.signal.aborted
+      || this.store.getSnapshot().agentAvailable !== true || this.bridge.authorize === undefined) {
+      throw new Error('Agent control is unavailable for this page or Session.')
+    }
+    const statusRevision = this.statusRevision
+    const result = await this.bridge.authorize(lease, sessionId)
+    if (this.lease !== lease || this.lifetime.signal.aborted || result.lease !== lease
+      || result.sessionId !== this.sessionId || result.state !== 'active'
+      || (this.statusRevision !== statusRevision && this.store.getSnapshot().agentState === 'stopped')) {
+      throw new Error('Desktop browser returned an expired or mismatched grant.')
+    }
+    this.setAgentStatus(result)
+    return result
+  }
+
+  /** @returns the stopped binding after Desktop has finished owned commands. */
+  async stopAgent(): Promise<AgentBrowserStatus> {
+    const lease = this.lease
+    if (lease === undefined || this.lifetime.signal.aborted || this.bridge.stop === undefined
+      || this.store.getSnapshot().agentSessionId !== this.sessionId) throw new Error('Agent control is unavailable for this page.')
+    const result = await this.bridge.stop(lease)
+    if (this.lease !== lease || this.lifetime.signal.aborted || result.lease !== lease
+      || result.sessionId !== this.sessionId || result.state !== 'stopped') throw new Error('Desktop browser returned an expired or mismatched stop.')
+    this.setAgentStatus(result)
+    return result
+  }
 
   /** @param request - explicit operation for this physical guest. @returns sanitized evidence for its current document. */
   async debug(request: LocalDebugRequest): Promise<LocalDebugReply> {
@@ -161,6 +196,21 @@ export class ElectronWebViewImpl implements BrowserFrame {
     this.lease = reservation.lease
     this.guestLifetime = new AbortController()
     const signal = AbortSignal.any([attachmentSignal, this.guestLifetime.signal])
+    const statusRevision = this.statusRevision
+    if (this.bridge.onAgentStatus !== undefined) {
+      const lease = reservation.lease
+      const remove = this.bridge.onAgentStatus(lease, status => {
+        if (!signal.aborted && this.lease === lease && status.lease === lease && status.sessionId === this.sessionId) this.setAgentStatus(status)
+      })
+      signal.addEventListener('abort', remove, { once: true })
+    }
+    if (this.bridge.agentStatus !== undefined) {
+      const status = await this.bridge.agentStatus(reservation.lease)
+      if (signal.aborted) return
+      if (status !== undefined && this.statusRevision === statusRevision && this.lease === reservation.lease
+        && status.lease === reservation.lease && status.sessionId === this.sessionId) this.setAgentStatus(status)
+    }
+    if (signal.aborted) return
     const element = this.presentation.createElement(reservation)
     this.element = element
     const unsubscribeOpen = this.bridge.onOpenRequested(reservation.lease, (url) => {
@@ -169,6 +219,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
     signal.addEventListener('abort', unsubscribeOpen, { once: true })
     element.addEventListener('dom-ready', () => {
       this.ready = true
+      this.store.set({ ...this.store.getSnapshot(), agentReady: true })
       this.observe(this.store.getSnapshot().address !== 'requested')
       this.loadPending()
     }, { signal })
@@ -270,10 +321,17 @@ export class ElectronWebViewImpl implements BrowserFrame {
     this.firstDocument = true
     const lease = this.lease
     this.lease = undefined
-    if (lease === undefined) return Promise.resolve()
     const current = this.store.getSnapshot()
-    this.store.set({ ...current, documentRevision: (current.documentRevision ?? 0) + 1 })
+    this.store.set({ ...current, agentReady: false,
+      agentState: current.agentSessionId === undefined ? current.agentState ?? 'unbound' : 'stopped',
+      documentRevision: (current.documentRevision ?? 0) + Number(lease !== undefined) })
+    if (lease === undefined) return Promise.resolve()
     return this.release(lease)
+  }
+
+  private setAgentStatus(status: AgentBrowserStatus): void {
+    this.statusRevision++
+    this.store.set({ ...this.store.getSnapshot(), agentState: status.state, agentSessionId: this.sessionId })
   }
 
   private release(lease: DesktopBrowserLeaseId): Promise<void> {

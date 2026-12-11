@@ -11,6 +11,7 @@ import { MANDATORY_IPC } from '../src/mandatory-update-ipc.ts'
 import { DesktopHostFatalError, DesktopHostUncleanExitError } from '../src/host-process.ts'
 import { en, zh } from '../src/locale.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
+import type { RelayUpdateLookup } from '../src/relay-update.ts'
 import { writeCrashReport } from '../src/crash-report.ts'
 
 type InvokeEvent = { sender?: unknown; senderFrame: { url: string } }
@@ -227,6 +228,8 @@ const harness = await vi.hoisted(async () => {
     set publishUpdate(value: (state: DesktopUpdateState) => DesktopUpdateState) { publishUpdate = value },
     dialog: { showOpenDialog: vi.fn(), showSaveDialog: vi.fn(), showErrorBox: vi.fn(), showMessageBox: vi.fn() },
     openExternal: vi.fn(async () => {}),
+    openPath: vi.fn(async (_file: string) => ''),
+    relayLookup: vi.fn(async (): Promise<RelayUpdateLookup> => ({ ok: true, update: null })),
     protocolHandle: vi.fn<(scheme: string, handler: (request: Request) => Response | Promise<Response>) => void>(),
     applyRelease: vi.fn(() => { preparing.resolve(); return prepared.promise }),
     disableAllPlugins: vi.fn(async () => {
@@ -290,7 +293,7 @@ vi.mock('electron', () => ({
   app: harness.app,
   BrowserWindow: harness.FakeWindow,
   dialog: harness.dialog,
-  shell: { openExternal: harness.openExternal },
+  shell: { openExternal: harness.openExternal, openPath: harness.openPath },
   nativeTheme: harness.nativeTheme,
   net: { fetch: vi.fn() },
   ipcMain: {
@@ -377,6 +380,7 @@ vi.mock('../src/platform-view.ts', async importOriginal => ({
 }))
 vi.mock('../src/welcome-backend.ts', () => ({
   connectDesktopWelcome: async () => ({
+    checkUpdate: harness.relayLookup,
     analyticsEnabled: async () => harness.analyticsEnabled,
     report: harness.analytics,
     readLocalePreference: async () => null,
@@ -1389,6 +1393,78 @@ describe('desktop main startup', () => {
     await Promise.resolve(invoke(DESKTOP_IPC.boot))
     return host
   }
+
+  async function checkRelayPackage(file: string) {
+    const relay = await import('../src/relay-update.ts')
+    vi.spyOn(relay, 'downloadRelayUpdate').mockResolvedValueOnce(file)
+    const launch = vi.spyOn(relay, 'launchWindowsRelayInstaller').mockResolvedValue(undefined)
+    harness.relayLookup.mockResolvedValueOnce({ ok: true, update: {
+      version: '2.0.0', url: 'https://downloads.example.com/update', mandatory: false, sha256: '', note: '',
+    } })
+    harness.powerMonitor.emit('resume')
+    return { launch, openPath: harness.openPath }
+  }
+
+  it.each([true, false])('waits for the Windows relay update quit decision (approved=%s)', async (approved) => {
+    const host = await readyForUpdate('http://127.0.0.1:49232', true)
+    await Promise.resolve(invoke(DESKTOP_IPC.boot))
+    host.inspectQuit.mockResolvedValue({ activeTasks: true, scheduledTasks: false })
+    const answer = Promise.withResolvers<{ response: number }>()
+    harness.dialog.showMessageBox.mockImplementation((options: MessageBoxOptions) =>
+      options.message === en.quitTitle ? answer.promise : Promise.resolve({ response: 0 }))
+    const file = 'D:\\Update Cache\\BaiLan Setup.EXE'
+    const { launch, openPath } = await checkRelayPackage(file)
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(host.inspectQuit).toHaveBeenCalledOnce()
+      expect(openPath).not.toHaveBeenCalled()
+      expect(launch).not.toHaveBeenCalled()
+    } finally {
+      answer.resolve({ response: approved ? 0 : 1 })
+      await vi.advanceTimersByTimeAsync(0)
+      harness.dialog.showMessageBox.mockResolvedValue({ response: 0 })
+    }
+    if (approved) {
+      expect(launch).toHaveBeenCalledExactlyOnceWith(file)
+      expect(host.inspectQuit).toHaveBeenCalledOnce()
+    } else {
+      expect(host.stop).not.toHaveBeenCalled()
+      harness.app.quit()
+    }
+    await host.stopping.promise
+    host.exited.resolve()
+    await harness.quitCompleted.promise
+    expect(launch).toHaveBeenCalledTimes(approved ? 1 : 0)
+  })
+
+  it('reports a Windows relay installer launch failure and keeps the workspace running', async () => {
+    const host = await readyForUpdate('http://127.0.0.1:49232', true)
+    harness.dialog.showMessageBox.mockResolvedValue({ response: 0 })
+    const { launch } = await checkRelayPackage('C:\\Temp\\BaiLan.exe')
+    launch.mockRejectedValueOnce(new Error('installer could not start'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(launch).toHaveBeenCalledOnce()
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'error', detail: 'installer could not start',
+    }))
+    expect(host.stop).not.toHaveBeenCalled()
+    expect(harness.app.quit).not.toHaveBeenCalled()
+  })
+
+  it.each([['darwin', '/tmp/BaiLan.zip'], ['win32', 'C:\\Temp\\BaiLan.msi']] as const)(
+    'opens the associated relay package on %s (%s)', async (platform, file) => {
+      vi.stubGlobal('process', { ...process, platform })
+      const host = await readyForUpdate('http://127.0.0.1:49232', true)
+      harness.dialog.showMessageBox.mockResolvedValue({ response: 0 })
+      const { launch, openPath } = await checkRelayPackage(file)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(openPath).toHaveBeenCalledExactlyOnceWith(file)
+      expect(launch).not.toHaveBeenCalled()
+      await host.stopping.promise
+      host.exited.resolve()
+      await harness.quitCompleted.promise
+    },
+  )
 
   it('hides the workspace before intentional Host shutdown can look like reconnection', async () => {
     const host = await readyWorkspace()

@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSyn
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StringDecoder } from 'node:string_decoder'
+import { createRequire } from 'node:module'
 import { acquirePackageDesktopLock } from './package-desktop-lock.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -13,6 +14,7 @@ const DESKTOP = join(ROOT, 'apps', 'desktop')
 const LOG_FILE = join(DESKTOP, '.desktop-build', 'package-desktop.log')
 /** Local tarball cache that lets unchanged packages skip their pack run. */
 const PACK_CACHE = join(DESKTOP, '.desktop-build', 'pack-cache')
+const PNPM = join(dirname(createRequire(import.meta.url).resolve('pnpm')), 'bin', 'pnpm.mjs')
 
 /** Selectable package targets; `script` is the root package.json entry that runs them. */
 const TARGETS = {
@@ -196,9 +198,8 @@ console.log(`一键打包: ${target.label}`)
 console.log(`日志: ${LOG_FILE}\n`)
 
 const startedAt = Date.now()
-const child = spawn('pnpm', ['run', target.script], {
+const child = spawn(process.execPath, [PNPM, 'run', target.script], {
   cwd: ROOT,
-  shell: true,
   stdio: ['ignore', 'pipe', 'pipe'],
   env: useCache ? { ...process.env, DSH_PACK_CACHE: PACK_CACHE } : process.env,
 })

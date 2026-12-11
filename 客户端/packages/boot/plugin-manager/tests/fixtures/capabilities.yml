@@ -1,0 +1,30 @@
+- name: cordis:llm
+- name: cordis:sessions
+- name: cordis:projections
+- name: cordis:systemPrompt
+- name: cordis:tools
+  config:
+    discovery: true
+- name: cordis:agents
+- name: cordis:agentLoop
+  config:
+    agents: []
+- name: cordis:presets
+  config:
+    default: alpha
+- name: cordis:preset
+  config:
+    id: alpha
+    plugins:
+      - name: cordis:contribute
+        config:
+          names: [alpha, alpha-hidden]
+          deferred: [alpha-later]
+- name: cordis:preset
+  config:
+    id: beta
+    plugins:
+      - name: cordis:contribute
+        config:
+          names: [beta]
+- name: cordis:capabilityManager

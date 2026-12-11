@@ -3,11 +3,12 @@ import { createPortal } from 'react-dom'
 import type { JobsSnapshot, JobView, ObservedJob } from '@deepseek-ai/dsh-api-job-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
-  IconChevronDownOutlineRegular, IconStopFillRegular, MenuSurface, StateDot, TerminalBlock,
-  useAnchoredPosition, useDismissOnOutsidePointer,
+  Button, IconChevronDownOutlineRegular, IconStopFillRegular, MenuSurface, StateDot, TerminalBlock,
+  useAnchoredPosition, useDismissOnOutsidePointer, writeClipboard,
   type StateDotState, type TerminalBlockLabels,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-subagent/types'
 import { NS } from './locales.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import css from './JobListAction.module.css'
@@ -42,7 +43,7 @@ export interface JobListInjected {
 /** Full props for the session-header job-list action. */
 export type JobListActionProps =
   PropsRuntime<'conversation.session.header.actions'>
-  & PropsLocale<typeof NS>
+  & PropsRenderFactories & PropsLocale<typeof NS>
   & InjectFace<JobListInjected>
 
 /** Stable empty list so a session with no jobs keeps one array identity. */
@@ -198,7 +199,7 @@ function useJobClock(ticking: boolean) {
 }
 
 /** Read-only producer kind, owning Session, lifecycle and detail; output and stop controls stay explicit. */
-function JobItem({ job, view, expanded, now, onToggle, allowObserve = true, kill, t }: {
+function JobItem({ job, view, expanded, now, onToggle, allowObserve = true, kill, renderFactorySlot, t }: PropsRenderFactories & {
   job: JobView
   view: ObservedJob | undefined
   expanded: boolean
@@ -216,6 +217,7 @@ function JobItem({ job, view, expanded, now, onToggle, allowObserve = true, kill
   const owner = t('row.owner', { owner: job.owner ?? t('row.unowned') })
   const observable = allowObserve && isObservable(job)
   const labels = useMemo(() => terminalLabels(t), [t])
+  const [outputCopy, setOutputCopy] = useState<{ text: string; ok: boolean } | undefined>(undefined)
   const elapsed = live ? now - job.startedAt : (job.finishedAt ?? job.startedAt) - job.startedAt
   const duration = formatDuration(elapsed, t)
   const durationCell = (
@@ -270,6 +272,7 @@ function JobItem({ job, view, expanded, now, onToggle, allowObserve = true, kill
       : kill.state === 'failed' ? t('kill.failed') : t('kill.stop', { label: job.label })
   return (
     <li className={css.item}>
+      {job.owner !== undefined && renderFactorySlot('delegation.identity', { parentSessionId: job.owner, jobId: job.id })}
       <div className={live ? `${css.rowLine} ${css.rowLineLive}` : css.rowLine}>
         {observable
           ? (
@@ -331,6 +334,20 @@ function JobItem({ job, view, expanded, now, onToggle, allowObserve = true, kill
               maxLines={Number.POSITIVE_INFINITY}
               labels={labels}
             />
+            <div className={css.panelActions}>
+              <Button
+                size="sm"
+                aria-label={t('output.copy')}
+                disabled={view.text.length === 0}
+                onClick={() => {
+                  void writeClipboard(view.text).then((ok) => {
+                    setOutputCopy({ text: view.text, ok })
+                  })
+                }}
+              >
+                {t(outputCopy?.text === view.text ? outputCopy.ok ? 'output.copied' : 'output.copyFailed' : 'output.copy')}
+              </Button>
+            </div>
           </div>
         )
         : null}
@@ -350,7 +367,7 @@ function JobItem({ job, view, expanded, now, onToggle, allowObserve = true, kill
  *   observation, and kill controls, and the namespace translator.
  * @returns the trigger and its popover list, or null when there is nothing to show.
  */
-export function JobListAction({ sessionId, useJobs, watchRows, observe, killJob, t }: JobListActionProps) {
+export function JobListAction({ sessionId, useJobs, watchRows, observe, killJob, renderFactorySlot, t }: JobListActionProps) {
   const liveStatusId = useId()
   const jobs = useJobs(state => state.rows[sessionId]) ?? NO_JOBS
   const observedViews = useJobs(state => state.observed)
@@ -518,6 +535,7 @@ export function JobListAction({ sessionId, useJobs, watchRows, observe, killJob,
           },
         }
         : {}}
+      renderFactorySlot={renderFactorySlot}
       t={t}
     />
   )
@@ -581,10 +599,13 @@ export function JobListAction({ sessionId, useJobs, watchRows, observe, killJob,
   )
 }
 
-type RecoveryJobsProps = PropsRuntime<'activity.recovery.section'> & PropsLocale<typeof NS>
-  & InjectFace<Omit<JobListInjected, 'killJob'>>
+type JobRosterProps = PropsRenderFactories & PropsLocale<typeof NS> & InjectFace<Omit<JobListInjected, 'killJob'>>
+type RecoveryJobsProps = PropsRuntime<'activity.recovery.section'> & JobRosterProps
+type SessionPanelJobsProps = PropsRuntime<'conversation.session.panel.section'> & JobRosterProps
 
-function OwnedJobs({ useJobs, sessionId, watchRows, observe, useRemoteAccess, isCurrentSession, t }: RecoveryJobsProps) {
+function OwnedJobs({ useJobs, sessionId, watchRows, observe, useRemoteAccess, isCurrentSession, renderFactorySlot, t }: SessionPanelJobsProps & {
+  isCurrentSession?: RecoveryJobsProps['isCurrentSession']
+}) {
   const jobs = useJobs(state => state.rows[sessionId]) ?? NO_JOBS
   const rows = useMemo(() => ordered(jobs.filter(row => row.owner === sessionId)), [jobs, sessionId])
   const [now] = useJobClock(rows.some(isLive))
@@ -595,13 +616,16 @@ function OwnedJobs({ useJobs, sessionId, watchRows, observe, useRemoteAccess, is
   const view = useJobs(state => active === undefined ? undefined : state.observed[active])
   useEffect(() => watchRows(sessionId), [watchRows, sessionId])
   useEffect(() => active === undefined ? undefined : observe(sessionId, active), [observe, sessionId, active])
+  const inPanel = isCurrentSession === undefined
   return <>
-    {rows.length === 0 ? <p>{t('recovery.empty')}</p> : <ul>{rows.map(job =>
-      <JobItem key={job.id} job={job} now={now} expanded={active === job.id} view={active === job.id ? view : undefined}
-        allowObserve={canObserve} onToggle={() => {
-          if (isCurrentSession()) setSelected(active === job.id ? undefined : job.id)
-        }} t={t} />)}</ul>}
-    <p>{t('recovery.restart')}</p>
+    {rows.length === 0
+      ? <p className={inPanel ? css.notice : undefined}>{t(inPanel ? 'panel.empty' : 'recovery.empty')}</p>
+      : <ul className={inPanel ? css.panelRows : undefined} aria-label={inPanel ? t('list.aria') : undefined}>{rows.map(job =>
+        <JobItem key={job.id} job={job} now={now} expanded={active === job.id} view={active === job.id ? view : undefined}
+          allowObserve={canObserve} onToggle={() => {
+            if (isCurrentSession?.() !== false) setSelected(active === job.id ? undefined : job.id)
+          }} renderFactorySlot={renderFactorySlot} t={t} />)}</ul>}
+    {!inPanel && <p>{t('recovery.restart')}</p>}
   </>
 }
 
@@ -612,4 +636,15 @@ function OwnedJobs({ useJobs, sessionId, watchRows, observe, useRemoteAccess, is
  */
 export function RecoveryJobs(props: RecoveryJobsProps) {
   return props.useRemoteAccess('job/list') ? <OwnedJobs key={props.sessionId} {...props} /> : <p>{props.t('recovery.denied')}</p>
+}
+
+/**
+ * Display background work owned by the Session bound to the information panel.
+ * @param props - Session roster, permissions and on-demand output observations.
+ * @returns The observed rows, or the unavailable notice for the current peer.
+ */
+export function SessionPanelJobs(props: SessionPanelJobsProps) {
+  return props.useRemoteAccess('job/list')
+    ? <OwnedJobs key={props.sessionId} {...props} />
+    : <p className={css.notice}>{props.t('recovery.denied')}</p>
 }

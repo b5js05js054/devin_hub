@@ -61,15 +61,27 @@ function Start-Setup([string]$Theme, [string]$Path = $installPath) {
 function Click-Control([Diagnostics.Process]$Process, [string]$Text) {
     [InstallerCapture]::Click((Wait-Control $Process $Text))
 }
-function Dismiss([Diagnostics.Process]$Process, [string]$Text) {
-    $control = Wait-Control $Process $Text -Dialog
-    $dialog = [InstallerCapture]::TopLevel($control)
-    [InstallerCapture]::Click([InstallerCapture]::GetDlgItem($dialog, 2))
+function Click-DialogButton([IntPtr]$Dialog, [int]$ButtonId) {
+    [InstallerCapture]::Click([InstallerCapture]::GetDlgItem($Dialog, $ButtonId))
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ([InstallerCapture]::IsWindow($dialog)) {
         if ($timer.Elapsed.TotalSeconds -gt 10) { throw 'Dialog did not close' }
         Start-Sleep -Milliseconds 25
     }
+}
+function Dismiss([Diagnostics.Process]$Process, [string]$Text) {
+    $control = Wait-Control $Process $Text -Dialog
+    Click-DialogButton ([InstallerCapture]::TopLevel($control)) 2
+}
+function Start-TestApp([string]$Path) {
+    $testApp = Start-Process -FilePath $Path -PassThru -WindowStyle Hidden
+    $processes.Add($testApp)
+    [void](Wait-Control $testApp 'Installer test application is running.' -Dialog)
+    return $testApp
+}
+function Close-TestApp([Diagnostics.Process]$App) {
+    Dismiss $App 'Installer test application is running.'
+    if (-not $App.WaitForExit(10000) -or $App.ExitCode -ne 0) { throw 'Test application did not exit normally' }
 }
 function Finish-Setup([Diagnostics.Process]$Process, [bool]$Launch, [string]$Theme, [string]$Bounds) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -126,10 +138,22 @@ function Finish-Setup([Diagnostics.Process]$Process, [bool]$Launch, [string]$The
     }
     if (-not $Process.WaitForExit(10000) -or $Process.ExitCode -ne 0) { throw 'Finish did not exit successfully' }
 }
-function Run-Silent([string]$Arguments, [int]$Code) {
+function Wait-SetupInit([Diagnostics.Process]$Process) {
+    # Measure the app's exit delay after the archive bootstrap has reached .onInit.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $mutex = $null
+    while (-not [Threading.Mutex]::TryOpenExisting($RegistryKey, [ref]$mutex)) {
+        if ($Process.HasExited) { return }
+        if ($timer.Elapsed.TotalSeconds -gt 30) { throw 'Installer did not initialize' }
+        Start-Sleep -Milliseconds 25
+    }
+    $mutex.Dispose()
+}
+function Run-Silent([string]$Arguments, [int]$Code, [int]$Timeout = 60000) {
     $process = Start-Process -FilePath $Installer -ArgumentList $Arguments -PassThru -WindowStyle Hidden
     $processes.Add($process)
-    if (-not $process.WaitForExit(60000)) { throw 'Silent setup did not exit' }
+    Wait-SetupInit $process
+    if (-not $process.WaitForExit($Timeout)) { throw "Silent setup did not exit within $Timeout ms" }
     if ($process.ExitCode -ne $Code) { throw "Silent setup returned $($process.ExitCode), expected $Code" }
 }
 try {
@@ -205,46 +229,110 @@ try {
     $results.Add('registered-directory-and-checked-launch')
     $results.Add('launch-failure-retry-and-prompt-dismissal')
 
-    function Assert-RunningRejected([Diagnostics.Process]$Setup) {
-        [void](Wait-Control $Setup $copy.INSTALLER_RUNNING -Dialog)
-        $visible = [InstallerCapture]::VisibleText($Setup.Id)
-        if ($visible.Contains('HarnessInstallerProgress')) { throw 'Running-app rejection started progress UI' }
-        if (Get-ChildItem -LiteralPath $OutputDirectory -Directory -Filter 'Installed App.new-*') { throw 'Running-app rejection staged payload files' }
-        Dismiss $Setup $copy.INSTALLER_RUNNING
-        if (-not $Setup.WaitForExit(10000) -or $Setup.ExitCode -ne 2 -or $app.HasExited) { throw 'Running application was not preserved' }
+    # Older clients open the installer without arguments and then finish quitting.
+    $process = Start-Process -FilePath $Installer -PassThru
+    $processes.Add($process)
+    Wait-SetupInit $process
+    Start-Sleep -Milliseconds 2500
+    if ([InstallerCapture]::FindButton($process.Id, $copy.INSTALLER_INSTALL) -ne [IntPtr]::Zero) { throw 'Setup reached welcome while the installed application was still running' }
+    Close-TestApp $app
+    if ([InstallerCapture]::FindDialogText($process.Id, $copy.INSTALLER_RUNNING) -ne [IntPtr]::Zero) {
+        throw 'No-argument installer still requires dismissing the running-app prompt after the old application exited'
+    }
+    [void](Wait-Control $process $copy.INSTALLER_INSTALL)
+    $bounds = [InstallerCapture]::Bounds([InstallerCapture]::Find($process.Id))
+    Click-Control $process $copy.INSTALLER_INSTALL
+    Finish-Setup $process $false handoff $bounds
+    $registration = Get-ItemProperty ('HKCU:\Software\' + $RegistryKey)
+    if ($registration.InstallLocation.TrimEnd('\') -ne $installPath -or -not (Test-Path -LiteralPath $appPath) -or (Test-Path -LiteralPath (Join-Path $installPath 'launched.txt'))) {
+        throw 'No-argument installer did not replace the registered installation in place'
+    }
+    $results.Add('no-argument-installer-continues-in-place-after-old-app-exits')
+
+    $app = Start-TestApp $appPath
+    function Wait-RunningPrompt([Diagnostics.Process]$Setup) {
+        $control = Wait-Control $Setup $copy.INSTALLER_RUNNING_RETRY -Dialog
+        $dialog = [InstallerCapture]::TopLevel($control)
+        foreach ($id in @(4, 2)) {  # IDRETRY, IDCANCEL
+            if (-not [InstallerCapture]::IsWindowVisible([InstallerCapture]::GetDlgItem($dialog, $id))) { throw 'Missing Retry or Cancel on the running-app prompt' }
+        }
+        if ($app.HasExited -or -not (Test-Path -LiteralPath (Join-Path $installPath 'launched.txt'))) { throw 'Setup changed the running installation' }
+        if ([InstallerCapture]::VisibleText($Setup.Id).Contains('HarnessInstallerProgress')) { throw 'Running-app prompt started progress UI' }
+        if (Get-ChildItem -LiteralPath $OutputDirectory -Directory -Filter 'Installed App.new-*') { throw 'Running-app prompt staged payload files' }
+        return $dialog
     }
     $process = Start-Process -FilePath $Installer -ArgumentList ('/THEME=dark /D=' + $installPath) -PassThru -WindowStyle Hidden
     $processes.Add($process)
-    Assert-RunningRejected $process
-    $results.Add('running-app-rejected-before-welcome-and-extraction')
-    Run-Silent ('/S /D=' + $installPath) 2
+    $dialog = Wait-RunningPrompt $process
+    if ([InstallerCapture]::FindButton($process.Id, $copy.INSTALLER_INSTALL) -ne [IntPtr]::Zero) { throw 'Running-app prompt exposed the welcome page' }
+    Click-DialogButton $dialog 2
+    if (-not $process.WaitForExit(5000) -or $process.ExitCode -ne 2 -or $app.HasExited) { throw 'Cancel did not exit and preserve the running application' }
+    $results.Add('running-app-cancel-preserves-installation-before-welcome-and-extraction')
+    Run-Silent ('/S /D=' + $installPath) 2 5000
     if ($app.HasExited) { throw 'Silent rejection stopped the running application' }
     if (Get-ChildItem -LiteralPath $OutputDirectory -Directory -Filter 'Installed App.new-*') { throw 'Silent rejection staged payload files' }
     $results.Add('silent-running-app-rejected-before-extraction')
-    Dismiss $app 'Installer test application is running.'
-    if (-not $app.WaitForExit(10000)) { throw 'Test application did not exit' }
+
+    $process = Start-Process -FilePath $Installer -ArgumentList '/S --updated' -PassThru -WindowStyle Hidden
+    $processes.Add($process)
+    Wait-SetupInit $process
+    if ($process.WaitForExit(1500)) { throw 'Silent update exited while the installed application was still quitting' }
+    Close-TestApp $app
+    if (-not $process.WaitForExit(30000) -or $process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $appPath)) { throw 'Silent update did not complete after the installed application exited' }
+    $results.Add('silent-updated-waits-for-running-app-to-exit')
 
     $process = Start-Setup dark
-    $app = Start-Process -FilePath $appPath -PassThru -WindowStyle Hidden
-    $processes.Add($app)
-    [void](Wait-Control $app 'Installer test application is running.' -Dialog)
+    $app = Start-TestApp $appPath
+    $bounds = [InstallerCapture]::Bounds([InstallerCapture]::Find($process.Id))
     Click-Control $process $copy.INSTALLER_INSTALL
-    Assert-RunningRejected $process
-    Dismiss $app 'Installer test application is running.'
-    if (-not $app.WaitForExit(10000)) { throw 'Test application did not exit' }
-    $results.Add('app-started-on-welcome-rejected-before-extraction')
+    $dialog = Wait-RunningPrompt $process
+    Click-DialogButton $dialog 4
+    $dialog = Wait-RunningPrompt $process
+    Close-TestApp $app
+    Click-DialogButton $dialog 4
+    Finish-Setup $process $false retry $bounds
+    $results.Add('app-started-on-welcome-blocks-extraction-until-retry')
+
+    # A direct sender outside the installation isolates the PID check from executable-path checks.
+    $senderInfo = [Diagnostics.ProcessStartInfo]::new()
+    $senderInfo.FileName = (Get-Command node.exe -CommandType Application).Source
+    $senderFixture = Join-Path $PSScriptRoot 'fixtures/windows-installer-update-sender.mjs'
+    $senderInfo.Arguments = '"' + $senderFixture + '" "' + $Installer + '"'
+    $senderInfo.UseShellExecute = $false
+    $senderInfo.CreateNoWindow = $true
+    $senderInfo.RedirectStandardInput = $true
+    $senderInfo.RedirectStandardOutput = $true
+    $marker = Join-Path $installPath 'before-sender-exit.txt'
+    Set-Content -LiteralPath $marker -Value 'previous installation'
+    $sender = [Diagnostics.Process]::Start($senderInfo)
+    $processes.Add($sender)
+    $setupId = $sender.StandardOutput.ReadLineAsync()
+    if (-not $setupId.Wait(15000) -or -not $setupId.Result) { throw 'Sender did not start the update' }
+    $process = [Diagnostics.Process]::GetProcessById([int]$setupId.Result)
+    $processes.Add($process)
+    $control = Wait-Control $process $copy.INSTALLER_RUNNING_RETRY -Dialog
+    $dialog = [InstallerCapture]::TopLevel($control)
+    if ($sender.HasExited -or -not (Test-Path -LiteralPath $marker) -or (Get-ChildItem -LiteralPath $OutputDirectory -Directory -Filter 'Installed App.new-*')) {
+        throw 'Update began replacing the installation while its sender was still running'
+    }
+    $sender.StandardInput.Close()
+    if (-not $sender.WaitForExit(10000) -or $sender.ExitCode -ne 0) { throw 'Sender did not exit normally' }
+    Click-DialogButton $dialog 4
+    [void](Wait-Control $process $copy.INSTALLER_FINISH)
+    $bounds = [InstallerCapture]::Bounds([InstallerCapture]::Find($process.Id))
+    Finish-Setup $process $false sender $bounds
+    if ((Test-Path -LiteralPath $marker) -or -not (Test-Path -LiteralPath $appPath)) { throw 'Update did not replace the registered installation after sender exit' }
+    $results.Add('pid-handoff-waits-for-direct-sender-before-installing')
 
     $otherPath = Join-Path $OutputDirectory 'Other Installation'
     New-Item -ItemType Directory -Path $otherPath | Out-Null
     $otherApp = Join-Path $otherPath ($ProductName + '.exe')
     Copy-Item -LiteralPath $appPath -Destination $otherApp
-    $otherProcess = Start-Process -FilePath $otherApp -PassThru -WindowStyle Hidden
-    $processes.Add($otherProcess)
-    [void](Wait-Control $otherProcess 'Installer test application is running.' -Dialog)
-    Run-Silent '/S --updated' 0
+    $otherProcess = Start-TestApp $otherApp
+    Run-Silent ('/S --updated --wait-for-pid=' + $otherProcess.Id) 0
     if ($otherProcess.HasExited) { throw 'Unrelated installation was stopped' }
-    Dismiss $otherProcess 'Installer test application is running.'
-    if (-not $otherProcess.WaitForExit(10000)) { throw 'Unrelated test application did not exit' }
+    Close-TestApp $otherProcess
+    Run-Silent ('/S --updated --wait-for-pid=' + $otherProcess.Id) 0
     if (-not (Test-Path -LiteralPath $appPath)) { throw 'Silent update moved the registered installation' }
     $registration = Get-ItemProperty ('HKCU:\Software\' + $RegistryKey)
     if ($registration.InstallLocation.TrimEnd('\') -ne $installPath) { throw 'Silent update changed InstallLocation' }
@@ -268,8 +356,8 @@ try {
         $uninstallProcess = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru -WindowStyle Hidden
         if (-not $uninstallProcess.WaitForExit(60000)) { $uninstallProcess.Kill(); $uninstallProcess.WaitForExit(); throw 'Test uninstaller timed out' }
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        while (Test-Path -LiteralPath $appPath) {
-            if ($timer.Elapsed.TotalSeconds -gt 20) { throw 'Test installation was not removed' }
+        while ((Test-Path -LiteralPath $appPath) -or (Test-Path -LiteralPath ('HKCU:\Software\' + $RegistryKey))) {
+            if ($timer.Elapsed.TotalSeconds -gt 20) { throw 'Test installation or registration was not removed' }
             Start-Sleep -Milliseconds 50
         }
         $uninstallProcess.Dispose()

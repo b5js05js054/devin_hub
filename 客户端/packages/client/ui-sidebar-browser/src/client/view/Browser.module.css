@@ -241,6 +241,27 @@
   border-top: 0.5px solid var(--dsw-alias-border-l3);
 }
 
+.agentControl {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+  padding: 4px 10px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.agentStatus {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxxs-11);
+}
+
+.agentStatus p { margin: 0; }
+
 .debug {
   max-height: 52%;
   overflow: auto;

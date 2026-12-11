@@ -81,9 +81,9 @@ kind: "package-reference"
 <a id="smart-model-routing"></a>
 ### 智能模型路由
 
-在**插件 → 子智能体**页面启用自动路由，并在宿主的 `subagent-model-selection-settings.smartRouting` 偏好中选择 `primaryModel` 和 `lightweightModel`。省略 `smartRouting` 或设置 `smartRouting.enabled: false` 时保持关闭。原有 `enabled` 设置也必须为 true，两个角色都必须指定 `allowedModels` 中的精确路由；智能路由不会增加模型访问权限。禁用后保留已配置的角色。
+在**插件 → 子智能体**页面启用自动路由，只需选择**轻量模型**。设置卡会在同一次暂存保存中开启模型授权，并将该精确路由加入 `allowedModels`。主力模型跟随当前主 Session，无需单独选择。部署设置使用 `subagent-model-selection-settings.smartRouting`，其中 `primaryModel: session`，`lightweightModel` 为已授权路由；省略主力值或保留旧配置路由时，新根同样解析为 `session`。省略 `smartRouting` 或设置 `smartRouting.enabled: false` 时关闭自动路由。外层 `enabled` 仍是总开关；关闭时保留轻量选择和手工授权。
 
-全新根 Session 在首次模型请求前将启用的角色映射与路由授权一同记录。本地后代继承该策略。恢复的日志若没有映射，则保持原有模式；后续设置编辑不会改变已捕获的策略。修改设置后需开启新的根 Session 才会使用。
+全新根 Session 在首次模型请求前记录轻量路由和主力继承规则。本地后代继承该规则，而不是直接父级的模型。每次新委派在解析选项时只采样一次可信在线根的当前模型；之后切换模型只影响后续启动。继承的主力路由无需额外允许列表项。已有子级及其冷恢复保持已记录路由。历史策略若包含精确主力路由，则继续使用该静态选择；没有智能路由的日志保持原有模式。设置编辑仍需开启新的根 Session 才会生效。
 
 对于全新本地子级，父 agent 先拆分独立工作，再同时提供 `task_kind` 和 `task_complexity`。宿主将实现、执行、规划以及所有复杂任务分配给主力模型。简单或标准难度的判断、选择与抽取使用轻量模型。未分类任务使用主力模型，并按复杂任务选择推理强度。[子系统参考](../../../docs/subsystems/subagent.zh.md#task-classification-and-model-policy)定义任务取值及模型自有的强度映射。
 

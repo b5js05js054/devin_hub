@@ -46,11 +46,13 @@ import type {
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import type { SessionSearchResultItem } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionReadingSnapshot, SessionSearchResultItem } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { RemoteHostFacts } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionActivity, WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { SessionSearchRequest, SessionSearchMatchRequest, SessionUsageRequest, SessionUsageValue } from '@deepseek-ai/dsh-api-session-controller/types'
+import type {
+  SessionReadingRequest, SessionSearchRequest, SessionSearchMatchRequest, SessionUsageRequest, SessionUsageValue,
+} from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { WorkspaceShortcutState } from '../shortcuts.ts'
 import type { StartSessionOptions } from '../navigation.ts'
@@ -302,12 +304,19 @@ export type SessionRowActionProps<Injected extends object = object> =
   & PropsLocale<'workspace'>
   & InjectFace<Injected>
 
+/** Shared reading action and its framework-bound state for one Session menu entry. */
+export interface MarkReadingInjected {
+  readonly hooks: { readonly reading: HostObservable<SessionReadingSnapshot>; readonly archived: HostObservable<ReadonlySet<SessionId>> }
+  readonly markReading: (request: SessionReadingRequest) => void
+}
+
 /** One transient Workspace notice rendered by the overlay toast entry. */
 export type RowToast =
   | { kind: 'archived'; sessionId: SessionId }
   | { kind: 'stoppedAndArchived'; sessionId: SessionId }
   | { kind: 'sessionIdCopied' }
   | { kind: 'sessionIdCopyFailed' }
+  | { kind: 'markReadingFailed' }
   | { kind: 'pinFailed' }
   | { kind: 'unpinFailed' }
   | { kind: 'archivedNotOpenable' }

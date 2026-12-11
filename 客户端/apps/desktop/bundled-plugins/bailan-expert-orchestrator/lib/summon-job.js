@@ -50,7 +50,7 @@ export function createSummonDispatcher(ctx) {
     if (activeIds.size) return waitForExpertEvent(ctx, jobs, agent, activeIds, signal)
   })
 
-  return (exec, label, run, { background } = {}) => {
+  return async (exec, label, run, { background, admissions = 0 } = {}) => {
     const useBackground = background === undefined ? exec?.parent !== undefined : background === true
     if (!useBackground) return run(exec).catch(error => {
       if (error?.summonReceipt !== undefined) throw new Error(error.summonReceipt, { cause: error })
@@ -62,10 +62,19 @@ export function createSummonDispatcher(ctx) {
     const jobs = ctx.get('jobs')
     if (!jobs) throw new Error('后台专家需要宿主启用 jobs 和 tool-jobs')
     const turn = agent.status === 'running' ? turns.get(agent) : undefined
+    let remaining = admissions
+    let admitted
+    let admissionFailure
+    const admission = new Promise(resolve => { admitted = resolve })
+    if (remaining === 0) admitted()
+    const identityAdmission = error => {
+      if (error?.code === 'expert-identity/binding-failed' || error?.code === 'expert-identity/unavailable') admissionFailure ??= error
+      if (remaining > 0 && --remaining === 0) admitted()
+    }
     const jobId = jobs.start({
       kind: 'expert', label, owner: agent.id,
       toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
-      run() {
+      run(job) {
         const controller = new AbortController()
         const signal = turn ? AbortSignal.any([turn.signal, controller.signal]) : controller.signal
         const cancelled = (result, detail) => ({
@@ -75,20 +84,28 @@ export function createSummonDispatcher(ctx) {
         })
         return {
           cancel: reason => controller.abort(reason),
-          done: run({ agent, signal, parent: exec.parent, callId: exec.callId, rootCallId: exec.rootCallId }).then(
+          done: run({ agent, signal, parent: exec.parent, callId: exec.callId, rootCallId: exec.rootCallId, jobId: job?.id, identityAdmission }).then(
             value => {
+              admitted()
               const result = JSON.stringify(value)
               return signal.aborted ? cancelled(result) : { status: 'completed', result }
             },
-            error => signal.aborted ? cancelled(error?.summonReceipt, String(error?.message ?? error)) : {
-              status: 'failed', detail: String(error?.message ?? error),
-              ...(error?.summonReceipt === undefined ? {} : { result: error.summonReceipt }),
+            error => {
+              identityAdmission(error)
+              admitted()
+              return signal.aborted ? cancelled(error?.summonReceipt, String(error?.message ?? error)) : {
+                status: 'failed', detail: String(error?.message ?? error),
+                ...(error?.summonReceipt === undefined ? {} : { result: error.summonReceipt }),
+              }
             },
           ),
         }
       },
     })
     turn?.jobIds.add(jobId)
+    // Background execution remains independent after every child has committed its binding or failed admission.
+    await admission
+    if (admissionFailure) throw new Error(`${admissionFailure.message} (jobId=${jobId})`, { cause: admissionFailure })
     return { kind: 'background', jobId }
   }
 }

@@ -6,9 +6,9 @@ import css from './ConversationRoot.module.css'
 const CONTENT_SLOTS = { widthControls: ConversationWidthControls }
 
 /**
- * Render the existing main Conversation frame around the extracted content.
- * @param props - the original `main.conversation` Slot props.
- * @returns the unchanged root, Header, content, and width-control subtree.
+ * Render the main Conversation frame and its optional information panel.
+ * @param props - the `main.conversation` Slot props.
+ * @returns the shared header and responsive Conversation body.
  */
 export function ConversationMainPanel(props: ConversationSlotProps) {
   const { sessionId, useSession, useSessions, useConversation, renderSlot, renderFactorySlot } = props
@@ -45,13 +45,18 @@ export function ConversationMainPanel(props: ConversationSlotProps) {
   return (
     <div className={css.root} data-phase={phase}>
       {renderSlot('conversation.header', {})}
-      {renderFactorySlot('conversation.content', {
-        variant: 'main',
-        phase,
-        hero,
-      }, {
-        slots: CONTENT_SLOTS,
-      })}
+      <div className={css.mainBody}>
+        {renderFactorySlot('conversation.content', {
+          variant: 'main',
+          phase,
+          hero,
+        }, {
+          slots: CONTENT_SLOTS,
+        })}
+        {sessionId === undefined ? null : (
+          <div className={css.sessionPanel}>{renderSlot('conversation.session.panel', {})}</div>
+        )}
+      </div>
     </div>
   )
 }

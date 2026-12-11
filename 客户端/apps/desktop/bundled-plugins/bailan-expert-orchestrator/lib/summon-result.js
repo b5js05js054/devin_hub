@@ -100,11 +100,12 @@ export async function prepareSummonResult(value, options = {}) {
         owner: options.owner, source: options.source, suggestedName: 'summon-result-chunks.jsonl',
         content: chunks.join('\n') + '\n',
       })
-    } catch (error) {
-      throw new Error(`专家完整结果的逐行回读副本保存失败：${error?.message ?? error}`)
+    } catch (_copyError) {
+      // The original JSON is durable even when its line-readable copy is unavailable.
+      return fitSpillSummary(value, maxBytes, ref)
     }
     if (!readable || typeof readable.locator !== 'string' || typeof readable.retrievalHint !== 'string') {
-      throw new Error('专家结果的逐行回读副本缺少有效引用')
+      return fitSpillSummary(value, maxBytes, ref)
     }
     ref = { ...ref, readable, retrievalHint: `${ref.retrievalHint} Long JSON lines may be truncated by read. Read all lines of ${JSON.stringify(readable.locator)} using offset/limit; JSON.parse each line, join the strings without separators, then JSON.parse the joined text to recover the complete result.` }
   }

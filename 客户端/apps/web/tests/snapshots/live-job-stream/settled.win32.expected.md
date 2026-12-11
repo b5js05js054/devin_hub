@@ -1,0 +1,10 @@
+- list "Background jobs":
+  - listitem:
+    - button "Finished 1" [expanded]
+    - button "Clear"
+  - listitem:
+    - 'button "Hide live output of Write-Output ''streamed-marker-line''; for ($i = 0; $i -lt 3000; $i++) { if (Test-Path ''.live-job-stream.release'') { break }; Start-Sleep -Milliseconds 200 }" [expanded]': "pwsh Write-Output 'streamed-marker-line'; for ($i = 0; $i -lt 3000; $i++) { if (Test-Path '.live-job-stream.release') { break }; Start-Sleep -Milliseconds 200 } cancelled killed before exit; web e2e cancellation {{duration}}"
+    - text: "Owner session: live-job-stream-web-e2e $ Write-Output 'streamed-marker-line'; for ($i = 0; $i -lt 3000; $i++) { if (Test-Path '.live-job-stream.release') { break }; Start-Sleep -Milliseconds 200 }"
+    - button "Copy task label"
+    - text: streamed-marker-line
+    - button "Copy current retained output"

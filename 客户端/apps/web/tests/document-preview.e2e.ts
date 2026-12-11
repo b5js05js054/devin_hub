@@ -171,6 +171,49 @@ async function expectExcelLayout(excel: Locator): Promise<void> {
   }))).toBe(true)
 }
 
+it.skipIf(MODE === 'record')('drags an authorized preview image into the active conversation as its original bytes', async () => {
+  const scaffold = await launchWebScaffold({ replayFixture: FIXTURE, compareReplaySession: false })
+  try {
+    const browser = await chromium.launch()
+    try {
+      const page = await newEnglishPage(browser)
+      const tripwire = watchConsole(page)
+      await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await connectFreshWorkspace(page, scaffold.workspaceCwd)
+      const composer = page.locator('[data-composer-input]').first()
+      const settled = scaffold.whenTurnSettled()
+      await composer.fill(PROMPT)
+      await composer.press('Enter')
+      const sessionId = await settled
+      const cwd = scaffold.ctx.agents.get(sessionId)?.session.header.cwd
+      if (cwd === undefined) throw new Error('preview Session has no workspace directory')
+      const name = 'original preview.png'
+      await writeFile(join(cwd, name), TINY_PNG)
+      const column = page.locator('[data-rightbar-col]')
+      await page.locator('[data-sidebar-right-expand]').click()
+      await column.locator('[data-sidebar-right-guide-entry="files"]').click()
+      await column.locator('[data-files-state="tree"]').waitFor()
+      await column.locator('[data-files-entry="file"]').getByRole('button', { name, exact: true }).click()
+      const preview = column.getByRole('img', { name: 'Image preview: ' + name, exact: true })
+      await preview.waitFor()
+      await preview.dragTo(composer)
+      const attachment = page.locator('[data-composer-card]').getByRole('img', { name, exact: true })
+      await attachment.waitFor()
+      const bytes = await attachment.evaluate(async (element: HTMLImageElement) => {
+        const response = await fetch(element.currentSrc)
+        return [...new Uint8Array(await response.arrayBuffer())]
+      })
+      expect(Buffer.from(bytes)).toEqual(TINY_PNG)
+      expect(await composer.innerText()).toBe('')
+      expect(tripwire.pageErrors).toEqual([])
+    } finally {
+      await browser.close()
+    }
+  } finally {
+    await scaffold.close()
+  }
+})
+
 it.skipIf(MODE === 'record').each(['en-US', 'zh-CN'])('fills the spreadsheet pane with read-only controls in %s', async (locale) => {
   const scaffold = await launchWebScaffold({ replayFixture: FIXTURE, paceMs: 5, compareReplaySession: false })
   let browser: Browser | undefined
@@ -1082,7 +1125,7 @@ else process.exit(1);
       width: (node as HTMLImageElement).naturalWidth,
       height: (node as HTMLImageElement).naturalHeight,
       draggable: (node as HTMLImageElement).draggable,
-    }))).toEqual({ width: 1, height: 1, draggable: false })
+    }))).toEqual({ width: 1, height: 1, draggable: true })
     const centering = await tinyImage.evaluate((node) => {
       const image = node.getBoundingClientRect()
       const scroller = node.closest('[data-textpreview-body]')?.getBoundingClientRect()

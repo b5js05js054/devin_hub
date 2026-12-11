@@ -72,18 +72,24 @@ export const retryDefinition: ConversationNodeDefinition<RetryState> = {
     }
   },
   buildViewNode: (context) => {
-    if (context.state === undefined || context.state.attempts.length === 0) return null
-    const location = context.start?.location ?? context.matches[0]?.location ?? { kind: 'unresolved' as const }
-    const stateAttempts = context.state.attempts
-    const attempts = stateAttempts.map((attempt, index) =>
-      index === stateAttempts.length - 1
-        && attempt.retryState === 'scheduled'
-        && isClosed(location)
-        ? { ...attempt, retryState: 'cancelled' as const }
-        : attempt)
-    const current = attempts.at(-1)
-    if (current === undefined) return null
-    const data: RetryChatData = { attempts, current }
+    const stateAttempts = context.state?.attempts ?? []
+    const latest = stateAttempts.at(-1)
+    if (latest === undefined) return null
+    // A retry chain may span turns. Its last schedule or start locates the latest attempt.
+    const location = context.matches.at(-1)?.location
+    const closed = location !== undefined && isClosed(location)
+    const cancelled = latest.retryState === 'scheduled' && closed
+    const current = cancelled ? { ...latest, retryState: 'cancelled' as const } : latest
+    const attempts = cancelled ? [...stateAttempts.slice(0, -1), current] : stateAttempts
+    const started = current.retryState === 'started'
+    const data: RetryChatData = {
+      attempts,
+      current,
+      inFlight: started && location?.kind === 'step' && !closed,
+      failed: started && location?.kind === 'step'
+        && location.turn.end?.data.reason.kind === 'error'
+        && location.turn.steps.at(-1)?.step === current.step,
+    }
     return chatNode(context, 'model-retry', attempts[0]?.seq ?? current.seq, data, { groupTree: 'process' })
   },
 }

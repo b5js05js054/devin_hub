@@ -50,7 +50,7 @@ export type {
   SubmissionHandle,
 } from './contract/session.ts'
 export type {
-  ISessions, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
+  ISessions, SessionReading, SessionReadingSnapshot, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
 } from './contract/sessions.ts'
 export { MutableSessionEventSource } from './contract/events.ts'
 export type {
@@ -127,9 +127,14 @@ export function apply(ctx: Context): void {
 
   const control = createSessionControlStream(remotes, {
     accept: (frame) => { sessions.handleControlFrame(frame) },
-    failed: (error) => { console.error('[session-controller] control stream failed:', error) },
+    carrierFailed: () => { sessions.resetReading('pending') },
+    failed: (error) => {
+      sessions.resetReading('unavailable')
+      console.error('[session-controller] control stream failed:', error)
+    },
   })
   const connected = (): void => {
+    sessions.resetReading('pending')
     if (connection.generation.getSnapshot() === undefined) return
     // A ready control baseline may arrive before Cordis delivers connection/reset.
     sessions.handleConnected()

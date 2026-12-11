@@ -46,7 +46,7 @@ function renderSubagent(
     ...settled,
     enabled: false,
     smartRouting: { enabled: false },
-    smartRoutingInvalid: { primaryModel: false, lightweightModel: false },
+    lightweightInvalid: false,
     candidates: [],
     catalogStatus: 'idle',
     catalogPartial: false,
@@ -58,7 +58,7 @@ function renderSubagent(
     resetLimit: vi.fn(),
     toggleEnabled: vi.fn(),
     toggleSmartRouting: vi.fn(),
-    selectSmartModel: vi.fn(),
+    selectLightweightModel: vi.fn(),
     toggleModel: vi.fn(),
     retryCatalog: vi.fn(),
     save: vi.fn(),
@@ -80,65 +80,82 @@ function renderSubagentModelSelection(state: Partial<SubagentModelSelectionCardS
 }
 
 describe('Subagent model selection fields', () => {
-  it('shows an independent smart switch with role choices only when smart routing is on', () => {
-    const { actions, models } = renderSubagent({}, {
-      enabled: true, catalogStatus: 'ready',
+  it('follows the main session read-only and offers unapproved lightweight candidates directly', () => {
+    const { actions } = renderSubagent({}, { enabled: true, catalogStatus: 'ready', smartRouting: { enabled: true },
       candidates: [
-        { key: 'alpha\0deep', provider: 'alpha', model: 'deep', providerName: 'Alpha', modelName: 'Deep', available: true, selected: true },
-        { key: 'alpha\0fast', provider: 'alpha', model: 'fast', providerName: 'Alpha', modelName: 'Fast', available: true, selected: true },
-        { key: 'alpha\0other', provider: 'alpha', model: 'other', providerName: 'Alpha', modelName: 'Other', available: true, selected: false },
+        { key: 'alpha\0fast', provider: 'alpha', model: 'fast', providerName: 'Alpha', modelName: 'Fast', available: true, selected: false },
         { key: 'legacy\0old', provider: 'legacy', model: 'old', providerName: 'Legacy', modelName: 'Old', available: false, selected: true },
       ],
     })
-    const smart = screen.getByRole('switch', { name: 'Choose Subagent models automatically' })
+
+    expect(screen.queryByRole('button', { name: en.subagentSmartRoutingPrimary })).toBeNull()
+    expect(screen.getByText('Follow the current main session model')).toBeTruthy()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByRole('switch', { name: en.subagentModelSelectionToggle })).toBeNull()
+    const advanced = screen.getByRole('button', { name: 'Advanced: manual model selection' })
+    expect(advanced.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: en.subagentSmartRoutingLightweight }))
+    expect(screen.queryByRole('menuitem', { name: /Old/ })).toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: /Fast/ }))
+    expect(actions.selectLightweightModel).toHaveBeenCalledWith('alpha\0fast')
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.keyDown(advanced, { key: 'Enter' })
+    expect(advanced.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('checkbox', { name: /Fast/ })).toBeTruthy()
+    fireEvent.keyDown(advanced, { key: ' ' })
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(actions.toggleModel).not.toHaveBeenCalled()
+  })
+
+  it('shows the lightweight picker only in smart mode and supports keyboard dismissal', () => {
+    const { actions, models } = renderSubagent({}, { enabled: true, catalogStatus: 'ready',
+      candidates: [
+        { key: 'alpha\0fast', provider: 'alpha', model: 'fast', providerName: 'Alpha', modelName: 'Fast', available: true, selected: false },
+      ],
+    })
+    const smart = screen.getByRole('switch', { name: en.subagentSmartRoutingToggle })
     expect(smart.getAttribute('aria-checked')).toBe('false')
-    expect(screen.queryByRole('button', { name: 'Primary model' })).toBeNull()
+    expect(screen.queryByRole('button', { name: en.subagentSmartRoutingLightweight })).toBeNull()
     fireEvent.click(smart)
     expect(actions.toggleSmartRouting).toHaveBeenCalledOnce()
     act(() => { models.set({ ...models.getSnapshot(), smartRouting: { enabled: true } }) })
-    expect(screen.getByRole('button', { name: 'Primary model' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Lightweight model' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Primary model' }))
-    expect(screen.queryByRole('menuitem', { name: /Other/ })).toBeNull()
-    expect(screen.getByRole('menuitem', { name: /Old/ })).toHaveProperty('disabled', true)
-    fireEvent.click(screen.getByRole('menuitem', { name: /Deep/ }))
-    expect(actions.selectSmartModel).toHaveBeenCalledWith('primaryModel', 'alpha\0deep')
-    expect(screen.queryByRole('menu')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Lightweight model' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /Fast/ }))
-    expect(actions.selectSmartModel).toHaveBeenCalledWith('lightweightModel', 'alpha\0fast')
-    fireEvent.click(screen.getByRole('button', { name: 'Primary model' }))
+    const lightweight = screen.getByRole('button', { name: en.subagentSmartRoutingLightweight })
+    expect(screen.getByText(en.subagentSmartRoutingEffort)).toBeTruthy()
+    fireEvent.click(lightweight)
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
-  it('preserves inactive smart choices and links role errors while disabling writes', () => {
+  it('explains paused smart routing and links lightweight errors while disabling writes', () => {
     const { models } = renderSubagent({}, {
       enabled: false, catalogStatus: 'ready', smartRouting: { enabled: true,
         primaryModel: { provider: 'alpha', model: 'deep' }, lightweightModel: { provider: 'alpha', model: 'fast' } },
     })
-    expect(screen.getByText(en.subagentSmartRoutingInactive)).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe(en.subagentSmartRoutingInactive)
     expect(screen.getByRole('switch', { name: en.subagentSmartRoutingToggle })).toHaveProperty('disabled', false)
-    expect(screen.getByRole('button', { name: en.subagentSmartRoutingPrimary })).toHaveProperty('disabled', true)
-    expect(screen.getByText(/alpha · deep/)).toBeTruthy()
-    act(() => { models.set({ ...models.getSnapshot(), enabled: true, dirty: true, invalid: true,
-      smartRoutingInvalid: { primaryModel: true, lightweightModel: true } }) })
+    const lightweight = screen.getByRole('button', { name: en.subagentSmartRoutingLightweight })
+    expect(lightweight).toHaveProperty('disabled', true)
+    expect(screen.queryByText(/alpha · deep/)).toBeNull()
+    expect(screen.getByText(/alpha · fast/)).toBeTruthy()
+    act(() => { models.set({ ...models.getSnapshot(), enabled: true, dirty: true, invalid: true, lightweightInvalid: true }) })
     expect(screen.queryByText(en.subagentSmartRoutingInactive)).toBeNull()
-    const primary = screen.getByRole('button', { name: en.subagentSmartRoutingPrimary })
-    expect(primary.getAttribute('aria-invalid')).toBe('true')
-    expect(document.getElementById(primary.getAttribute('aria-describedby')!)?.textContent).toBe(en.subagentSmartRoutingRequired)
+    expect(lightweight.getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(lightweight.getAttribute('aria-describedby')!)?.textContent).toBe(en.subagentSmartRoutingUnavailable)
     expect(screen.getByRole('button', { name: en.save })).toHaveProperty('disabled', true)
+    act(() => { models.set({ ...models.getSnapshot(), smartRouting: { enabled: true } }) })
+    expect(document.getElementById(lightweight.getAttribute('aria-describedby')!)?.textContent).toBe(en.subagentSmartRoutingRequired)
     act(() => { models.set({ ...models.getSnapshot(), writable: false }) })
     expect(screen.getByRole('switch', { name: en.subagentSmartRoutingToggle })).toHaveProperty('disabled', true)
-    expect(primary).toHaveProperty('disabled', true)
+    expect(lightweight).toHaveProperty('disabled', true)
     act(() => { models.set({ ...models.getSnapshot(), writable: true, saving: true }) })
     expect(screen.getByRole('switch', { name: en.subagentSmartRoutingToggle })).toHaveProperty('disabled', true)
-    expect(primary).toHaveProperty('disabled', true)
+    expect(lightweight).toHaveProperty('disabled', true)
   })
 
   it('renders the default-off preference in its staged plugin card', () => {
     const actions = renderSubagentModelSelection()
 
+    fireEvent.click(screen.getByRole('button', { name: en.subagentModelSelectionAdvanced }))
     const control = screen.getByRole('switch', { name: en.subagentModelSelectionToggle })
     expect(control.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(control)
@@ -172,6 +189,7 @@ describe('Subagent model selection fields', () => {
       catalogStatus: 'ready',
     })
 
+    fireEvent.click(screen.getByRole('button', { name: en.subagentModelSelectionAdvanced }))
     expect(screen.getByRole('switch', { name: en.subagentModelSelectionToggle }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByText('Alpha API', { exact: true })).toBeTruthy()
     fireEvent.click(screen.getByRole('checkbox', { name: /Fast/ }))
@@ -205,6 +223,7 @@ describe('Subagent model selection fields', () => {
         selected: true,
       }],
     })
+    fireEvent.click(screen.getByRole('button', { name: en.subagentModelSelectionAdvanced }))
     expect(screen.getByText(en.subagentModelSelectionPartial)).toBeTruthy()
     expect(screen.getByText(en.subagentModelSelectionUnavailable)).toBeTruthy()
     expect(screen.getByText(en.subagentModelSelectionUnavailableGroup)).toBeTruthy()
@@ -231,6 +250,7 @@ describe('Subagent model selection fields', () => {
 
     cleanup()
     const actions = renderSubagentModelSelection({ writable: false })
+    fireEvent.click(screen.getByRole('button', { name: en.subagentModelSelectionAdvanced }))
     const control = screen.getByRole('switch', { name: en.subagentModelSelectionToggle }) as HTMLButtonElement
     expect(control.disabled).toBe(true)
     fireEvent.click(control)
@@ -315,6 +335,7 @@ describe('SubagentCard', () => {
 
   it('locks both sections while either is saving and stays open after both settle', () => {
     const { limits, models } = renderSubagent({ dirty: true }, { dirty: true })
+    fireEvent.click(screen.getByRole('button', { name: en.subagentModelSelectionAdvanced }))
     act(() => {
       limits.set({ ...limits.getSnapshot(), saving: true })
       models.set({ ...models.getSnapshot(), saving: true })
@@ -331,6 +352,7 @@ describe('SubagentCard', () => {
 
   it('keeps a rejected section open after the other section saves', () => {
     const { limits, models } = renderSubagent({ dirty: true }, { dirty: true })
+    fireEvent.click(screen.getByRole('button', { name: en.subagentModelSelectionAdvanced }))
     act(() => {
       limits.set({ ...limits.getSnapshot(), saving: true })
       models.set({ ...models.getSnapshot(), saving: true })
@@ -346,6 +368,7 @@ describe('SubagentCard', () => {
 
   it('renders model-only deployments without limit controls', () => {
     renderSubagent({ available: false })
+    fireEvent.click(screen.getByRole('button', { name: en.subagentModelSelectionAdvanced }))
     expect(screen.getByRole('switch', { name: en.subagentModelSelectionToggle })).toBeTruthy()
     expect(screen.queryByLabelText(en.subagentMaxDepth)).toBeNull()
   })

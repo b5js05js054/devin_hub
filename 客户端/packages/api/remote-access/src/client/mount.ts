@@ -29,12 +29,12 @@ export interface ClientRemoteAccess {
    * Whether the current Peer may call `action` on one resource.
    * True for the owner; false without a baseline and after a non-owner
    * stream fails; otherwise whether the resource's grant lists the action.
-   * @param kind - resource kind declared in `TypertResourceMap`.
-   * @param id - resource identity.
+   * @param kind - resource kind declared in `TypertResourceMap`, or `global`.
+   * @param id - resource identity, empty for `global`.
    * @param action - endpoint action the caller would invoke.
    * @returns identity-stable boolean source for this `(kind, id, action)`.
    */
-  source(kind: TypertResourceKind, id: string, action: string): HostObservable<boolean>
+  source(kind: TypertResourceKind | 'global', id: string, action: string): HostObservable<boolean>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -63,8 +63,8 @@ class ClientRemoteAccessService extends Service implements ClientRemoteAccess {
     super(ctx, 'remoteAccess')
   }
 
-  source(kind: TypertResourceKind, id: string, action: string): HostObservable<boolean> {
-    return this.state.resource(kind, id, action)
+  source(kind: TypertResourceKind | 'global', id: string, action: string): HostObservable<boolean> {
+    return kind === 'global' ? this.state.global(action) : this.state.resource(kind, id, action)
   }
 }
 

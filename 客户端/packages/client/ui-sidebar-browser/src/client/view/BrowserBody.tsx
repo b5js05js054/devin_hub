@@ -76,6 +76,12 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const sandboxed = frame.sandboxEnabled
   const failure = state?.addressFailure
   const error = frame.error
+  const agentPending = state?.agentPending
+  const stopping = agentPending === 'stop' || (agentPending === undefined && frame.agentState === 'active')
+  const requestAgent = (): void => {
+    const operation = stopping ? props.stopAgent(tab.id) : props.authorizeAgent(tab.id, props.sessionId)
+    void operation.catch((_error: unknown) => { /* The controller publishes the localized recovery state. */ })
+  }
   const submit = (event: FormEvent): void => { event.preventDefault(); loadUrl(tab.id, draft) }
 
   return (
@@ -111,6 +117,17 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
         ><SandboxPolicyIcon sandboxed={sandboxed} /></button>}
         <Button size="sm" variant="toolbar" aria-expanded={showDebug} onClick={() => { setShowDebug(value => !value) }}>{t('debug.toolbar')}</Button>
       </form>
+      <div className={css.agentControl}>
+        <div className={css.agentStatus} aria-live="polite" aria-atomic="true">
+          <p>{t(`agent.${frame.agentState ?? 'unbound'}`)}</p>
+          {frame.agentSessionId !== undefined && <p>{t('agent.session', { id: frame.agentSessionId })}</p>}
+        </div>
+        {frame.agentAvailable === true && <Button size="sm" variant="toolbar" disabled={agentPending !== undefined || frame.agentReady !== true}
+          aria-busy={agentPending !== undefined} onClick={requestAgent}>
+          {t(agentPending === 'authorize' ? 'agent.authorizing' : agentPending === 'stop' ? 'agent.stopping' : stopping ? 'agent.stop' : 'agent.allow')}
+        </Button>}
+      </div>
+      {state?.agentFailure !== undefined && <div className={css.failure} role="alert">{t(`agent.failed.${state.agentFailure}`)}</div>}
       {showDebug && tab.visible && <LocalDebugPanel key={`${state?.addressRevision ?? 0}:${frame.documentRevision ?? 0}`} t={t} tabId={tab.id} debug={props.debug}
         url={frame.address === 'observed' ? frame.target?.url : undefined} supported={frame.debugAvailable === true} />}
       {sandboxed === false && <div className={css.sandboxWarning} role="status">{t('sandbox.warning')}</div>}

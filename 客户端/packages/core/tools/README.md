@@ -29,6 +29,8 @@ Each `run_code` program captures the Session's current working directory when it
 
 Mount `dsh-tools` wherever agents call tools: it provides `ctx.tools`, the registry every tool plugin registers into and the loop dispatches through. Registering a tool is enough to make it visible — the registry feeds its schemas into the system-prompt assembly automatically.
 
+`availability(scope)` reads one authoritative scoped resolver view for inspection: visible names, admitted deferred candidates, filtered inherited names, native direct calls, PTC SDK calls, and PTC runtime readiness. Deferred names are discoverable only while their discovery executor is admitted; an explicit discovery denial appears among restricted names. Missing or unsupported PTC runtimes expose no runnable direct or nested calls. These are point-in-time admission facts, not a guarantee that permissions or tool-specific checks will accept execution.
+
 ### Register a tool
 
 `defineTool` builds a typed tool definition: a model-facing name, description, and parameter schema, a canonical output declaration, and an `execute` body that returns only the declared JSON value. Model arguments are validated before execution; invalid input becomes a normal error result.

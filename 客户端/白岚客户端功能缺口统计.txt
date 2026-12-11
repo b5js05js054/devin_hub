@@ -1,0 +1,116 @@
+白岚客户端功能缺口统计
+2026-12-09　｜　审查目录：E:\devin_hub\客户端
+
+一、统计结果
+
+主 Agent、目标与子代理                5 项（01—05）
+白岚专家编排                          4 项（06—09）
+浏览器、电脑操作、MCP、终端与搜索      6 项（10—15）
+工作流、调度、编辑器、预览、更新与商城  6 项（16—21）
+合计                                 21 项
+
+统计口径：收录本轮静态审查核实的全部 21 个用户场景。每个编号计一项；同一场景涉及多个文件或提供方时只计一次。清单同时包含异常路径和已明确的能力限制。依据为本地源码、桌面预设、项目文档和已有测试的断言。本次未运行客户端或测试，也未验证线上服务。下列路径均相对于审查目录，末尾数字为行号。
+
+优先处理建议：21 商城成功交易可能显示失败；02 子代理已接受的任务停在队列；09 已保存的专家成果拿不到引用；20 中继更新漏报同版本号的正式版。
+
+二、主 Agent、目标与子代理（5 项）
+
+01　主 Agent 关停时，最终轮次状态可能未保存
+    仍有活跃 Agent 时关闭根上下文，最后的 turn/end 事件可能只留在内存。重新打开会话时，日志可能无法反映该轮已经结束。
+    依据：packages/core/agent-loop/src/index.ts:569
+          packages/core/agent-loop/README.zh.md:218
+
+02　子代理中断后，已接受的后续任务可能持续等待
+    已有测试记录了一个具体状态：子代理变为空闲，队列里仍有两条已接受的消息。直到再发一条消息唤醒它，先前的任务才按顺序执行。
+    依据：packages/subagent/subagent/tests/continuation.spec.ts:3846
+
+03　子代理无法用原生消息向离线父代理汇报
+    原生 send_message 要求直接父代理在线。父代理退出或被替换后，子代理发来的汇报会被拒绝，无法等父代理恢复再投递。白岚专家消息总线有独立的投递机制。
+    依据：packages/subagent/subagent/tests/continuation.spec.ts:2844
+
+04　外部 Codex 和 Claude Code 子代理无法续接同一任务
+    白岚专家预设将这两种提供方配置成一次性委派。需要按上一轮结果继续修改时，必须重新派单并补充上下文。预设内的原生 spawn 和 fork 支持续接。
+    依据：apps/desktop/bundled-plugins/bailan-expert-orchestrator/agent.cordis.yml:190
+          packages/subagent/subagent/README.zh.md:246
+
+05　长目标的持久化检查失败后，需要手动恢复
+    目标轮次保存进度的检查点失败后，系统停止安排下一轮，需要用户恢复目标。此处影响的是进度保存失败之后的续跑；模型请求另有重试机制。
+    依据：packages/goal/goal-round-driver/tests/goal-round-driver.spec.ts:581
+
+三、白岚专家编排（4 项）
+
+06　空闲续领只认领任务，未自动派工
+    开启空闲续领后，系统可以把待办认领到编排者名下。认领操作本身不会召唤执行专家，因此任务板显示“已认领”时，任务仍可能等待派工。
+    依据：apps/desktop/bundled-plugins/bailan-expert-orchestrator/lib/tools.js:887
+
+07　专家工具预算只覆盖 7 种任务板操作
+    开关默认关闭。即使开启，模型调用、Shell 和文件工具也不计入这项预算，无法用它限制单个专家的总调用次数或费用。
+    依据：apps/desktop/bundled-plugins/bailan-expert-orchestrator/lib/budget.js:12
+          apps/desktop/bundled-plugins/bailan-expert-orchestrator/skills/expert-orchestration/tools/taskboard.py:210
+
+08　设置页导入专家与直接读取专家文件的格式不一致
+    项目可以直接读取 .claude/agents 中带 tools 字段的专家定义，用它限制工具范围。同一份文件从设置页导入时，会因为包含 tools 而被整份拒绝。
+    依据：apps/desktop/bundled-plugins/bailan-expert-orchestrator/lib/import/project.js:37
+          apps/desktop/bundled-plugins/bailan-expert-orchestrator/README.zh.md
+
+09　专家长结果已存原文，副本写入失败仍可能阻断交付
+    结果超过内联上限且包含超过 2,000 字符的长行时，系统会先保存原文，再保存分块副本。如果第二次写入失败，调用直接报错，调用方拿不到已保存原文的引用。
+    依据：apps/desktop/bundled-plugins/bailan-expert-orchestrator/lib/summon-result.js:104
+
+    角色清点：11 位内置专家均有角色定义，5 位另有独立方法文件，另外 6 位使用角色说明。该差异未计入缺口。
+
+四、浏览器、电脑操作、MCP、终端与搜索（6 项）
+
+10　Windows 特定浏览器后端的直接下载和等待下载失败
+    项目记录显示，Windows 上的 agent-browser 0.43.0 在其测试过的浏览器中执行 download 和 wait --download 都报告下载取消。可改为点击页面下载链接。本项限定在上述后端与版本。
+    依据：packages/browser-use/tool-browser/README.zh.md:254
+
+11　Windows 电脑操作的 Gecko/BiDi 后端不支持网页文件选择器
+    该后端明确拒绝文件选择器操作。上传流程如果依赖这一步，Agent 无法通过这条路径完成选取本地文件的动作。
+    依据：apps/desktop/bundled-plugins/dsh-computer-use-win/mcp/browser-bidi-dom.mjs:74
+
+12　要求任务式执行的 MCP 工具可发现但不可调用
+    当 MCP 服务声明某工具必须以任务方式执行时，客户端能够发现工具，桥接器却会在调用时直接报错。用户能在工具列表看到它，但无法用它完成任务。
+    依据：packages/mcp/mcp-client/src/tools.ts:286
+
+13　MCP 音频结果不能直接传给模型处理
+    工具返回音频时，程序调用方可以取得原始结果，模型只收到“不支持音频”的说明。依赖模型听取这段返回音频的后续步骤无法直接进行。
+    依据：packages/mcp/mcp-client/src/tools.ts:503
+
+14　Agent 终端不支持全屏交互程序
+    terminal-bash 向 Agent 返回按行整理的输出，无法可靠操控 Vim 等使用全屏备用缓冲区的程序。本项针对 Agent 的终端工具。
+    依据：packages/terminal/terminal-bash/README.zh.md:169
+
+15　文件搜索结果不能按偏移翻页
+    glob 和 grep 返回大量匹配时，无法直接继续读取下一页。大结果依赖溢出存储，超出保留上限后需要缩小查询范围并重新搜索。
+    依据：packages/fs/tool-fs-search/README.zh.md:212
+          packages/fs/tool-fs-search/src/search-core.ts:152
+
+五、工作流、调度、编辑器、预览、更新与商城（6 项）
+
+16　工作流支持后台运行，但重启后不能断点续跑
+    工具可以把工作流注册为后台任务。脚本、中间值和子任务进度没有用于恢复执行的检查点，Host 重启后无法从上次运行的步骤接着执行。
+    依据：packages/workflow/tool-workflow/src/index.ts:249
+          packages/workflow/workflow/README.zh.md:127
+
+17　定时任务离线时不运行，重复任务只补最近一次
+    Host 关闭期间不会执行任务。重新启动后，每条重复任务只补最近一次错过的触发，例如离线三天的日报无法自动补齐三份。异常崩溃后也存在重复投递的可能。
+    依据：packages/schedule/tool-schedule/src/index.ts:187
+
+18　编辑器未保存的草稿无法跨刷新恢复
+    编辑器能恢复标签路径和部分视图状态，未保存的正文只存在于会话内存。刷新页面或释放会话存储后，再次打开读取的是磁盘版本。
+    依据：packages/client/ui-editor/src/client/store.ts:54
+          packages/client/ui-editor/README.zh.md:58
+
+19　Excel 预览缺少公式重算及部分可视元素
+    预览显示工作簿已保存的公式结果。没有缓存结果的公式格可能显示为空；图表、图片、形状和条件格式也无法完整呈现，可能影响对交付表格的判断。
+    依据：packages/client/ui-sidebar-documentpreview/src/client/excel/xlsx.ts:148
+          packages/client/ui-sidebar-documentpreview/src/client/excel/model.ts:15
+
+20　中继更新可能漏报从候选版到正式版的升级
+    比较函数忽略已安装版本的预发布后缀。例如本机为 0.2.2-rc.7、中继发布 0.2.2 时，两者被判为相同，用户收不到这次正式版提示。本项限定在中继更新通道。
+    依据：apps/desktop/src/relay-update.ts:59
+
+21　商城购买成功后，刷新失败可能显示为购买失败
+    购买请求与随后的商品、订单刷新共用同一个异常处理分支。购买已经成功但刷新抛出异常时，页面会用通用错误覆盖成功提示。用户可能据此重复操作；重复扣款与否取决于后端，本次未验证。
+    依据：packages/client/ui-relay-account/src/client/RelayAccountSection.tsx:209

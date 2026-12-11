@@ -306,7 +306,7 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
                             onClick={() => {
                               void applyAction(
                                 row.id,
-                                { kind: 'steer' },
+                                { kind: 'steer', interrupt: true },
                                 t('queue.steerFailed'),
                               )
                             }}
