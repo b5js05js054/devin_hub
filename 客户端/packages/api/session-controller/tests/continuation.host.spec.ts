@@ -9,7 +9,7 @@ import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-j
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import type { SessionRequestId } from '../src/types.ts'
 import { createSessionTestRemote } from './test-remote.ts'
@@ -53,6 +53,31 @@ it('accepts simultaneous ordinary sends with one request ID only once', async ()
   expect(await Promise.all([remote.prompt(request), remote.prompt(request)])).toEqual([expected, expected])
   await agent.whenIdle()
   expect(adapter.requests).toHaveLength(1)
+})
+
+it.each([
+  { queued: ['B', 'C'], selected: 0, expected: ['B', 'C'] },
+  { queued: ['B', 'C', 'D'], selected: 1, expected: ['C', 'B', 'D'] },
+])('runs the interrupted queue selection first, preserving the rest ($selected)', async ({ queued, selected, expected }) => {
+  const { remote, agent, adapter } = await setup(['hang', ...queued.map(() => textResponse('done'))])
+  const prompt = (text: string) => remote.prompt({
+    sessionId: agent.id, requestId: requestId(text), mode: 'queue', content: [{ type: 'text', text }],
+  })
+  expect(await prompt('A')).toMatchObject({ ok: true })
+  await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+  for (const text of queued) expect(await prompt(text)).toMatchObject({ ok: true })
+  const row = agent.inbox.nextTurn[selected]
+  if (row === undefined) throw new Error('missing queue selection')
+  expect(await remote.updateQueue({
+    sessionId: agent.id, itemId: row.id, action: { kind: 'steer', interrupt: true },
+  })).toMatchObject({ ok: true })
+  await agent.whenIdle()
+  const events = agent.session.snapshotEvents()
+  expect(events.flatMap(event => event.type === 'user/message' && event.data.source.kind === 'user'
+    ? [event.data.content] : [])).toEqual(['A', ...expected].map(text => [{ type: 'text', text }]))
+  expect(events.flatMap(event => event.type === 'turn/end' ? [event.data.reason.kind] : []))
+    .toEqual(['aborted', ...expected.map(() => 'completed')])
+  expect(agent.inbox.hasPending).toBe(false)
 })
 
 it('resumes the selected failed turn with empty input and keeps its original context', async () => {

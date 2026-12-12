@@ -9,6 +9,8 @@ export interface ProcessActivitySummary {
   readonly runningDetail: string
   /** Present only while the selected live activity has not reached tool/call. */
   readonly preparing?: true
+  /** Tool result failures, excluding withdrawn calls; absent on clean groups. */
+  readonly failureCount?: number
 }
 
 /** Presentation facts for one group between independent replies or input. */

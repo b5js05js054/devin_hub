@@ -2,6 +2,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type DOMAttributes, type KeyboardEvent, type RefObject } from 'react'
 import { scrollMetrics, useScrollFollow } from './use-scroll-follow.ts'
 
+type InitialPosition = 'top' | 'bottom' | 'failure'
+
 interface ScrollEdges { readonly canScrollUp: boolean; readonly canScrollDown: boolean }
 const AT_REST: ScrollEdges = { canScrollUp: false, canScrollDown: false }
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
@@ -21,12 +23,12 @@ export function useProcessScroll(
 ): {
   edges: ScrollEdges
   events: Pick<DOMAttributes<HTMLDivElement>, 'onScroll' | 'onWheel' | 'onTouchStart' | 'onPointerDown' | 'onKeyDown'>
-  initialize: (position: 'top' | 'bottom') => void
+  initialize: (position: InitialPosition) => void
 } {
   const follow = useScrollFollow(false, 1)
-  const initialPosition = useRef<'top' | 'bottom' | null>(null)
+  const initialPosition = useRef<InitialPosition | null>(null)
   const [edges, setEdges] = useState<ScrollEdges>(AT_REST)
-  const initialize = useCallback((position: 'top' | 'bottom') => { initialPosition.current = position }, [])
+  const initialize = useCallback((position: InitialPosition) => { initialPosition.current = position }, [])
   const sync = useCallback((cause: 'resize' | 'scroll' | 'scrollend') => {
     const body = bodyRef.current
     let next = AT_REST
@@ -34,8 +36,11 @@ export function useProcessScroll(
       let metrics = scrollMetrics(body)
       const initial = cause === 'resize' ? initialPosition.current : null
       if (initial !== null) {
-        metrics = follow.jump(body, metrics, initial === 'bottom' ? metrics.floor : 0)
-        if (initial === 'top') follow.setFollowing(false)
+        const failed = initial === 'failure' ? body.querySelector<HTMLElement>('[data-chat-tool-failed]') : null
+        // Position inside this scroller only. Keep the row clear of the 24px top fade.
+        const top = failed === null ? 0 : failed.getBoundingClientRect().top - body.getBoundingClientRect().top + metrics.top - 24
+        metrics = follow.jump(body, metrics, initial === 'bottom' ? metrics.floor : Math.max(0, top))
+        if (initial !== 'bottom') follow.setFollowing(false)
         initialPosition.current = null
       } else {
         const wasAnimating = follow.animating

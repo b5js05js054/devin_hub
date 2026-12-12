@@ -1,5 +1,5 @@
 /** Root/subcall Tool composition with one keyed atomic dispatch path. */
-import { memo, useMemo, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ToolCallBlock } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ToolCallOwnerProps, ToolCallPhaseProps, ToolTreeProps } from '../contract/slots.ts'
 import { toolRowModel } from './models/tool-call-model.ts'
@@ -14,6 +14,19 @@ function toolCallPhase(block: ToolCallBlock): ToolCallPhaseProps {
 /** Resolve a Tool call's wire name from its current stage. */
 function callName(call: ToolCallPhaseProps): string {
   return call.phase === 'result' ? call.block.call?.name ?? '' : call.block.name
+}
+
+/** Only a live row owns a clock. A phase change remounts it, so time spent
+ * assembling arguments is never attributed to execution. */
+function CallElapsed({ started, label }: { started: number; label: string }) {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const origin = Math.min(Date.now(), started)
+    const timer = setInterval(() => { setSeconds(Math.floor((Date.now() - origin) / 1000)) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [started])
+  if (seconds < 2) return null
+  return <span className={css.elapsed} data-tool-elapsed="" role="timer">{label} · {seconds}s</span>
 }
 
 /** One atomic call dispatched through the Tool-owned keyed slot. */
@@ -37,22 +50,29 @@ const ToolCall = memo(function ToolCall({
     useDisclosure,
     inspect: inspectCall === undefined ? undefined : () => { inspectCall(callId) },
   }), [callId, toolName, call, openFile, cwd, home, loadImage, inspectCall, useDisclosure])
-  const autoReviewDenied = useMemo(
-    () => call.phase === 'result' && toolRowModel(toolName, call.block).autoReviewDenial !== null,
-    [toolName, call],
-  )
+  const result = useMemo(() => {
+    if (call.phase !== 'result') return null
+    const { state, autoReviewDenial } = toolRowModel(toolName, call.block)
+    return { state, denied: autoReviewDenial !== null }
+  }, [toolName, call])
   return (
     <div
       className={css.callRow}
       data-chat-anchor-key={`call:${callId}`}
       data-chat-call-id={callId}
+      data-chat-tool-failed={result?.state === 'error' || undefined}
+      data-chat-tool-settled={result?.state}
     >
-      {autoReviewDenied
+      {result?.denied
         ? <GenericToolCard {...owner} t={t} />
         : renderSlot('tool.call.toolview', owner, {
           entryKey: toolName,
           fallback: <GenericToolCard {...owner} t={t} />,
         })}
+      {call.phase !== 'result' && (
+        <CallElapsed key={callId + ':' + call.phase} started={call.block.time}
+          label={call.phase === 'preparing' ? t('row.preparing') : t('row.running')} />
+      )}
       {children}
     </div>
   )

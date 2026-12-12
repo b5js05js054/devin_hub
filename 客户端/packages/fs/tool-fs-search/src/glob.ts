@@ -14,7 +14,7 @@ import { sep } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, SearchResultView, ToolResult } from '@deepseek-ai/dsh-tools'
 import type { SpillRef } from '@deepseek-ai/dsh-spill'
-import { SEARCH_VCS_EXCLUDES, runRipgrep, searchScopeArgs, toWorkdirRelative, trySaveFormattedResult } from './search-core.ts'
+import { SEARCH_VCS_EXCLUDES, runRipgrep, searchCoverage, searchScopeArgs, toWorkdirRelative, trySaveFormattedResult, withSearchWarning } from './search-core.ts'
 import { globSearchMeta, searchViewFromMeta } from './presentation.ts'
 import { acceptedDirectCallValue } from './direct-call.ts'
 
@@ -308,10 +308,13 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
         properties: {
           root: { type: 'string', required: true },
           paths: { type: 'array', required: true, items: { type: 'string' } },
+          incomplete: { type: 'boolean', description: 'Some paths could not be read. Results may be incomplete.' },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: renderGlobPaths(value.paths, caps, value.root) }],
+      render: (_args, value) => [{ type: 'text', text: withSearchWarning(renderGlobPaths(value.paths, caps, value.root), value.incomplete) }],
       presentationMeta: (_args, value) => {
+        // Search cards cannot show the warning. Fall back to the text instead.
+        if (value.incomplete) return null
         const page = globCardPage(value.paths, caps, value.root)
         return globSearchMeta({ items: page.items, truncated: page.truncated, seen: value.paths.length }, caps.maxMetaBytes)
       },
@@ -323,12 +326,12 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
       if (run.noMatches) return { root, paths: [] }
 
       const all: string[] = []
-      for (const line of run.stdout.split('\n')) {
+      for (const line of run.stdout.split(/\r?\n/u)) {
         if (line.length === 0) continue
         const displayPath = toWorkdirRelative(line, run.workdir)
         all.push(displayPath)
       }
-      return { root, paths: all }
+      return { root, paths: all, ...searchCoverage(run, all.length) }
     },
     presentCall: presentGlobCall,
     presentResult: presentGlobResult,
@@ -337,14 +340,14 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
-    const value = acceptedDirectCallValue(ctx, tool, exec, result, decision) as { root: string; paths: string[] } | undefined
+    const value = acceptedDirectCallValue(ctx, tool, exec, result, decision) as { root: string; paths: string[]; incomplete?: boolean } | undefined
     if (value === undefined) return decision
     const paths = value.paths
     if (paths.length <= caps.maxResults) return decision
-    const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', paths.join('\n'))
+    const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', withSearchWarning(paths.join('\n'), value.incomplete))
     return {
       kind: 'accept',
-      content: [{ type: 'text', text: renderGlobPaths(paths, caps, value.root, spillRef) }],
+      content: [{ type: 'text', text: withSearchWarning(renderGlobPaths(paths, caps, value.root, spillRef), value.incomplete) }],
       ...decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {},
     }
   })

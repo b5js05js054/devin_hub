@@ -124,6 +124,11 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
       <TextShimmer active={!data.closed}>
         <TextShimmer className={css.label}>{title}</TextShimmer>
       </TextShimmer>
+      {data.summary.failureCount !== undefined && (
+        <span className={css.failures} data-process-failures={data.summary.failureCount}>
+          {t('message.stepProcess.failures', { n: data.summary.failureCount })}
+        </span>
+      )}
     </button>
   )
 })
@@ -133,6 +138,7 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({ groupKey, useChatGrou
   const members = useChatGroup(groupKey, group => group?.members)
   const turn = useChatGroup(groupKey, group => group?.data.turn)
   const closed = useChatGroup(groupKey, group => group?.data.closed)
+  const hasFailure = useChatGroup(groupKey, group => group?.data.summary.failureCount !== undefined)
   const foldCompleted = props.usePresentation(policy => policy.foldCompletedTurns)
   const { expanded: open, setExpanded: setOpen } = useDisclosure()
   const firstKey = members?.[0]?.key ?? ''
@@ -173,9 +179,9 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({ groupKey, useChatGrou
   const bodyId = useId()
   const { edges, events, initialize } = useProcessScroll(bodyRef, contentRef, open, grouped)
   const toggle = useCallback(() => {
-    if (!open) initialize(closed === false ? 'bottom' : 'top')
+    if (!open) initialize(hasFailure ? 'failure' : closed === false ? 'bottom' : 'top')
     setOpen(!open)
-  }, [closed, initialize, open, setOpen])
+  }, [closed, hasFailure, initialize, open, setOpen])
   if (members === undefined) return null
   // The height cap applies only to a group the reader opened; a body that is closing keeps its flat
   // height so the transition starts from what is on screen instead of snapping to the cap first.

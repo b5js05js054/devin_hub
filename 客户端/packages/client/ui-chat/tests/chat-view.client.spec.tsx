@@ -1179,6 +1179,25 @@ describe('ChatView', () => {
     const found = [...observers].find(observer => observer.targets.has(body))!
     act(() => { found.callback([], found) })
     expect(top).toBe(300)
+
+    // A settled failure stays visible in the header. Opening it positions only
+    // the capped body and preserves the first failure below the upper fade.
+    fireEvent.click(header)
+    act(() => {
+      groups.prepareAndInstall({ groups: { kind: 'apply', removes: [], upserts: [{
+        ...group, data: { ...group.data, closed: true, summary: { ...group.data.summary, failureCount: 2 } },
+      }] } }, key => snapshot.nodes.get(key))
+      groups.publish()
+    })
+    const badge = header.querySelector<HTMLElement>('[data-process-failures]')!
+    expect(badge.textContent).toBe(h.props.t('message.stepProcess.failures', { n: 2 }))
+    const failed = body.firstElementChild as HTMLElement
+    failed.setAttribute('data-chat-tool-failed', 'true')
+    vi.spyOn(failed, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 520 - top, 300, 24))
+    fireEvent.click(badge)
+    const jumping = [...observers].find(observer => observer.targets.has(body))!
+    act(() => { jumping.callback([], jumping) })
+    expect(top).toBe(496)
   })
 
   it('does not recalculate settled group titles when work-details mode changes', () => {

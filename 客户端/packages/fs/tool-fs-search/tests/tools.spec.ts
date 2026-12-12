@@ -613,6 +613,56 @@ describe('exit semantics and failure classification', () => {
     expect(result.error).toMatchObject({ info: { code: 'SEARCH_INVALID_PATTERN' } })
   })
 
+  it('keeps real grep hits on a partial traversal and warns in both the preview and spill', async () => {
+    const { ctx, subprocess, spill } = await setup({ config: { grepMaxMatches: 1 }, spill: true })
+    const stdout = [matchLine('ok.ts', 1, 'hit'), matchLine('ok.ts', 2, 'hit again'), ''].join('\n')
+    subprocess.handler = () => runResult(stdout, {
+      exitCode: 2,
+      stderr: { text: 'rg: secret-name: 拒绝访问。 (os error 5)\r\nrg: other: Permission denied (os error 13)\r\n' },
+    })
+    const result = await call(ctx, 'grep', { pattern: 'hit' }, { agent: agent('/w') })
+    expect(result).toMatchObject({ isError: false, value: { incomplete: true, matches: [{ lineNumber: 1 }, { lineNumber: 2 }] } })
+    expect(text(result)).toContain('Incomplete search')
+    expect(text(result)).toContain('Line 1: hit')
+    expect(text(result)).not.toContain('secret-name')
+    expect(spill?.saves[0]?.content).toContain('Incomplete search')
+    expect(spill?.saves[0]?.content).toContain('Line 2: hit again')
+    expect(presentGrepResult({ pattern: 'hit' }, result)).toBeUndefined()
+  })
+
+  it('keeps glob paths on a partial traversal without hiding the warning behind a card', async () => {
+    const { ctx, subprocess, spill } = await setup({ config: { globMaxResults: 1 }, spill: true })
+    subprocess.handler = () => runResult('one.ts\r\ntwo.ts\r\n', {
+      exitCode: 2, stderr: { text: 'rg: hidden: IO error for operation on hidden: Permission denied (os error 13)' },
+    })
+    const result = await call(ctx, 'glob', { pattern: '*.ts' }, { agent: agent('/w') })
+    expect(result).toMatchObject({ isError: false, value: { incomplete: true, paths: ['one.ts', 'two.ts'] } })
+    expect(text(result)).toContain('Incomplete search')
+    expect(text(result)).toContain('one.ts')
+    expect(spill?.saves[0]?.content).toContain('Incomplete search')
+    expect(spill?.saves[0]?.content).toContain('two.ts')
+    expect(presentGlobResult({ pattern: '*.ts' }, result)).toBeUndefined()
+  })
+
+  it.each([
+    { stdout: '{"type":"summary","data":{}}\n' },
+    { stdout: 'bad-json\n' },
+    { diagnostic: 'rg: fatal failure' },
+    { diagnostic: 'rg: x: Permission denied (os error 13)\nrg: fatal failure' },
+    { lossy: true },
+    { exitCode: 3 },
+    { diagnostic: 'rg: regex parse error: bad regex', code: 'SEARCH_INVALID_PATTERN' },
+    { truncated: true, code: 'SEARCH_RAW_OUTPUT_OVERFLOW' },
+  ])('does not mask non-recoverable failures ($#)', async ({ stdout, diagnostic, lossy, exitCode, code, truncated }) => {
+    const { ctx, subprocess } = await setup()
+    subprocess.handler = () => runResult(stdout ?? matchLine('ok.ts', 1, 'hit'), {
+      exitCode: exitCode ?? 2, stdout: { lossy: truncated ?? false },
+      stderr: { text: diagnostic ?? 'rg: blocked: Permission denied (os error 13)', lossy: lossy ?? false },
+    })
+    const result = await call(ctx, 'grep', { pattern: 'hit' })
+    expect(result.error).toMatchObject({ info: { code: code ?? 'SEARCH_FAILED' } })
+  })
+
   it('other nonzero exits are SEARCH_FAILED carrying the stderr excerpt', async () => {
     const { ctx, subprocess } = await setup()
     subprocess.handler = () => runResult('', { exitCode: 2, stderr: { text: 'rg: missing.dir: IO error: no such file or directory' } })
@@ -973,8 +1023,9 @@ describe('grep results', () => {
 
   it('returns only unique paths in files output mode', async () => {
     const { ctx, subprocess } = await setup()
-    subprocess.handler = () => runResult([matchLine('a.ts', 1, 'one'), matchLine('a.ts', 2, 'two'), matchLine('b.ts', 3, 'three'), ''].join('\n'))
-    const result = await call(ctx, 'grep', { pattern: 'e', outputMode: 'files' })
+    subprocess.handler = () => runResult('a.ts\0a.ts\0b.ts\0')
+    const result = await call(ctx, 'grep', { pattern: 'e', outputMode: 'files', contextLines: 2 })
+    expect(subprocess.spawns[0]?.argv).toEqual([rgPath, '--no-config', '--files-with-matches', '--null', '--regexp=e', ...SEARCH_SCOPE])
     if (result.isError) throw new Error('expected grep success')
     expect(result.value).toEqual({ files: ['a.ts', 'b.ts'] })
     expect(text(result)).toBe('Found 2 files with matches\n\na.ts\nb.ts')
@@ -984,12 +1035,40 @@ describe('grep results', () => {
 
   it('returns per-file match counts in count output mode', async () => {
     const { ctx, subprocess } = await setup()
-    subprocess.handler = () => runResult([matchLine('a.ts', 1, 'one'), matchLine('a.ts', 2, 'two'), matchLine('b.ts', 3, 'three'), ''].join('\n'))
+    subprocess.handler = () => runResult('a.ts\x002\r\nb.ts\x001\n')
     const result = await call(ctx, 'grep', { pattern: 'e', outputMode: 'count' })
+    expect(subprocess.spawns[0]?.argv).toEqual([rgPath, '--no-config', '--count', '--with-filename', '--null', '--regexp=e', ...SEARCH_SCOPE])
     if (result.isError) throw new Error('expected grep success')
     expect(result.value).toEqual({ counts: [{ path: 'a.ts', count: 2 }, { path: 'b.ts', count: 1 }] })
     expect(text(result)).toBe('Found 3 matches in 2 files\n\na.ts: 2\nb.ts: 1')
     expect(text(result)).not.toContain('one')
+  })
+
+  it('preserves JSON record counts for multiline expressions', async () => {
+    const { ctx, subprocess } = await setup()
+    subprocess.handler = () => runResult(matchLine('a.ts', 1, 'one\ntwo'))
+    const result = await call(ctx, 'grep', { pattern: 'one.*two', outputMode: 'count', multiline: true })
+    expect(subprocess.spawns[0]?.argv).toContain('--json')
+    expect(result).toMatchObject({ isError: false, value: { counts: [{ path: 'a.ts', count: 1 }] } })
+  })
+
+  it.each(['files', 'count'] as const)('retains compact %s hits with path delimiters on partial traversal', async outputMode => {
+    const { ctx, subprocess } = await setup()
+    const path = 'x:y\nfile.ts'
+    subprocess.handler = () => runResult(path + (outputMode === 'files' ? '\0' : '\x003\n'), {
+      exitCode: 2, stderr: { text: 'rg: skip: Permission denied (os error 13)' },
+    })
+    const result = await call(ctx, 'grep', { pattern: 'x', outputMode })
+    const projection = outputMode === 'files' ? { files: [path] } : { counts: [{ path, count: 3 }] }
+    expect(result).toMatchObject({ isError: false, value: { incomplete: true, ...projection } })
+    expect(text(result)).toContain('Incomplete search')
+  })
+
+  it.each(['no-null', '\0', 'file\0n\n', 'file\x001', 'file\x000\n', 'file\x009007199254740992\n'])('rejects malformed count transport ($#)', async stdout => {
+    const { ctx, subprocess } = await setup()
+    subprocess.handler = () => runResult(stdout)
+    const result = await call(ctx, 'grep', { pattern: 'x', outputMode: 'count' })
+    expect(result.error).toMatchObject({ info: { code: 'SEARCH_FAILED' } })
   })
 
   it('returns empty projected values for files and count modes with no matches', async () => {
@@ -1005,7 +1084,7 @@ describe('grep results', () => {
 
   it.each(['files', 'count'] as const)('caps and spills the complete %s projection', async (outputMode) => {
     const { ctx, subprocess, spill } = await setup({ config: { grepMaxMatches: 1 }, spill: true })
-    subprocess.handler = () => runResult([matchLine('a.ts', 1, 'one'), matchLine('a.ts', 2, 'two'), matchLine('b.ts', 3, 'three'), ''].join('\n'))
+    subprocess.handler = () => runResult(outputMode === 'files' ? 'a.ts\0b.ts\0' : 'a.ts\x002\nb.ts\x001\n')
     const result = await call(ctx, 'grep', { pattern: 'e', outputMode }, { agent: agent('/w') })
     expect(result.isError).toBe(false)
     expect(text(result)).toContain('Showing 1 of 2 files')

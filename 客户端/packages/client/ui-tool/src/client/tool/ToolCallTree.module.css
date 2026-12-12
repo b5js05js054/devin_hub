@@ -6,6 +6,20 @@
   background: var(--dsw-alias-bg-base);
 }
 
+.callRow[data-chat-tool-settled='ok']:not(:has([data-state='error'], [data-state='stopped'], [data-chat-tool-failed])):not(:focus-within) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.elapsed {
+  display: block;
+  padding-inline-start: calc(22px + var(--dsh-content-font-delta, 0px));
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+}
+
 .callRow:focus-within {
   border-color: var(--dsw-alias-border-l3);
 }
@@ -24,4 +38,11 @@
   margin-inline-start: clamp(6px, 3%, 18px);
   padding-inline-start: clamp(6px, 2%, 12px);
   border-inline-start: 1px solid var(--dsw-alias-border-l2);
+}
+
+@media (max-width: 600px) {
+  .subCalls {
+    margin-inline-start: 4px;
+    padding-inline-start: 5px;
+  }
 }

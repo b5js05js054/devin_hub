@@ -61,6 +61,29 @@ function props(
 }
 
 describe('ToolCallTree', () => {
+  it('delays the phase clock, restarts for execution and removes it on failure', () => {
+    vi.useFakeTimers()
+    try {
+      const base = { callId: 'slow', name: 'read', args: PartialArguments.fromText('{}'), turn: 1, step: 1, subCalls: [] }
+      const view = render(<ToolCallTree {...props({ ...base, phase: 'preparing', time: Date.now() })} />)
+      const timer = () => view.container.querySelector('[data-tool-elapsed]')
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(timer()).toBeNull()
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(timer()?.textContent).toBe(zh['row.preparing'] + ' · 2s')
+      view.rerender(<ToolCallTree {...props({ ...base, phase: 'start', time: Date.now(), argsRaw: '{}' })} />)
+      expect(timer()).toBeNull()
+      act(() => { vi.advanceTimersByTime(3000) })
+      expect(timer()?.textContent).toBe(zh['row.running'] + ' · 3s')
+      view.rerender(<ToolCallTree {...props({ ...root('slow', { name: 'read', argsRaw: '{}' }), isError: true })} />)
+      expect(timer()).toBeNull()
+      expect(view.container.querySelector('[data-chat-tool-failed]')?.getAttribute('data-chat-call-id')).toBe('slow')
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('dispatches only the parent and changed child among 100 sibling calls', () => {
     const children = Array.from({ length: 100 }, (_, index) => root(`child-${index}`, { name: 'custom_child', argsRaw: '{}' }))
     const block = { ...root('parent', { name: 'custom_parent', argsRaw: '{}' }), subCalls: children }

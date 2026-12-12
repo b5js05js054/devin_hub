@@ -235,8 +235,9 @@ declare module './types.ts' {
    * A rejected step leaves steering parked in the inbox until the next
    * wake; cancellation or disposal may discard pending steering.
    * @param message - identified steering content and the source that supplied it.
+   * @param options - an explicitly promoted row takes the first turn after an interrupt.
    */
-    steer(message: UserMessage): void
+    steer(message: UserMessage, options?: { firstAfterCancel?: boolean }): void
 
     /**
    * Queue model-facing context for the next pre-step without waking the

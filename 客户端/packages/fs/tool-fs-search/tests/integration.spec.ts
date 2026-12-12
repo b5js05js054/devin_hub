@@ -10,7 +10,7 @@
  */
 
 import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -121,6 +121,41 @@ describe('search tools over the real subprocess service + the packaged rg', () =
     it('greps a single FILE target', async () => {
       const result = await call('grep', { pattern: 'alpha', path: 'notes.md' }, agent())
       expect(text(result)).toBe('Found 1 match\n\nnotes.md\nLine 1: alpha appears here too')
+    })
+
+    it('keeps real rg hits when another path is missing, including localized diagnostics', async () => {
+      // Supply a second target at the subprocess seam to trigger a real path
+      // error deterministically even on Windows or when running as root.
+      const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
+      const extraTarget = vi.spyOn(ctx.subprocess, 'spawn').mockImplementation(spec =>
+        spawn({ ...spec, argv: [...spec.argv, 'missing-file.ts'] }))
+      try {
+        const result = await call('grep', { pattern: 'alpha', path: 'notes.md' }, agent())
+        expect(result).toMatchObject({ isError: false, value: { incomplete: true, matches: [{ path: 'notes.md', lineNumber: 1 }] } })
+        expect(text(result)).toContain('Incomplete search')
+      } finally {
+        extraTarget.mockRestore()
+      }
+    })
+
+    it('uses compact file and count output for a single absolute target, counting matching lines', async () => {
+      const name = join('spaced dir', '样例 file.ts')
+      const path = join(dir, name)
+      await writeFile(path, 'needle needle\nother\nNEEDLE\n')
+      const args = { path, pattern: 'needle', ignoreCase: true, contextLines: 1 }
+      const files = await call('grep', { ...args, outputMode: 'files' }, agent())
+      const counts = await call('grep', { ...args, outputMode: 'count' }, agent())
+      expect(files).toMatchObject({ isError: false, value: { files: [name] } })
+      expect(counts).toMatchObject({ isError: false, value: { counts: [{ path: name, count: 2 }] } })
+    })
+
+    it('keeps the same file projection across filters and multiline searches', async () => {
+      const args = { pattern: 'alpha = 1.*TODO', include: '*.ts', multiline: true }
+      const files = await call('grep', { ...args, outputMode: 'files' }, agent())
+      const counts = await call('grep', { ...args, outputMode: 'count' }, agent())
+      const path = join('src', 'alpha.ts')
+      expect(files).toMatchObject({ isError: false, value: { files: [path] } })
+      expect(counts).toMatchObject({ isError: false, value: { counts: [{ path, count: 1 }] } })
     })
 
     it('greps a directory target with an include filter', async () => {

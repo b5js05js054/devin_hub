@@ -134,6 +134,7 @@ function liveToolDetail(name: string, args: ToolArgs): string {
 export function processActivity(nodes: readonly ChatNode[]): ProcessActivitySummary {
   const counts = new Map<ProcessActivity, number>()
   const seen = new Set<string>()
+  let failureCount = 0
   let running: ProcessActivity | undefined
   let runningDetail = ''
   let runningTime = -Infinity
@@ -141,6 +142,12 @@ export function processActivity(nodes: readonly ChatNode[]): ProcessActivitySumm
   const visit = (tool: ToolCallBlock): void => {
     if (seen.has(tool.callId)) return
     seen.add(tool.callId)
+    if (!isRunningTool(tool) && tool.isError) {
+      const error = tool.error
+      const withdrawn = error?.code === 'interrupted' || (error?.name === 'AbortError'
+        && (error.code === 'ABORTED' || error.code === 'ABORTED_BEFORE_DISPATCH'))
+      if (!withdrawn) failureCount++
+    }
     const call = isRunningTool(tool) ? tool : tool.call
     if (call !== null) {
       const kind = activity(call.name)
@@ -163,5 +170,6 @@ export function processActivity(nodes: readonly ChatNode[]): ProcessActivitySumm
     running,
     runningDetail,
     ...preparing ? { preparing: true } : {},
+    ...failureCount > 0 ? { failureCount } : {},
   }
 }

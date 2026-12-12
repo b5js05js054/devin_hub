@@ -543,8 +543,10 @@ export class SessionCommandController {
         agent.inbox.remove(request.itemId)
         if (request.action.interrupt === true && !hasApiSessionSubagentOwner(this.ctx, agent.session, agent)) {
           agent.cancel({ kind: 'user' }, { keepInbox: true })
+          agent.steer(message, { firstAfterCancel: true })
+        } else {
+          agent.steer(message)
         }
-        agent.steer(message)
         break
       /* v8 ignore next 2 -- closed-union exhaustiveness guard */
       default:

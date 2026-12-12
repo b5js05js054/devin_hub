@@ -176,7 +176,14 @@ export class ReactLoopAgent implements Agent {
     this.send(input, 'next-turn', true)
   }
 
-  steer(input: UserMessage): void {
+  steer(input: UserMessage, options?: { firstAfterCancel?: boolean }): void {
+    if (options?.firstAfterCancel && this.phase.kind === 'running' && this.phase.abort.signal.aborted) {
+      // An explicitly promoted row owns the next turn, ahead of preserved follow-ups.
+      // Reuse the abort-to-idle wake latch; normal steering and sends remain FIFO.
+      this.inbox.prepend('next-turn', input)
+      this.wakeDriver(true)
+      return
+    }
     this.send(input, 'next-step', true)
   }
 

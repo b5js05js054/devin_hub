@@ -18,6 +18,15 @@
   transition: color 100ms ease;
 }
 
+.failures {
+  flex: none;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--dsw-alias-state-error-primary);
+  white-space: nowrap;
+}
+
 .title:hover {
   color: var(--dsw-alias-label-secondary);
 }

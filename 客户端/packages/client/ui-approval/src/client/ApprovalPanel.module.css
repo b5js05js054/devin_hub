@@ -53,7 +53,15 @@
   word-break: break-all;
 }
 
+.failure {
+  padding: 8px 16px 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  overflow-wrap: anywhere;
+}
+
 .actionRow {
+  flex-wrap: wrap;
   display: flex;
   justify-content: flex-end;
   gap: 8px;

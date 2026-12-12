@@ -25,6 +25,7 @@ function ApprovalFlow({ pending, reason, detail, t }: {
   t: ApprovalComposerProps['t']
 }) {
   const [answered, setAnswered] = useState(false)
+  const [failed, setFailed] = useState(false)
   const waiting = useRef(false)
   const active = useRef(true)
   const composing = useRef(false)
@@ -36,11 +37,13 @@ function ApprovalFlow({ pending, reason, detail, t }: {
   const answer = (outcome: 'allowed-once' | 'rejected'): void => {
     if (waiting.current || !pending.answerable) return
     waiting.current = true
+    setFailed(false)
     setAnswered(true)
     void pending.answer(outcome).catch(() => {
       if (!active.current || !pending.answerable) return
       waiting.current = false
       setAnswered(false)
+      setFailed(true)
     })
   }
   const keydown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -63,7 +66,10 @@ function ApprovalFlow({ pending, reason, detail, t }: {
       onCompositionStartCapture={() => { composing.current = true }}
       onCompositionEndCapture={() => { composing.current = false; compositionEnded.current = true }}>
       <div className={css.card}>
-        <div className={css.strip}><StateDot state={answered ? 'ongoing' : 'warning'} />{t('waiting')}</div>
+        <div className={css.strip} role="status">
+          <StateDot state={answered ? 'ongoing' : 'warning'} />
+          {answered ? t('submitting') : t('waiting')}
+        </div>
         <div
           className={css.body}
           data-approval-scroll=""
@@ -74,6 +80,7 @@ function ApprovalFlow({ pending, reason, detail, t }: {
           <div className={css.headline}>{reason ?? t('escalation', { toolName: pending.toolName })}</div>
           {detail !== null && <div className={css.command}>{detail}</div>}
         </div>
+        {failed && <div className={css.failure} role="alert">{t('submitFailed')}</div>}
         <div className={css.actionRow}>
           <Button variant="outline" className={css.reject} disabled={answered} onClick={() => { answer('rejected') }}>
             {t('reject')}

@@ -318,6 +318,8 @@ function panelProps(
 ): ApprovalComposerProps {
   const messages: Record<string, string> = {
     waiting: 'Waiting',
+    submitting: 'Submitting decision…',
+    submitFailed: 'Decision not submitted. Please choose again.',
     'detail.aria': 'Approval details',
     escalation: `Tool ${pending.toolName} asks`,
     reject: 'Reject',
@@ -452,6 +454,7 @@ describe('ApprovalPanel', () => {
     fireEvent.keyDown(group, { key: 'Escape', code: 'Escape' })
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
     expect(answer).toHaveBeenCalledExactlyOnceWith('allowed-once')
+    expect(screen.getByRole('status').textContent).toContain('Submitting decision')
     await act(async () => { gate.resolve(undefined); await gate.promise })
     pending.abort(new Error('test cleanup'))
     await pending.result.catch(() => {})
@@ -483,7 +486,7 @@ describe('ApprovalPanel', () => {
 
   it('re-enables actions when answering fails', async () => {
     const pending = new PendingApproval(id('s1'), { toolName: 'bash' })
-    vi.spyOn(pending, 'answer').mockRejectedValue(new Error('transport closed'))
+    const answer = vi.spyOn(pending, 'answer').mockRejectedValueOnce(new Error('transport closed'))
     render(<ApprovalPanel {...panelProps(pending)} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
@@ -492,8 +495,11 @@ describe('ApprovalPanel', () => {
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Allow once' }).disabled).toBe(false)
     })
     expect(document.querySelector('[data-approval-key]')?.getAttribute('aria-busy')).toBe('false')
-    pending.abort(new Error('test cleanup'))
-    await pending.result.catch(() => {})
+    expect(screen.getByRole('alert').textContent).toContain('Decision not submitted')
+    expect(answer).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    await expect(pending.result).resolves.toBe('rejected')
   })
 })
 

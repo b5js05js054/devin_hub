@@ -324,3 +324,21 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* Leave successful calls compact; failures can use a second line in a narrow chat pane. */
+.root { container-type: inline-size; }
+
+@container (max-width: 520px) {
+  .root[data-state='error'] .row {
+    height: auto;
+    min-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  }
+
+  .summary.errorSummary {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

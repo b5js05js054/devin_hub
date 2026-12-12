@@ -26,6 +26,10 @@ describe('expanded command wrapping', () => {
       .replace(/\/\*[\s\S]*?\*\//g, ' ')
     expect(declarations(selector, sheet)).toContain(`${property}: pre-wrap`)
     expect(sheet).not.toContain('--dsl-terminal-line-whitespace')
+    expect(sheet).toMatch(/@container\s*\(max-width:\s*520px\)/)
+    expect(declarations('.summary.errorSummary', sheet)).toEqual(expect.arrayContaining([
+      'white-space: normal', '-webkit-line-clamp: 2', 'overflow-wrap: anywhere',
+    ]))
     expect(declarations('.summary', sheet)).toEqual(expect.arrayContaining([
       'white-space: nowrap', 'overflow: hidden', 'text-overflow: ellipsis',
     ]))

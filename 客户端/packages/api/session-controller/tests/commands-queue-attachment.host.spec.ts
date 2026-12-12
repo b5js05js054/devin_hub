@@ -132,7 +132,7 @@ describe('Session queue commands', () => {
       inbox.append('next-turn', remaining)
       await controller.updateQueue({ sessionId: agent.id, itemId: selected.id, action: { kind: 'steer', interrupt: true } })
       expect(cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'user' }, { keepInbox: true })
-      expect(steer).toHaveBeenCalledExactlyOnceWith(selected)
+      expect(steer).toHaveBeenCalledExactlyOnceWith(selected, { firstAfterCancel: true })
       expect(inbox.nextTurn).toEqual([remaining])
     } finally { await ctx.fiber.dispose() }
   })

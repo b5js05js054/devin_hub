@@ -102,8 +102,30 @@ export interface RipgrepRun {
   stdout: string
   /** True when ripgrep exited 1: a successful search with zero results. */
   noMatches: boolean
+  /** A path failed during traversal. Rethrow unless the parser finds real hits. */
+  pathFailure?: SearchError
   /** The resolved working directory the command ran in (the display-relativization base). */
   workdir: string
+}
+
+/** A JSON summary or context record alone is not evidence of usable results. */
+export function searchCoverage(run: RipgrepRun, hits: number): { incomplete?: boolean } {
+  if (run.pathFailure === undefined) return {}
+  if (hits === 0) throw run.pathFailure
+  return { incomplete: true }
+}
+
+/** Keep both the model-facing preview and the saved copy explicit about gaps. */
+export function withSearchWarning(text: string, incomplete?: boolean): string {
+  return incomplete
+    ? 'Incomplete search: some paths could not be read. Counts and saved results cover only readable paths.\n\n' + text
+    : text
+}
+
+/** Match path-specific ripgrep diagnostics, including localized Windows errors. */
+function onlyPathErrors(stderr: SubprocessOutputRead): boolean {
+  return !stderr.lossy && stderr.text.trim().split(/\r?\n/u).every(line =>
+    /^rg: .+: (?:IO error(?::| for operation on )|.+ \(os error \d+\)$)/iu.test(line))
 }
 
 /**
@@ -199,7 +221,9 @@ export function resolveRgPath(): Promise<string> {
  * spill path, and truncated stdout fails as `SEARCH_RAW_OUTPUT_OVERFLOW`.
  *
  * Exit semantics are tool-owned: exit 0 is success with results, exit 1 is
- * success with zero results (`noMatches`), anything else throws a
+ * success with zero results (`noMatches`). Exit 2 with only path errors and
+ * nonempty stdout defers failure until the tool parser checks for real hits.
+ * Anything else throws a
  * {@link SearchError} (abort/timeout → `SEARCH_ABORTED`, invalid pattern →
  * `SEARCH_INVALID_PATTERN`, the rest → `SEARCH_FAILED` /
  * `SEARCH_RAW_OUTPUT_OVERFLOW`). Both launch-time failure domains are
@@ -280,7 +304,9 @@ export async function runRipgrep(
     throw new SearchError(`${toolName} search command was killed by signal ${outcome.signal ?? '(unknown)'}`, 'SEARCH_FAILED')
   }
   if (outcome.exitCode !== 0 && outcome.exitCode !== 1) {
-    throw classifyRunFailure(toolName, outcome.exitCode, stderr.text, stderr.lossy)
+    const failure = classifyRunFailure(toolName, outcome.exitCode, stderr.text, stderr.lossy)
+    if (outcome.exitCode !== 2 || failure.code !== 'SEARCH_FAILED' || !stdout.text || !onlyPathErrors(stderr)) throw failure
+    return { stdout: completeStdout(toolName, stdout, rawOutputMaxBytes), noMatches: false, workdir, pathFailure: failure }
   }
   const text = completeStdout(toolName, stdout, rawOutputMaxBytes)
   return { stdout: text, noMatches: outcome.exitCode === 1, workdir }

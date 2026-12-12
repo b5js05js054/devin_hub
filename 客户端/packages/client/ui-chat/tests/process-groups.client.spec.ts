@@ -177,6 +177,28 @@ describe('Definition-owned Chat process groups', () => {
     }
   })
 
+  it('keeps distinct failures through collapse but excludes stopped calls', () => {
+    const result = {
+      kind: 'tool-result' as const, callId: 'call', seq: 3, time: 3, callTime: 2,
+      name: 'read', args: PartialArguments.fromText('{}'),
+      call: { name: 'read', argsRaw: '{}' }, content: [], isError: true, subCalls: [],
+    }
+    const child = { ...result, callId: 'child' }
+    const stopped = { ...result, callId: 'stopped', error: { name: 'Interrupted', code: 'interrupted' } }
+    const failed: ChatNode<'tool-call'> = { ...tool('call', 2), data: { root: { ...result, subCalls: [child, child, stopped] } } }
+    const h = harness([failed, separator(5, true)])
+    const group = h.store.entries[0]!
+    if (group.kind !== 'group') throw new Error('expected group')
+    const source = h.store.groupSource(group.key)
+    expect(source.getSnapshot()?.data).toMatchObject({ closed: true, summary: { failureCount: 2 } })
+    const clean: ChatNode<'tool-call'> = {
+      ...failed, data: { root: { ...result, isError: false, subCalls: [{ ...child, isError: false }, stopped] } },
+    }
+    h.builder.apply({ upserts: [clean], timeline })
+    h.commit()
+    expect(source.getSnapshot()?.data.summary.failureCount).toBeUndefined()
+  })
+
   it('clears preparation from a closed group while retaining its recorded activity', () => {
     const preparing: ChatNode<'tool-call'> = {
       ...tool('call', 2, 'write'),

@@ -2,8 +2,8 @@
  * The model-facing `grep` tool: search file contents with a ripgrep regular
  * expression. Execution spawns the packaged ripgrep binary
  * (`@vscode/ripgrep`) directly through the subprocess seam with a plain argv
- * vector using a fixed line-oriented `rg --json` command so file path, line
- * number, and line text parse without colon-splitting ambiguity — this module
+ * vector using JSON for content or NUL-delimited paths for compact projections
+ * so file names parse without colon-splitting ambiguity — this module
  * owns the model-facing schema, argument validation, argv construction,
  * `--json` record parsing, per-line preview retention, match retention,
  * grouping, and formatting; process concerns stay behind `ctx.subprocess`.
@@ -18,7 +18,7 @@ import { ItemRetainer } from '@deepseek-ai/dsh-output-retention'
 import type { RetainedItems } from '@deepseek-ai/dsh-output-retention'
 import type { SpillRef } from '@deepseek-ai/dsh-spill'
 import type { GrepContextLine, GrepMatch } from './search-core.ts'
-import { SearchError, previewLine, retainGlobPaths, retainGrepMatches, runRipgrep, searchScopeArgs, toWorkdirRelative, trySaveFormattedResult } from './search-core.ts'
+import { SearchError, previewLine, retainGlobPaths, retainGrepMatches, runRipgrep, searchCoverage, searchScopeArgs, toWorkdirRelative, trySaveFormattedResult, withSearchWarning } from './search-core.ts'
 import { globSearchMeta, grepSearchMeta, searchViewFromMeta } from './presentation.ts'
 import { acceptedDirectCallValue } from './direct-call.ts'
 
@@ -61,7 +61,9 @@ export interface GrepFileCount {
   count: number
 }
 
-export type GrepResult = { matches: GrepMatch[] } | { files: string[] } | { counts: GrepFileCount[] }
+export type GrepResult = ({ matches: GrepMatch[] } | { files: string[] } | { counts: GrepFileCount[] }) & { incomplete?: boolean }
+
+const incomplete = { type: 'boolean', description: 'Some paths could not be read. Results may be incomplete.' } as const
 
 export interface GrepInput {
   pattern: string
@@ -124,8 +126,15 @@ export function parseGrepArgs(args: { pattern: string; path?: string; include?: 
   }
 }
 
+/** Multiline --count counts matches, not the JSON record groups we report. */
+function compactMode(input: GrepInput): 'files' | 'count' | undefined {
+  if (input.outputMode === 'files') return 'files'
+  if (input.outputMode === 'count' && !input.multiline) return 'count'
+  return undefined
+}
+
 /**
- * Build the fixed line-oriented `rg --json` argv for one `grep` call. Every
+ * Build the ripgrep argv for one `grep` call. Every
  * model-controlled value ({@link GrepInput.pattern}, {@link GrepInput.path},
  * {@link GrepInput.include}) is a plain argv element — no shell layer exists,
  * so no quoting applies; the pattern and include ride in `--flag=value` form
@@ -136,16 +145,44 @@ export function parseGrepArgs(args: { pattern: string; path?: string; include?: 
  * @returns the complete ripgrep argument vector (excluding the binary itself).
  */
 export function buildGrepCommand(input: GrepInput): string[] {
-  const parts = ['--json', `--regexp=${input.pattern}`]
+  const mode = compactMode(input)
+  const parts = mode === 'files' ? ['--files-with-matches', '--null']
+    : mode === 'count' ? ['--count', '--with-filename', '--null'] : ['--json']
+  parts.push(`--regexp=${input.pattern}`)
   if (input.ignoreCase === true) parts.push('--ignore-case')
   if (input.multiline === true) parts.push('--multiline', '--multiline-dotall')
-  if (input.contextLines !== undefined) parts.push(`--context=${input.contextLines}`)
+  if (input.outputMode !== 'files' && input.outputMode !== 'count' && input.contextLines !== undefined) parts.push(`--context=${input.contextLines}`)
   if (input.include !== undefined) {
     for (const include of Array.isArray(input.include) ? input.include : [input.include]) parts.push(`--glob=${include}`)
   }
   parts.push(...searchScopeArgs())
   if (input.path !== undefined) parts.push('--', input.path)
   return parts
+}
+
+/** Read path-NUL or path-NUL-count-newline, even for a single file or a path containing a newline. */
+function parseCompactGrep(stdout: string, workdir: string, mode: 'files' | 'count'): Map<string, number> {
+  const counts = new Map<string, number>()
+  let offset = 0
+  while (offset < stdout.length) {
+    const end = stdout.indexOf('\0', offset)
+    if (end <= offset) throw new SearchError('grep received a malformed ripgrep path', 'SEARCH_FAILED')
+    const path = toWorkdirRelative(stdout.slice(offset, end), workdir)
+    offset = end + 1
+    if (mode === 'files') {
+      counts.set(path, 1)
+      continue
+    }
+    const newline = stdout.indexOf('\n', offset)
+    const raw = stdout.slice(offset, newline)
+    const count = Number(raw)
+    if (newline < 0 || !/^[1-9]\d*\r?$/u.test(raw) || !Number.isSafeInteger(count)) {
+      throw new SearchError('grep received a malformed ripgrep count', 'SEARCH_FAILED')
+    }
+    counts.set(path, (counts.get(path) ?? 0) + count)
+    offset = newline + 1
+  }
+  return counts
 }
 
 /**
@@ -393,6 +430,7 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
             type: 'object',
             additionalProperties: false,
             properties: {
+              incomplete,
               matches: {
                 type: 'array',
                 required: true,
@@ -410,11 +448,12 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
               },
             },
           },
-          { type: 'object', additionalProperties: false, properties: { files: { type: 'array', required: true, items: { type: 'string' } } } },
+          { type: 'object', additionalProperties: false, properties: { incomplete, files: { type: 'array', required: true, items: { type: 'string' } } } },
           {
             type: 'object',
             additionalProperties: false,
             properties: {
+              incomplete,
               counts: {
                 type: 'array',
                 required: true,
@@ -424,8 +463,10 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
           },
         ],
       },
-      render: (_args, value) => [{ type: 'text', text: renderGrepResult(value, caps) }],
+      render: (_args, value) => [{ type: 'text', text: withSearchWarning(renderGrepResult(value, caps), value.incomplete) }],
       presentationMeta: (_args, value) => {
+        // Search cards cannot show the warning. Fall back to the text instead.
+        if (value.incomplete) return null
         if ('matches' in value) return grepSearchMeta(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes), caps.maxMetaBytes)
         if ('files' in value) {
           const retained = retainGlobPaths(value.files, caps.maxMatches)
@@ -439,6 +480,15 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
       const run = await runRipgrep(ctx, exec, 'grep', buildGrepCommand(input), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
       if (run.noMatches) return input.outputMode === 'files' ? { files: [] } : input.outputMode === 'count' ? { counts: [] } : { matches: [] }
 
+      const mode = compactMode(input)
+      if (mode !== undefined) {
+        const byFile = parseCompactGrep(run.stdout, run.workdir, mode)
+        const coverage = searchCoverage(run, byFile.size)
+        return mode === 'files'
+          ? { files: [...byFile.keys()], ...coverage }
+          : { counts: Array.from(byFile, ([path, count]) => ({ path, count })), ...coverage }
+      }
+
       const all: GrepMatch[] = []
       for (const raw of parseGrepMatches(run.stdout, input.contextLines)) {
         const match: GrepMatch = {
@@ -450,9 +500,9 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
         }
         all.push(match)
       }
-      if (input.outputMode === 'files') return { files: [...new Set(all.map(match => match.path))] }
-      if (input.outputMode === 'count') return { counts: grepFileCounts(all) }
-      return { matches: all }
+      const coverage = searchCoverage(run, all.length)
+      if (input.outputMode === 'count') return { counts: grepFileCounts(all), ...coverage }
+      return { matches: all, ...coverage }
     },
     presentCall: presentGrepCall,
     presentResult: presentGrepResult,
@@ -468,10 +518,10 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
     const complete = 'matches' in value
       ? `Found ${value.matches.length} ${matchNoun(value.matches.length)}\n\n${formatGrepMatches(value.matches.map(match => ({ ...match, line: previewLine(match.line, caps.maxLineBytes) })))}`
       : 'files' in value ? value.files.join('\n') : value.counts.map(item => `${item.path}: ${item.count}`).join('\n')
-    const spillRef = await trySaveFormattedResult(ctx, exec, 'grep-results.txt', complete)
+    const spillRef = await trySaveFormattedResult(ctx, exec, 'grep-results.txt', withSearchWarning(complete, value.incomplete))
     return {
       kind: 'accept',
-      content: [{ type: 'text', text: renderGrepResult(value, caps, spillRef) }],
+      content: [{ type: 'text', text: withSearchWarning(renderGrepResult(value, caps, spillRef), value.incomplete) }],
       ...decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {},
     }
   })
