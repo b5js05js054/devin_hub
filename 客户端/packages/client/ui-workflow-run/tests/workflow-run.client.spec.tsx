@@ -354,6 +354,7 @@ function panelProps(data: WorkflowRunChatData, sessions = listState(), openSessi
     inputActions: {
       captureInsertion: () => ({ start: 0, end: 0, draftRev: 0 }),
       insertText: () => false,
+      insertQuote: () => false,
       setDraft: () => {},
       persistDraft: () => {},
       addAttachments: () => false,
@@ -363,6 +364,9 @@ function panelProps(data: WorkflowRunChatData, sessions = listState(), openSessi
     },
     useWorkspaces: selector => selector(panelWorkspace),
     ...allowAllAccess,
+    useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+    useMediaQuery: () => false,
+    useMobile: () => false,
     useTurnData: () => undefined,
     useDisclosure: () => { throw new Error('unused') },
     useGroupAction: () => { throw new Error('unused') },

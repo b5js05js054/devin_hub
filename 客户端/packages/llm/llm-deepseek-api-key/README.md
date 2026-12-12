@@ -11,7 +11,7 @@ English | [中文](README.zh.md)
 
 Register authentication and model discovery for `deepseek-official`. This plugin shares the [Messages transport](../llm-deepseek/README.md) and owns credential resolution and catalog availability.
 
-Authentication resolution returns the validated API key in `x-api-key` for both Messages and Files requests.
+Authentication resolution uses the explicitly composed [DeepSeek Auth service](../../account/deepseek-auth/README.md) and returns the validated API key in `x-api-key` for both Messages and Files requests.
 
 ## Table of Contents
 
@@ -27,7 +27,11 @@ Authentication resolution returns the validated API key in `x-api-key` for both 
 
 `apiKeyEnv` defaults to `DEEPSEEK_API_KEY` and resolves per request and model discovery. When the credentials service exists, its precedence applies; only compositions without that service read the launch environment directly. Requests with missing credentials fail with `MISSING_CREDENTIAL`; malformed credentials fail with `INVALID_CREDENTIAL`. Model discovery returns an empty catalog when the credential is missing, hiding the route from model selectors while retaining its settings entry. Malformed credentials and other lookup failures propagate. Adding or removing a key affects the next discovery call.
 
+Compose `@deepseek-ai/dsh-deepseek-auth` alongside `llm`; without the service, this provider remains pending instead of installing authentication implicitly. The provider registers its endpoint and credential reference with Auth for other official consumers and removes that registration on unload.
+
 ```yaml
+- id: deepseek-auth
+  name: '@deepseek-ai/dsh-deepseek-auth'
 - id: llm-deepseek
   name: '@deepseek-ai/dsh-llm-deepseek-api-key'
   config:

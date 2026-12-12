@@ -3,9 +3,15 @@
  * validation, formatting, typed errors, intent dispatch, and observation-driven authorization.
  */
 
-import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import Worlds from '@deepseek-ai/dsh-execution-world'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { describe, expect, it, vi } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, symbols } from '@deepseek-ai/cordis'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
 import { turnBoundaryProjectionDefinition } from '@deepseek-ai/dsh-agent-loop'
@@ -28,11 +34,12 @@ import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import { STREAM_MIN_SIZE } from '../src/read.ts'
 import { formatReadOutput } from '../src/read-render.ts'
 import type { FileReadOutcome } from '../src/read-render.ts'
-import { sessionResolveOptions } from '../src/session-cwd.ts'
+import { sessionFiles } from '../src/session-cwd.ts'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
-import { SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session/types'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 
 const testToolSignal = new AbortController().signal
@@ -58,6 +65,7 @@ class FakeFs extends FileSystem {
     return child.targetKey === parent.targetKey || String(child.targetKey).startsWith(`${parent.targetKey}/`)
   }
   override async stat(target: FsTarget): Promise<FsInfo | undefined> {
+    if ([`key:${process.cwd()}`, 'key:/session-project'].includes(target.targetKey)) return { type: 'directory', version: FsVersion('directory') }
     this.throwIfArmed()
     const content = this.files.get(target.targetKey)
     if (content === undefined) return undefined
@@ -106,12 +114,24 @@ class FakeFs extends FileSystem {
   }
 }
 
+/** Real directory and world owners over the exact provider under test. */
+async function mountWorlds(ctx: Context): Promise<void> {
+  if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(WorkingDirectory)
+  await ctx.plugin(Worlds)
+}
+
+function fileSession(): Session {
+  const id = SessionId('file-observer')
+  return Session.create(id, undefined, { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd: process.cwd(), isSeeded: false })
+}
+
 async function setup(config: ToolFs.Config = {}) {
   const ctx = new Context()
-  provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(FakeFs)
+  await mountWorlds(ctx)
   await ctx.plugin(FsPolicy)
   await ctx.plugin(ToolFs, config)
   const fs = ctx.fs as FakeFs
@@ -125,7 +145,7 @@ function call(ctx: Context, name: string, args: unknown, agent?: object) {
     callId: ToolCallId(`call-${++callCounter}`),
     name,
     arguments: args,
-    ...agent ? { agent: agent as never } : {},
+    ...agent ? { agent: Object.assign(agent, { ctx }) as never } : {},
   })
 }
 
@@ -135,16 +155,39 @@ function text(result: { content: { type: string; text?: string }[] }): string {
 
 describe('current directory resolution', () => {
   it('uses the directory service and keeps non-agent provider defaults', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-session-files-'))
+    const current = join(root, 'current')
+    await mkdir(current)
     const ctx = new Context()
-    const ensure = vi.fn(async () => '/current/project')
-    ctx.provide('workingDirectory', { ensure })
-    const agent = { session: { header: { cwd: '/original/project' } } }
-    const exec = { agent, signal: testToolSignal }
-    expect(await sessionResolveOptions(ctx, exec as never)).toEqual({ cwd: '/current/project', signal: testToolSignal })
-    expect(ensure).toHaveBeenCalledWith(agent, testToolSignal)
-    expect(await sessionResolveOptions(ctx, { signal: testToolSignal } as never)).toEqual({ signal: testToolSignal })
-    expect(ensure).toHaveBeenCalledTimes(1)
-    await ctx.fiber.dispose()
+    try {
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(ToolRuntime)
+      await ctx.plugin(LocalFileSystem, { cwd: root })
+      await mountWorlds(ctx)
+      const id = SessionId('current-files')
+      const agent = { ctx, session: Session.create(id, undefined, {
+        version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd: root, isSeeded: false,
+      }), inject: () => {} } as Agent
+      await ctx.workingDirectory.set(agent, current)
+      ctx.tools.register({
+        name: 'resolve_files', description: 'Read file resolution options',
+        parameters: { type: 'object', properties: {} },
+        output: { schema: { type: 'object', additionalProperties: true }, render: () => [] },
+        async execute(_args, exec) {
+          const files = await sessionFiles(ctx, exec)
+          expect(Reflect.get(files.fs, symbols.original) ?? files.fs).toBe(Reflect.get(ctx.fs, symbols.original) ?? ctx.fs)
+          expect(files.resolveOptions.signal).toBe(testToolSignal)
+          return files.resolveOptions.cwd === undefined ? {} : { cwd: files.resolveOptions.cwd }
+        },
+      })
+      const resolved = await call(ctx, 'resolve_files', {}, agent)
+      expect(resolved.error).toBeUndefined()
+      expect(resolved).toMatchObject({ isError: false, value: { cwd: current } })
+      expect(await call(ctx, 'resolve_files', {})).toMatchObject({ isError: false, value: {} })
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })
 
@@ -230,19 +273,19 @@ describe('registration', () => {
 
   it('stays pending until ctx.fs exists (inject)', async () => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await mountWorlds(ctx)
     await ctx.plugin(ToolFs) // no fs provider
     expect(ctx.tools.schemas()).toHaveLength(0)
   })
 
   it('unregisters everything on fiber disposal (HMR safety)', async () => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(FakeFs)
+    await mountWorlds(ctx)
     await ctx.plugin(FsPolicy)
     const fiber = await ctx.plugin(ToolFs)
     // Disposal withdraws all schemas and the read/write/edit guidance.
@@ -331,7 +374,7 @@ describe('read tool', () => {
 
   it('records observed state so a follow-up edit by the same session is authorized', async () => {
     const { ctx, fs } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     fs.files.set('key:a.txt', 'hello')
     expect((await call(ctx, 'read', { file_path: 'a.txt' }, { session })).isError).toBe(false)
     const edited = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'hello', new_string: 'bye' }, { session })
@@ -449,7 +492,7 @@ describe('formatReadOutput footer variants', () => {
 describe('write tool', () => {
   it('formats a create result and uses createIfAbsent (unobserved, with the gate)', async () => {
     const { ctx, fs } = await setup()
-    const result = await call(ctx, 'write', { file_path: 'a.txt', content: 'hi' }, { session: { header: {} } })
+    const result = await call(ctx, 'write', { file_path: 'a.txt', content: 'hi' }, { session: fileSession() })
     expect(result.isError).toBe(false)
     if (result.isError) throw new Error('expected write success')
     expect(result.value).toEqual({ path: '/abs/a.txt', operation: 'create', before: null, after: 'hi' })
@@ -477,7 +520,7 @@ describe('write tool', () => {
 describe('edit tool', () => {
   it('formats a single-replacement success after a read', async () => {
     const { ctx, fs } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     fs.files.set('key:a.txt', 'a')
     await call(ctx, 'read', { file_path: 'a.txt' }, { session })
     const result = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'a', new_string: 'b' }, { session })
@@ -488,7 +531,7 @@ describe('edit tool', () => {
 
   it('formats the replace_all success message distinctly', async () => {
     const { ctx, fs } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     fs.files.set('key:a.txt', 'a a a')
     await call(ctx, 'read', { file_path: 'a.txt' }, { session })
     const result = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'a', new_string: 'b', replace_all: true }, { session })
@@ -497,7 +540,7 @@ describe('edit tool', () => {
 
   it('shows numbered context lines around a mid-file edit', async () => {
     const { ctx, fs } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     fs.files.set('key:a.txt', ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8', 'l9'].join('\n'))
     await call(ctx, 'read', { file_path: 'a.txt' }, { session })
     const result = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'l5', new_string: 'FIVE' }, { session })
@@ -508,7 +551,7 @@ describe('edit tool', () => {
 
   it('applies more_edits in order within one call', async () => {
     const { ctx, fs } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     fs.files.set('key:a.txt', 'one two three')
     await call(ctx, 'read', { file_path: 'a.txt' }, { session })
     const result = await call(ctx, 'edit', {
@@ -521,7 +564,7 @@ describe('edit tool', () => {
 
   it('rejects an identical pair inside more_edits and names its index', async () => {
     const { ctx, fs } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     fs.files.set('key:a.txt', 'a b')
     await call(ctx, 'read', { file_path: 'a.txt' }, { session })
     const result = await call(ctx, 'edit', {
@@ -556,7 +599,7 @@ describe('edit tool', () => {
   it('propagates FS_NOT_OBSERVED when the file was never read (the gate decides)', async () => {
     const { ctx, fs } = await setup()
     fs.files.set('key:a.txt', 'hello')
-    const result = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'a', new_string: 'b' }, { session: { header: {} } })
+    const result = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'a', new_string: 'b' }, { session: fileSession() })
     expect(result.isError).toBe(true)
     expect(result.error).toMatchObject({ info: { code: 'FS_NOT_OBSERVED' } })
   })
@@ -701,7 +744,7 @@ describe('result-time contextual diff (meta + presentResult)', () => {
 
   it('returns usable process paths when a provider uses a different display label', async () => {
     const { ctx, fs } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     fs.files.set('key:note.txt', 'initial')
     vi.spyOn(fs, 'resolve').mockImplementation(async path => ({ targetKey: FsTargetKey(`key:${path}`), displayPath: `pretty://${path}` }))
     vi.spyOn(fs, 'processPath').mockReturnValue('/execution/current/note.txt')
@@ -720,7 +763,7 @@ describe('result-time contextual diff (meta + presentResult)', () => {
 
   it('edit: execute attaches the applied hunk as meta { diffs }', async () => {
     const { ctx, fs } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     fs.files.set('key:a.txt', withContext)
     await call(ctx, 'read', { file_path: 'a.txt' }, { session })
     const result = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'OLD', new_string: 'NEW' }, { session })
@@ -733,7 +776,7 @@ describe('result-time contextual diff (meta + presentResult)', () => {
 
   it('edit: presentResult turns the meta into a diff result card', async () => {
     const { ctx, fs } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     fs.files.set('key:a.txt', withContext)
     await call(ctx, 'read', { file_path: 'a.txt' }, { session })
     const result = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'OLD', new_string: 'NEW' }, { session })
@@ -746,7 +789,7 @@ describe('result-time contextual diff (meta + presentResult)', () => {
 
   it('write OVERWRITE: execute attaches a contextual hunk; presentResult renders a diff card', async () => {
     const { ctx, fs } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     fs.files.set('key:a.txt', withContext)
     await call(ctx, 'read', { file_path: 'a.txt' }, { session })
     const result = await call(ctx, 'write', { file_path: 'a.txt', content: 'a\nb\nc\nNEW\nd\ne\nf\n' }, { session })
@@ -760,7 +803,7 @@ describe('result-time contextual diff (meta + presentResult)', () => {
     // A create has no prior content, yet the completed replacement view must
     // remain a diff instead of clobbering the pending new-file diff with text.
     const { ctx } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     const result = await call(ctx, 'write', { file_path: 'new.txt', content: 'fresh\n' }, { session })
     expect(result.isError).toBe(false)
     expect(result.meta).toEqual({ operation: 'create', path: '/abs/new.txt', diffs: [] })
@@ -770,7 +813,7 @@ describe('result-time contextual diff (meta + presentResult)', () => {
 
   it('write OVERWRITE with identical content: an empty applied-diff projection falls back to a whole-file diff', async () => {
     const { ctx, fs } = await setup()
-    const session = { header: {} }
+    const session = fileSession()
     fs.files.set('key:a.txt', 'same\n')
     await call(ctx, 'read', { file_path: 'a.txt' }, { session })
     const result = await call(ctx, 'write', { file_path: 'a.txt', content: 'same\n' }, { session })
@@ -819,10 +862,10 @@ describe('result-time contextual diff (meta + presentResult)', () => {
 describe('read caps are plugin config', () => {
   async function setupWith(config: ToolFs.Config) {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(FakeFs)
+    await mountWorlds(ctx)
     await ctx.plugin(FsPolicy)
     await ctx.plugin(ToolFs, config)
     return { ctx, fs: ctx.fs as FakeFs }
@@ -877,10 +920,10 @@ describe('read caps are plugin config', () => {
     ['readStreamMinSize', { readStreamMinSize: 0 }],
   ] as const)('rejects a non-positive or fractional %s at load', async (name, config) => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(FakeFs)
+    await mountWorlds(ctx)
     await expect(ctx.plugin(ToolFs, config)).rejects.toThrow(new RegExp(`tool-fs: ${name} must be a positive integer`))
   })
 
@@ -920,13 +963,13 @@ describe('sandbox escalation API (write/edit)', () => {
 
   async function setupConfining(opts: { approval?: boolean } = {}) {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(SessionProjectionRegistry)
     ctx.sessionProjections.register(turnBoundaryProjectionDefinition)
     await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write' })
     await ctx.plugin(SandboxingFakeFs)
+    await mountWorlds(ctx)
     await ctx.plugin(FsPolicy)
     if (opts.approval === true) await ctx.plugin(ApprovalService)
     await ctx.plugin(ToolFs)
@@ -985,10 +1028,10 @@ describe('sandbox escalation API (write/edit)', () => {
 
   it('fails load when a confining filesystem has no shared sandbox-policy resolver', async () => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(SandboxingFakeFs)
+    await mountWorlds(ctx)
     await expect(ctx.plugin(ToolFs)).rejects.toThrow('tool-fs: the mounted filesystem confines but ctx.sandboxPolicy is missing')
   })
 
@@ -1058,7 +1101,7 @@ describe('sandbox escalation API (write/edit)', () => {
       callId: ToolCallId('call-fs-esc-grant'),
       name: 'write',
       arguments: { file_path: 'a.txt', content: 'x', sandbox_permissions: 'danger-full-access', justification: 'the test needs it' },
-      agent: escalationAgent() as never,
+      agent: Object.assign(escalationAgent(), { ctx }) as never,
       signal: new AbortController().signal,
     })
     expect(fs.stamped).toEqual([{
@@ -1118,7 +1161,7 @@ describe('sandbox escalation API (write/edit)', () => {
 })
 
 /** Create a real per-agent scope over the mounted tool plugins. */
-async function guidanceScope(ctx: Context, key: object = {}) {
+async function guidanceScope(ctx: Context, key: object = { ctx, session: fileSession() }) {
   let scope!: Scope
   await ctx.plugin(Object.assign((inner: Context) => { scope = createScope(inner, key) },
     { inject: ['tools', 'systemPrompt'] }))
@@ -1192,15 +1235,18 @@ class GuidancePtcRuntime extends PtcRuntime {
 
 it('keeps notebook editing out of read-only PTC bindings and rechecks permissions on nested dispatch', async () => {
   const ctx = new Context()
-  provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(GuidancePtcRuntime)
   await ctx.plugin(ToolRuntime, { mode: 'ptc' })
   await ctx.plugin(FakeFs)
+  await mountWorlds(ctx)
   await ctx.plugin(ToolFs)
-  const { key, scope } = await guidanceScope(ctx, { ctx, session: { header: { cwd: process.cwd() }, append: vi.fn() } })
+  const { key, scope } = await guidanceScope(ctx, { ctx, session: fileSession() })
   const invoke = () => call(ctx, 'run_code', { code: 'return Object.keys(tools)', description: 'Inspect notebook permissions' }, key)
-  const target = vi.spyOn(ctx.fs, 'resolve')
+  const resolve = ctx.fs.resolve.bind(ctx.fs)
+  const target = vi.fn(resolve)
+  vi.spyOn(ctx.fs, 'resolve').mockImplementation((path, options) =>
+    path === 'analysis.ipynb' ? target(path, options) : resolve(path, options))
   try {
     const release = scope.ctx.tools.restrict({ allow: ['read'] })
     const run = vi.spyOn(ctx.ptcRuntime, 'run')
@@ -1225,11 +1271,11 @@ describe('scope-aware PTC guidance', () => {
   it('uses capability visibility in PTC mode', async () => {
     const mode = 'ptc'
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(GuidancePtcRuntime)
     await ctx.plugin(ToolRuntime, { mode })
     await ctx.plugin(FakeFs)
+    await mountWorlds(ctx)
     await ctx.plugin(ToolFs)
     const { key, scope } = await guidanceScope(ctx)
     try {

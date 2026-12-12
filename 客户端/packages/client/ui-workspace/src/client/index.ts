@@ -35,6 +35,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: pulls the SlotRegistry service merge (ctx.slots).
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import { SessionPanelState } from './session-panel/visibility.ts'
 // Type-only: pulls the Session root standard-hook merge.
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import {
@@ -62,8 +63,8 @@ import { installReadingAcknowledgement } from './session-actions/acknowledge-rea
 import { WorkspacePicker } from './WorkspacePicker.tsx'
 import { en, zh, type WorkspaceKey } from './locales.ts'
 import {
-  createSessionPanelStore, ENVIRONMENT_SECTION_ID, SessionEnvironment, SessionPanel, SessionPanelToggle,
-  type PanelSection, type PanelSectionsInjected,
+  ENVIRONMENT_SECTION_ID, SessionEnvironment, SessionPanel, SessionPanelToggle,
+  type PanelSection, type PanelSectionsInjected, type PanelVisibilityInjected,
 } from './session-panel/SessionPanel.tsx'
 
 export type { StartSessionOptions, UiWorkspace } from './navigation.ts'
@@ -140,7 +141,14 @@ export function apply(ctx: Context): void {
     },
   })
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-workspace: dictionaries')
-  const sessionPanelStore = createSessionPanelStore()
+  const panelState = new SessionPanelState()
+  ctx.effect(() => () => { panelState.dispose() }, 'ui-workspace: panel visibility')
+  const visibilityInjected = (): PanelVisibilityInjected => ({
+    hooks: { visibility: panelState.visibility, dockable: panelState.dockable, probes: panelState.probes },
+    toggle: id => { panelState.toggle(id) },
+    closeOverlay: id => { panelState.closeOverlay(id) },
+    createProbeRef: (id, probe) => panelState.createProbeRef(id, probe),
+  })
   const panelSections = createSnapshotStore<readonly PanelSection[]>([])
   const panelSectionOrder = derive(viewInstance, state => state.sessionPanelSectionOrder)
   const panelInjected = (): PanelSectionsInjected => ({
@@ -166,16 +174,19 @@ export function apply(ctx: Context): void {
     update()
     return () => { disposeSections(); disposeLocale() }
   }, 'ui-workspace: session panel sections')
-  ctx.slots.inject('conversation.session.panel', function* () {
-    yield ctx.slots.register({
-      name: 'conversation.session.panel', locale: NS, store: sessionPanelStore, inject: panelInjected,
-      children: { 'conversation.session.panel.section': { kind: 'list', scope: 'session' } },
-    }, SessionPanel)
-    yield ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
-      name: 'conversation.session.header.utilities', id: 'session-information', order: -20,
-      locale: NS, store: sessionPanelStore,
-    }, SessionPanelToggle))
-  })
+  ctx.slots.inject('conversation.chat.aside', () => ctx.slots.register({
+    name: 'conversation.chat.aside', id: 'session-information', locale: NS,
+    inject: (): PanelSectionsInjected & PanelVisibilityInjected => {
+      const visible = visibilityInjected()
+      const sections = panelInjected()
+      return { ...visible, ...sections, hooks: { ...visible.hooks, ...sections.hooks } }
+    },
+    children: { 'conversation.session.panel.section': { kind: 'list', scope: 'session' } },
+  }, SessionPanel))
+  ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+    name: 'conversation.session.header.utilities', id: 'session-information', order: -20,
+    locale: NS, inject: visibilityInjected,
+  }, SessionPanelToggle))
   const panelTranslate = ctx.locale.bind(NS)
   ctx.slots.inject(sectionSlot, () => ctx.slots.register({
     name: sectionSlot, id: ENVIRONMENT_SECTION_ID, order: 0, locale: NS,

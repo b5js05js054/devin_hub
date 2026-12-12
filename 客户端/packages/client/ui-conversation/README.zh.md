@@ -30,7 +30,11 @@ kind: "package-reference"
 
 `UiConversation.events` 是 event Definition 的唯一 registry，`UiConversation.views` 是 target snapshot builder 的唯一 registry。两者都拒绝重复 key、保持注册顺序、返回幂等 disposer，并在 contribution roster 变化时重建现有 binding。`UiConversation.binding(bindingOrSessionId)` 为当前 Session Controller binding 返回 identity 稳定的 Conversation binding，不会另开事件源。 View Definition 可以声明 `toolCallFocus`，将工具调用 id 转换为自身的焦点标识。仅当此目标拥有可见的 View 条目时，Conversation 才提供 Inspect 回调；Chat 直接使用回调，不选择目标。
 
-`ConversationBinding.openTurn` 是对象标识稳定的只读来源：最新轮次的开始事件已加载且尚未结束时提供其编号，否则为 `undefined`。观察到的轮次变化同步发布，即使没有活动视图也是如此。固定停止输入同时读取这个来源、会话运行状态和待处理交互状态。卸载会话绑定会解除其事件源订阅。
+`ConversationBinding.openTurn` 是对象标识稳定的只读来源：最新轮次的开始事件已加载且尚未结束时提供其编号，否则为 `undefined`。持有 `conversation` 保留维度时，观察到的轮次变化同步发布，即使没有活动视图也是如此。固定停止输入同时读取这个来源、会话运行状态和待处理交互状态。卸载会话绑定会解除其事件源订阅。
+
+此包声明 `conversation` 保留维度。渲染 Conversation 目标的引用显式请求 `facets: { conversation: true }`；借用绑定或订阅其数据来源不会保留该计算。没有此类引用时，绑定解除事件源订阅、取消待发布任务、清空已组装的目标与分组，并发布空结果。Session 继续接收事件流，其可见窗口只保留尾页。再次持有该维度时，对当前窗口执行一次折叠；后续页面沿既有增量前插路径加入。草稿与附件资源保持各自的 Session 生命周期。
+
+`ConversationBinding.setInheritedHistoryFolded(folded)` 从全部目标、分组结果及导航索引中排除最新继承 `session/end-seed` 标记之前的已加载行，保留标记本身。`ConversationSnapshot.inheritedHistoryFolded` 报告实际被隐藏的行，而非请求的策略。未加载标记时，子会话自己的更早页面仍可访问。完整重组应用当前折叠策略；之后前插的页面不会再次裁切。展开会恢复完整的已加载窗口，不修改持久 Session 数据。
 
 适配器把每个 `SessionEventLikeEntry` 直接交给 assembler。外层 `type` 区分持久事件与 Client-only transient event，内部 `event` 则统一公开 `type`、`seq`、`time` 与 `data`；Definition 接收这个内部 `SessionEventLike`。replacement window 可以包含两种 entry，历史 prepend 携带持久 entry，实时 append 则可以携带任一种。持久与瞬态事件使用同一组 match/start/update 接口。当前最早的 start 初始化 State；后续所有 Match，包括同一身份的其他 start，都用于更新。不消费 Assistant delta 的 Definition 对 `assistant/live-chunk` 返回 `null`。replace window 或 revision 断档从完整已加载窗口重建；连续 revision 的 append、prepend 与 Assistant settlement 使用增量组装。settlement 只删除具名 attempt 的 transient match，应用可选持久 entry，并从剩余最早的 start 重算受影响的 Context，刷新前序索引及 dependent，不替换无关 target node。没有剩余 start 的 Context 不保留 State，但其 key 和已发布节点仍保留，供后续证据复用，直到完整窗口重建；所属 Definition 可以隐藏这些节点。assembler 拥有 Context 匹配、Turn/Step location、target node 物化、target activity 和稳定 target source。`ConversationSnapshot` 只包含与 target 无关的 View 与 active-target 事实；Session lifecycle 状态仍属于 `SessionSnapshot`。
 
@@ -78,11 +82,11 @@ Queue 预览启用空白折叠和文档边缘 trim，保留 emoji，并使用 CS
 
 `SessionInputShell` 通过私有 [DraftEditorRuntime](src/client/input/editor/runtime.ts) 为每个 Session 持有一个 Lexical editor，同时保留提交、附件选择和恢复决策。[DraftEditor](src/client/input/editor/DraftEditor.tsx) 呈现借用的 editor；InputBar 保留钩子与 refs，并通过 [view-binding](src/client/input/editor/view-binding.ts) 安装 DOM 行为。编辑器类型位于 [draft-editor.ts](src/client/contract/draft-editor.ts)，共享输入和提交类型位于 [input.ts](src/client/contract/input.ts)。编辑器后台更新会保留草稿选区，不修改文档选区或从其他控件夺回焦点；显式聚焦 Composer 时恢复其选区。这一拆分不支持同一 Session 同时挂载多个可编辑 root；[两阶段隔离提案](../../../.agents/notes/proposed/architecture/2026-09-14-composer-model-and-draft-editor.zh.md) 定义剩余工作。
 
-草稿中的普通文字及文件、目录、Session 引用胶囊在切换 Session 和刷新后保留。公开输入方法接受文本；内部恢复和工作区携带保留结构化引用。输入模型在首次对外读取前导入保存内容；React 只挂载同一编辑器并绑定现有 Conversation store 写入回调。原存储 key 兼容旧字符串，新写入保存不含运行时节点 ID 的语义快照。等待 skill 目录不会阻塞编辑：斜杠名称保持普通文字，直到匹配的目录项到达。目录到达只重匹配当前文字，不改变胶囊、选区或 Undo 历史。浏览器持有的附件 File 对象不由这一机制持久化。[草稿初始化决策](../../../.agents/notes/implemented/architecture/2026-09-30-structured-draft-initialization.zh.md)规定所有权与恢复流程。
+草稿中的普通文字及文件、目录、Session 引用胶囊在切换 Session 和刷新后保留。公开输入方法接受文本；内部恢复和工作区携带保留结构化引用。输入模型在首次对外读取前导入保存内容；React 只挂载同一编辑器并绑定现有 Conversation store 写入回调。原存储 key 兼容旧字符串，新写入保存不含运行时节点 ID 的语义快照。显式初始化 `whenDraftExists: 'append'` 会将请求提示词追加到既有富内容之后并保留附件；默认保留已有草稿，`clearPreviousDraft` 则显式替换草稿文字。等待 skill 目录不会阻塞编辑：斜杠名称保持普通文字，直到匹配的目录项到达。目录到达只重匹配当前文字，不改变胶囊、选区或 Undo 历史。浏览器持有的附件 File 对象不由这一机制持久化。[草稿初始化决策](../../../.agents/notes/implemented/architecture/2026-09-30-structured-draft-initialization.zh.md)规定所有权与恢复流程。
 
 `conversation.input.insertCodeReference(sessionId, reference)` 把冻结的路径、范围与代码围栏快照追加到已 retain Session 的已有草稿，不替换文字或引用胶囊、不改变焦点、不提交。坐标从 1 开始，按 UTF-16 计数，末端不包含。完整格式化 UTF-8 引用上限为 32 KiB；空选区、过大、忙碌或不存在的目标返回明确结果，不改变草稿。后续普通提交通过已有 Session 输入路径序列化并记录该文本，不引入单独的模型可见事件或隐藏内容。
 
-在主聊天中选中同一条助手回复内的文字，再点击输入框上方的**引用选中文字**。输入框将选中文字追加为可编辑的 Markdown 块引用，并保留已有的草稿和附件。会话切换或发送被拒后，引用随所属会话的草稿保留。发送时，块引用作为普通用户输入进入 Session 日志和模型上下文。
+在主聊天中选中同一条助手回复内的文字，再点击输入框上方的**引用选中文字**。[引用插件](../../session/message-quotes/README.zh.md)提供该操作和已发送引用的展示。输入框在保留选区之后插入一个不可编辑的引用原子节点，不替换已有文字、引用胶囊或附件。引用显示裁切的字面摘要、可选的所属方摘要、完整原文悬浮预览，以及可访问的整节点移除按钮。Backspace/Delete、撤销、重做、会话导航、浏览器草稿恢复及发送被拒均保留其语义身份。发送时将原文而非摘要编码为普通 Markdown 块引用，进入持久化的用户消息。
 
 已认领的命令是草稿开头的一个原子 chip，认领与该 chip 同生共灭。删除参数和分隔空格不影响认领。光标到达 chip 边缘时，第一次 Backspace 或 Delete 选中整个 chip，再按一次才删除它并释放认领，参数保留为普通文字；按其他键、点击或移动光标会取消选中。在 chip 前插入文字或换行会把它还原为字面 token 并释放认领，撤销会连同认领一起恢复被删除的 chip。持久化的草稿记录 chip 的 token，刷新后命令目录解析出认领即重建 chip；在此之前先编辑了草稿则保留字面 token，Enter 仍会把它作为命令提交。所有命令和语言使用相同规则，包括 `/goal`、`/目标`、`/plan` 和 `/计划`。输入法组合输入期间，命令提示和普通占位文字持续隐藏，直到编辑器提交最终文字且对应输入为空时才重新显示。
 
@@ -92,7 +96,7 @@ Queue 预览启用空白折叠和文档边缘 trim，保留 emoji，并使用 CS
 
 blank Session 保留 header 的 leading 与 corner 控件，包括右侧栏展开入口，同时隐藏标题、actions、utilities 和 View tabs。选择 Workspace 会创建这些控件所需的 Session，无需先发送消息。没有选中 Session 时，strict header 不挂载；常驻 header 在 macOS 桌面保留 40px 的窗口顶条，由它自己作为拖拽行持有，在 Web、Windows 或 Linux 上不预留空白高度。侧栏各入口仍遵循自身的数据与执行环境要求。 已开始的 Session 在可用 View 少于两个时使用单行标题栏，仅在渲染标签行时保留其高度。
 
-严格 Session 槽位 `conversation.session.panel` 将可选信息面板放在主会话内容旁。会话区域宽度不超过 720 CSS 像素时，面板移到输入区下方。面板关闭后不占空间。
+主对话为 Chat 边缘界面提供 CSS 末端预留空间。界面在正文容器设置 `--dsh-chat-end-reserve`；只有正文能保留原宽度及起始安全间距时，滚动区才添加缺少边距的两倍作为末端内边距。输入框共用移位后的轴线，宽度拖拽条随之移动。嵌入式实例不腾出空间。[工作区信息面板](../ui-workspace/README.zh.md#session-information)占据 Chat 的 aside，不再作为单独布局列。
 
 View 选择规则固定：有效且已注册的持久化选择优先，其次是已注册的 `chat`，否则不渲染 View；绝不选择第一个已注册 View。Shell phase 只组合 Session lifecycle 与 active-target set，不读取任何 target-specific 快照。
 

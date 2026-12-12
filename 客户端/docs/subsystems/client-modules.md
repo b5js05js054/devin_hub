@@ -89,6 +89,8 @@ Initial publication and HMR derive each row's `rev` from the entry's mtime, ctim
 
 `release` pairs this package's version with the source commit the client build fixes into the built Host artifact, and stays outside the graph revision. A page applies graphs and rebuilt frames only while the Host serves the page's boot release; another release waits for a page reload ([Host release changes](../../packages/client/modules/README.md#host-release-changes)).
 
+The [Client package verifier](../../scripts/verify-client-packages.ts) discovers static Client packages by invoking each configuration with the Client build face and tsdown context, awaiting asynchronous results before inspecting the shared preset marker. It admits the iframe provider's exact request for `script-realm/client` to preserve its shared error class; feature imports, missing suppliers, unused requests and cycles remain rejected.
+
 ## The scan
 
 A package joins the table by declaring `dsh.client` (`platform: 'web'`, optional `inject` edges, optional `immediately`) in its package.json and exporting its built bundle at `exports["./client"]`. Each live row resolves from its own Loader specifier and owning-tree `baseUrl`, through the same `loader.internal.resolveSync` implementation that imports its Host face when available. The nearest owning package manifest supplies the browser module id, so relative source and built overlays retain the package identity. Distinct active Loader sources resolving to one package name fail composition; after one source unloads, the surviving source supplies the row without a fiber restart.

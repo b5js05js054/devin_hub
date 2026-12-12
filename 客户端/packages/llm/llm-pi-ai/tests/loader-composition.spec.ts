@@ -11,8 +11,10 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import LlmRuntime, { createMessage, createUserMessage, userAgent } from '@deepseek-ai/dsh-llm'
 import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
+import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import { profileComposition } from '../../../settings/settings/tests/profile-composition.ts'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
+import * as ProviderRow from '../src/provider-row.ts'
 import { assemble } from './assemble.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
 
@@ -38,7 +40,9 @@ afterEach(async () => {
 })
 
 /** Boot the dormant composition: a bare `llm-pi-ai` row with no config at all. */
-async function loadComposition(): Promise<{ ctx: Context; settingsPath: string }> {
+async function loadComposition(
+  rows: { before?: string[]; after?: string[]; providers?: Record<string, LlmPiAi.PiAiProviderProfile> } = {},
+): Promise<{ ctx: Context; settingsPath: string }> {
   root = await mkdtemp(join(tmpdir(), 'dsh-pi-composition-'))
   await writeFile(join(root, '.credentials.yaml'), 'version: 1\nrefs:\n  PI_COMPOSITION_KEY: key-from-store\n', { mode: 0o600 })
 
@@ -51,10 +55,16 @@ async function loadComposition(): Promise<{ ctx: Context; settingsPath: string }
     '  config:',
     `    path: ${JSON.stringify(join(root, '.credentials.yaml'))}`,
     '    debounceMs: 10',
+    '- id: images',
+    "  name: 'test-local-attachments'",
+    '  config:', `    dshHome: ${JSON.stringify(root)}`,
     '- id: authorization',
     "  name: '@deepseek-ai/dsh-authorization'",
+    ...rows.before ?? [],
     '- id: llm-pi-ai',
     "  name: '@deepseek-ai/dsh-llm-pi-ai'",
+    ...rows.providers === undefined ? [] : [`  config: ${JSON.stringify({ providers: rows.providers })}`],
+    ...rows.after ?? [],
     '',
   ].join('\n'))
 
@@ -65,9 +75,11 @@ async function loadComposition(): Promise<{ ctx: Context; settingsPath: string }
   ctx.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
     ['test-llm-service', LlmRuntime],
+    ['test-local-attachments', LocalAttachmentStore],
     ['@deepseek-ai/dsh-credentials-local', LocalCredentialProvider],
     ['@deepseek-ai/dsh-authorization', AuthorizationService],
     ['@deepseek-ai/dsh-llm-pi-ai', LlmPiAi],
+    ['@deepseek-ai/dsh-llm-pi-ai/provider', ProviderRow],
   ])
   const internal: ModuleLoaderV2 = {
     version: 'v2',
@@ -87,6 +99,51 @@ async function loadComposition(): Promise<{ ctx: Context; settingsPath: string }
 }
 
 describe('llm-pi-ai real dormant composition', () => {
+  it('layers provider rows in Loader order and restores the dictionary route on disposal', async () => {
+    const earlier = await mockServer([{ events: textEvents }])
+    const later = await mockServer([{ events: textEvents }])
+    const profile = (baseURL: string) => ({ api: 'openai-completions', baseURL, apiKeyEnv: 'PI_COMPOSITION_KEY', models: [{ id: 'legacy-user-choice' }] })
+    const row = (id: string, baseURL: string) => [`- id: ${id}`, "  name: '@deepseek-ai/dsh-llm-pi-ai/provider'", `  config: ${JSON.stringify({ provider: 'gateway', ...profile(baseURL) })}`]
+    const { ctx } = await loadComposition({ before: row('before', later.url), providers: { gateway: profile(earlier.url) }, after: row('after', later.url) })
+    expect(ctx.get('piAiProviders')).toBeDefined()
+    expect(ctx.llm.listConfigurableProviders().find(entry => entry.provider === 'gateway')).toMatchObject({ settingsNs: 'after', settingsPath: [] })
+    const first = await assemble(ctx, { provider: 'gateway', model: 'legacy-user-choice', messages: [] })
+    expect(first.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    expect(later.requests).toHaveLength(1)
+    const afterEntry = [...ctx.loader.entries()].find(entry => entry.options.id === 'after')
+    expect(afterEntry).toBeDefined()
+    afterEntry!.parent.tree.remove(afterEntry!.options.id)
+    await afterEntry!.fiber?.dispose()
+    await ctx.loader.await()
+    const second = await assemble(ctx, { provider: 'gateway', model: 'legacy-user-choice', messages: [] })
+    expect(second.finish).toEqual({ kind: 'stop' })
+    expect(earlier.requests).toHaveLength(1)
+    expect(ctx.llm.listConfigurableProviders().find(entry => entry.provider === 'gateway')).toMatchObject({ settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'gateway'] })
+  })
+
+  it('encodes and retains images through the real Loader provider row without mutating saved attachments', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const config = { provider: 'vision-gateway', api: 'openai-completions', baseURL: server.url, apiKeyEnv: 'PI_COMPOSITION_KEY',
+      models: [{ id: 'vision', input: ['text', 'image'] }], requestImageMaxDimension: 1, requestImageMaxBytes: 1000,
+      requestImageBudgetCount: 2, maxRequestImageBytes: 4000, maxRequestImages: 2, imageOffloadCountQuantum: 1,
+    }
+    const { ctx } = await loadComposition({ after: ['- id: vision', "  name: '@deepseek-ai/dsh-llm-pi-ai/provider'", `  config: ${JSON.stringify(config)}`] })
+    const attachment = await ctx.attachments.saveImage({ data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNgZGIGAAAOAAeCcsnOAAAAAElFTkSuQmCC', 'base64'), mediaType: 'image/png' })
+    const messages = [createUserMessage({ source: { kind: 'user' }, content: [
+      { type: 'image', attachment, offloaded: true }, { type: 'image', attachment },
+    ] })]
+    const saved = JSON.stringify(messages)
+    const result = await assemble(ctx, { provider: 'vision-gateway', model: 'vision', messages })
+    expect(result.finish).toEqual({ kind: 'stop' })
+    expect(result.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    expect(JSON.stringify(messages)).toBe(saved)
+    const wire = JSON.stringify(server.requests[0])
+    const body = server.requests[0] as { messages: { content: { type: string }[] }[] }
+    expect(body.messages.flatMap(message => message.content).filter(block => block.type === 'image_url')).toHaveLength(1)
+    expect(wire).toContain('image omitted to fit request image limits')
+    expect(wire).toContain('request preview 1x1px')
+  })
+
   it('boots with zero routes and registers one the moment settings supply a profile', async () => {
     vi.stubEnv('PI_COMPOSITION_KEY', '')
     const server = await mockServer([{ events: textEvents }])

@@ -109,18 +109,19 @@ async function waitNoActivation(ctx: Context, childId: SessionId): Promise<void>
 }
 
 describe('dsh-tool-subagent-control', () => {
-  it('registers send_message once, globally, with the two required parameters', async () => {
+  it('registers send_message once with named and legacy target parameters', async () => {
     const { ctx } = await setup([])
     const schemas = ctx.tools.schemas().filter(schema => schema.name === 'send_message')
     expect(schemas).toHaveLength(1)
     const props = (schemas[0]!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
-    expect(Object.keys(props).sort()).toEqual(['agent_id', 'message'])
+    expect(Object.keys(props).sort()).toEqual(['agent', 'agent_id', 'message'])
+    expect(schemas[0]!.parameters.required).toEqual(['message'])
     // The continuable path has no Task, so the schema must not promise one.
     expect(schemas[0]!.description).not.toContain('job_output')
     expect(schemas[0]!.description).not.toContain('job id')
     expect(schemas[0]!.description).toContain('receives it at its next step')
     expect(props.agent_id).toMatchObject({
-      description: 'The agent id of your direct continuable child, or your direct parent when you are a resident continuable child.',
+      description: 'Legacy Session id of another agent in your tree; prefer agent for named paths.',
     })
   })
 
@@ -306,10 +307,10 @@ describe('dsh-tool-subagent-control', () => {
       message: 'hello?',
     }, parent)
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('unavailable')
+    expect(text(result)).toContain('not a member of this subagent tree')
   })
 
-  it('rejects a caller that is not the child\'s durable direct parent', async () => {
+  it('rejects a caller outside the child\'s verified tree', async () => {
     const { ctx, parent } = await setup([textResponse('first')])
     const started = await ctx.subagents.startActivation({
       delivery: 'parent',
@@ -326,7 +327,7 @@ describe('dsh-tool-subagent-control', () => {
       message: 'mine now',
     }, stranger)
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('another parent session')
+    expect(text(result)).toContain('not a member of this subagent tree')
   })
 
   it('fails loud when invoked without a calling agent', async () => {
@@ -354,18 +355,18 @@ describe('dsh-tool-subagent-control', () => {
   it('has the namespace-plugin export shape (no stray default)', () => {
     expect('default' in tool).toBe(false)
     expect(tool.name).toBe('tool-subagent-control')
-    expect(tool.inject).toEqual(['tools', 'subagents'])
+    expect(tool.inject).toEqual(['tools', 'subagents', 'agents'])
     expect(typeof tool.apply).toBe('function')
   })
 })
 
 describe('dsh-tool-subagent-control interrupt_agent', () => {
-  it('registers interrupt_agent with the single agent_id parameter and current-turn wording', async () => {
+  it('registers interrupt_agent with named and legacy targets and current-turn wording', async () => {
     const { ctx } = await setup([])
     const schemas = ctx.tools.schemas().filter(schema => schema.name === 'interrupt_agent')
     expect(schemas).toHaveLength(1)
     const props = (schemas[0]!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
-    expect(Object.keys(props)).toEqual(['agent_id'])
+    expect(Object.keys(props)).toEqual(['agent', 'agent_id'])
     expect(schemas[0]!.description).toContain('stop its current work')
     expect(schemas[0]!.description).toContain('send_message')
   })
@@ -502,7 +503,7 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     expect(text(fromSibling)).toContain('not a live descendant')
     const fromStranger = await callTool(ctx, 'interrupt_agent', { agent_id: target.childId }, stranger)
     expect(fromStranger.isError).toBe(true)
-    expect(text(fromStranger)).toContain('not a live descendant')
+    expect(text(fromStranger)).toContain('not a member of this subagent tree')
     expect(cancelSpy).not.toHaveBeenCalled()
 
     releaseA.resolve(undefined)
@@ -511,7 +512,7 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     await waitNoActivation(ctx, sibling.childId)
   })
 
-  it('accepts an absent target as a no-op without cold-resuming it', async () => {
+  it('accepts a settled tree target as a no-op and rejects an unknown target without resuming', async () => {
     const { ctx, parent } = await setup([textResponse('done')])
     const started = await ctx.subagents.startActivation({
       delivery: 'parent',
@@ -526,7 +527,8 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     expect(settled.isError).toBe(false)
     expect(text(settled)).toBe(`interrupt requested for agent ${started.childId}`)
     const unknown = await callTool(ctx, 'interrupt_agent', { agent_id: 'no-such-agent' }, parent)
-    expect(unknown.isError).toBe(false)
+    expect(unknown.isError).toBe(true)
+    expect(text(unknown)).toContain('not a member of this subagent tree')
     // No cold resume: the settled target never rematerialized.
     expect(ctx.agents.get(started.childId)).toBeUndefined()
   })

@@ -16,13 +16,15 @@ import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOfficeEngineResolution } from './office-engine.ts'
+import { installDesktopTextureTransport, parseDesktopHostArguments } from './texture-transport.ts'
 
 async function main(): Promise<void> {
-  const runtimeDir = process.argv[2] as string
-  const projectDir = process.argv[3] as string
+  const { positionals, frameReceiverPath } = parseDesktopHostArguments(process.argv.slice(2))
+  const runtimeDir = positionals[0] as string
+  const projectDir = positionals[1] as string
   installOfficeEngineResolution(runtimeDir)
   const installAnchor = join(runtimeDir, 'package.json')
-  const primaryRuntime = process.argv[4] ?? join(runtimeDir, '..', 'runtime', 'primary-runtime')
+  const primaryRuntime = positionals[2] ?? join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const dependencies = workspaceDependencyPaths(primaryRuntime, await readPrimaryRuntime(primaryRuntime))
   if (dependencies.node === undefined) throw new Error('desktop runtime: code navigation requires bundled Node.js')
   process.env.DSH_EXPERT_ORCHESTRATOR_PYTHON = dependencies.python
@@ -34,14 +36,14 @@ async function main(): Promise<void> {
     resolvedProfile: { profile, installAnchor },
     patchFiles: [],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
-    ...(process.argv[5] === undefined ? {} : {
+    ...(positionals[3] === undefined ? {} : {
       packageManager: {
         command: process.execPath,
-        args: ['--expose-internals', process.argv[5]],
+        args: ['--expose-internals', positionals[3]],
         env: {
           ELECTRON_RUN_AS_NODE: '1',
           DSH_DESKTOP_NODE_EXECUTABLE: process.execPath,
-          PATH: `${process.argv[6] ?? ''}${delimiter}${process.env.PATH ?? ''}`,
+          PATH: `${positionals[4] ?? ''}${delimiter}${process.env.PATH ?? ''}`,
         },
       },
     }),
@@ -96,6 +98,7 @@ async function main(): Promise<void> {
   })
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
+  installDesktopTextureTransport(ctx, frameReceiverPath)
   control.updateTasks = installDesktopUpdateTaskControl(ctx)
   control.quitInspection = installDesktopQuitInspection(ctx)
   await installDesktopNavigation(ctx, runtimeDir, dependencies.node)

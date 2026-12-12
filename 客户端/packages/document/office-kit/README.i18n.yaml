@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/document/office-kit/README.md
+/:
+  en: 47b6324ef8b745af
+  zh: 7bc0eeaaf666cf2c
+/deepseek-ai-dsh-office-kit:
+  en: 37156fb2f1de123c
+  zh: 44b77def8f181d4b
+/deepseek-ai-dsh-office-kit/summary:
+  en: c3b84b1ca06deb3e
+  zh: 8c9565bb6f2cf7a9
+/deepseek-ai-dsh-office-kit/use-this-package:
+  en: 0af30a277a5b1acc
+  zh: 5d5fcda3a79b00ff
+/deepseek-ai-dsh-office-kit/native-read-only-documents:
+  en: 0380c924fefa3d82
+  zh: 614ffebadfb84cd3
+/deepseek-ai-dsh-office-kit/ownership-and-cancellation:
+  en: fffb0fdf430f3758
+  zh: 5e7afdb39cdad4c9
+/deepseek-ai-dsh-office-kit/model-experience:
+  en: 0fe3ed36bc904d34
+  zh: f80d7897736688d0
+/deepseek-ai-dsh-office-kit/model-experience/kv-cache-effect:
+  en: 6b8504fc3a7c7298
+  zh: 48b78215b038b82f
+/deepseek-ai-dsh-office-kit/known-limitations-and-deferred-work:
+  en: 0c5a213a670be9fa
+  zh: acfff50742eb27ff

@@ -1,0 +1,10 @@
+# Optional native capability only. Never installed by the base, Web or Desktop profiles.
+- insert:
+    - id: cua-provider-registry
+      name: '@deepseek-ai/dsh-computer-use'
+    - id: cua-windows
+      name: '@deepseek-ai/dsh-experimental-cua-windows'
+      disabled: true
+    - id: cua-macos
+      name: '@deepseek-ai/dsh-experimental-cua-macos'
+      disabled: true

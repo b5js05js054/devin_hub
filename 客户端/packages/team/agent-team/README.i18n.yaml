@@ -1,0 +1,100 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/team/agent-team/README.md
+/:
+  en: 15595c1b85662861
+  zh: bf97435ad9734af9
+/deepseek-ai-dsh-agent-team:
+  en: 7b6634fba007904f
+  zh: ba0ef9d7e8802685
+/deepseek-ai-dsh-agent-team/summary:
+  en: 34e4b2fb14018bb7
+  zh: fa8aea7e4c3da303
+/deepseek-ai-dsh-agent-team/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-agent-team/use-this-package:
+  en: 9e2f089faee6deb0
+  zh: 7fe98d3467697af3
+/deepseek-ai-dsh-agent-team/use-this-package/when-to-choose-it:
+  en: 5952bcd6981bbbe0
+  zh: 7f65d17fbe3fed67
+/deepseek-ai-dsh-agent-team/use-this-package/smallest-working-setup:
+  en: 7123a35f9f346256
+  zh: 3251df54120c78f1
+/deepseek-ai-dsh-agent-team/use-this-package/teammates:
+  en: 5bae7ff8160664b5
+  zh: 35007f9bee9ec2df
+/deepseek-ai-dsh-agent-team/use-this-package/messages-between-teammates:
+  en: f77d9811915a8021
+  zh: a49a58f20e7033a6
+/deepseek-ai-dsh-agent-team/use-this-package/shared-task-board:
+  en: 43b807660257a7e5
+  zh: ca245ada94aa0dd2
+/deepseek-ai-dsh-agent-team/use-this-package/waiting-and-interruption:
+  en: f8e38ccf6295b375
+  zh: 44f008e23613c0af
+/deepseek-ai-dsh-agent-team/use-this-package/what-success-and-failure-look-like:
+  en: a7255a6e1b5c0e96
+  zh: 0551f949a8fa16ee
+/deepseek-ai-dsh-agent-team/understand-the-implementation:
+  en: 6a18034f1ccc247a
+  zh: e08b0eb0ccb41ea8
+/deepseek-ai-dsh-agent-team/understand-the-implementation/design-philosophy:
+  en: 9034f3b96f68dee4
+  zh: 4ea926474d3a8c24
+/deepseek-ai-dsh-agent-team/understand-the-implementation/source-map:
+  en: d96ba512b8327751
+  zh: 21481c29cf5af19a
+/deepseek-ai-dsh-agent-team/understand-the-implementation/team-identity-and-roster:
+  en: 2389048c1a494ed3
+  zh: 7e72acd6b83ea248
+/deepseek-ai-dsh-agent-team/understand-the-implementation/direct-messages-and-historical-compatibility:
+  en: d9e8743b355e4e03
+  zh: 157a4e5892055f52
+/deepseek-ai-dsh-agent-team/understand-the-implementation/shared-task-board:
+  en: 2dc37ba97a8a7178
+  zh: 96bd24033030e19d
+/deepseek-ai-dsh-agent-team/understand-the-implementation/waiting-and-interruption:
+  en: 29eebf85f25d8d8b
+  zh: 6976a482f65b4989
+/deepseek-ai-dsh-agent-team/understand-the-implementation/durability-model:
+  en: fc66aec546b346a6
+  zh: 018c29ac483227c5
+/deepseek-ai-dsh-agent-team/understand-the-implementation/disposal:
+  en: 1ab85c222190e8a1
+  zh: 26942c450030224b
+/deepseek-ai-dsh-agent-team/further-exploration:
+  en: 5c8286502fd13e59
+  zh: 7ec6adb68f86890a
+/deepseek-ai-dsh-agent-team/further-exploration/browser-projection:
+  en: f429d5976fb133c9
+  zh: 4ffae7b0b1fcfc16
+/deepseek-ai-dsh-agent-team/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-agent-team/model-experience/peer-messages:
+  en: 7a72088145dd45ec
+  zh: 6763071c604c2edd
+/deepseek-ai-dsh-agent-team/model-experience/peer-messages/what-the-model-sees:
+  en: 7f91efc3d5518975
+  zh: cbc3315945e14700
+/deepseek-ai-dsh-agent-team/model-experience/peer-messages/token-effect:
+  en: e04b779fa89ef96f
+  zh: 309a4fbe77d04c39
+/deepseek-ai-dsh-agent-team/model-experience/peer-messages/kv-cache-effect:
+  en: af2993419835b838
+  zh: b2a4fea055d5cdf4
+/deepseek-ai-dsh-agent-team/known-limitations-and-deferred-work:
+  en: f48e2b6d3d1f0b45
+  zh: 0b57e272c26e03c0
+/deepseek-ai-dsh-agent-team/known-limitations-and-deferred-work/dev-note:
+  en: 498e4cf9fe5741a7
+  zh: 9d2bab630e655c99
+/deepseek-ai-dsh-agent-team/known-limitations-and-deferred-work/dev-note/compatibility:
+  en: f088784a8e4f001c
+  zh: 2ae187d146a51d25
+/deepseek-ai-dsh-agent-team/known-limitations-and-deferred-work/dev-note/future-directions:
+  en: 47db5ef4a130f48e
+  zh: a2e16237af049483

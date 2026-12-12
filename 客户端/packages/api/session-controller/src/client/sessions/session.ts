@@ -29,6 +29,7 @@ import type {
   SessionEventLike, SessionEventLikeEntry, SessionLiveEventEntry,
 } from '../contract/events.ts'
 import { Notifier } from './notifier.ts'
+import { tailWindowStart } from './tail-window.ts'
 import { isRemoteFailure } from '@deepseek-ai/dsh-api-gateway/client'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -110,6 +111,9 @@ export class Session implements SessionFace {
   /** The running jump loop's completion, shared by retargeting callers. */
   private jumpPromise: Promise<void> | null = null
   private pendingHistory: PendingHistory | null = null
+  /** Raw older records remain local for paging; only their assembled visible window is released. */
+  private bufferedHistory: { entries: readonly SessionLiveEventEntry[]; hasMore: boolean } | undefined
+  private historyRetained = true
   private readonly stopObservingInbox: () => void
   private readonly assistantStream = new ClientAssistantStream()
   private running = false
@@ -421,16 +425,14 @@ export class Session implements SessionFace {
     this.loadingOlder = true
     this.notifier.markDirty()
     try {
-      await events.prepend({
-        beforeSeq: this.baseSeq,
-        ...HISTORY_PAGE_OPTIONS,
-      })
+      await this.prependHistory(events, this.baseSeq, HISTORY_PAGE_OPTIONS)
     } catch (error) {
       if (!isRemoteFailure(error)) {
         console.error('[session-controller] loadOlder failed:', error)
       }
     } finally {
       this.loadingOlder = false
+      this.bufferOlder()
       this.notifier.markDirty()
     }
   }
@@ -468,7 +470,7 @@ export class Session implements SessionFace {
         while (pending.hasMore && this.jumpTargetSeq !== null && pending.beforeSeq > this.jumpTargetSeq) {
           if (generation !== this.openGeneration) return
           const before = pending.beforeSeq
-          await events.prepend({ beforeSeq: before, ...JUMP_PAGE_OPTIONS })
+          await this.prependHistory(events, before, JUMP_PAGE_OPTIONS)
           // No-progress guard: an empty or dropped page that still claims more
           // history must end the loop, not spin it.
           if (pending.beforeSeq >= before) return
@@ -485,6 +487,7 @@ export class Session implements SessionFace {
         if (generation === this.openGeneration && pending.pages.length > 0) {
           this.prependWindow(pending.pages.reverse().flat(), pending.hasMore)
         }
+        this.bufferOlder()
         this.notifier.markDirty()
       }
     })()
@@ -497,6 +500,7 @@ export class Session implements SessionFace {
   async resync(): Promise<void> {
     if (this.openState === 'cold') return // never opened: no window to rebuild (doOpen flips to 'loading' synchronously, so cold implies no in-flight open)
     this.openGeneration++
+    this.bufferedHistory = undefined
     const events = this.events
     this.events = undefined
     await events?.dispose()
@@ -506,6 +510,17 @@ export class Session implements SessionFace {
     this.baseSeq = SessionLogOffset(0)
     this.notifier.markDirty()
     await this.open()
+  }
+
+  /**
+   * Keep the complete visible event window while a reference retains a computation.
+   * With none retained, older records leave the window after in-flight paging settles; raw records remain buffered.
+   * @param retained - whether any reference holds a computation facet.
+   */
+  setHistoryRetained(retained: boolean): void {
+    if (retained === this.historyRetained) return
+    this.historyRetained = retained
+    if (!retained) this.bufferOlder()
   }
 
   // ---- Subscription API (useSyncExternalStore direct wiring) ----
@@ -616,12 +631,43 @@ export class Session implements SessionFace {
       else this.retireFailedSubmission(requestId)
     }
     this.openGeneration++
+    this.bufferedHistory = undefined
     const events = this.events
     this.events = undefined
     await events?.dispose()
   }
 
   // ---- Private ----
+
+  private async prependHistory(
+    events: SessionEventStream, beforeSeq: SessionLogOffset,
+    options: typeof HISTORY_PAGE_OPTIONS,
+  ): Promise<void> {
+    const buffered = this.bufferedHistory
+    if (buffered === undefined) {
+      await events.prepend({ beforeSeq, ...options })
+      return
+    }
+    const start = tailWindowStart(buffered.entries, options.turnWindow)
+    this.bufferedHistory = start === 0 ? undefined : { ...buffered, entries: buffered.entries.slice(0, start) }
+    this.prependWindow(buffered.entries.slice(start), start > 0 || buffered.hasMore)
+  }
+
+  private bufferOlder(): void {
+    if (this.historyRetained || this.loadingOlder || this.events === undefined) return
+    const entries = this.eventSource.getSnapshot().entries
+    const start = tailWindowStart(entries, HISTORY_PAGE_OPTIONS.turnWindow)
+    if (start === 0) return
+    const older = entries.slice(0, start).filter((entry): entry is SessionLiveEventEntry => entry.type === 'event')
+    this.bufferedHistory = {
+      entries: [...this.bufferedHistory?.entries ?? [], ...older],
+      hasMore: this.bufferedHistory?.hasMore ?? this.hasMore,
+    }
+    this.baseSeq = SessionLogOffset((entries[start] as SessionEventLikeEntry).event.seq)
+    this.hasMore = true
+    this.eventSource.replace(entries.slice(start), true)
+    this.notifier.markDirty()
+  }
 
   /** @param generation - openGeneration at launch; stale passes cannot publish after replacement. */
   private async doOpen(generation: number): Promise<void> {
@@ -685,6 +731,7 @@ export class Session implements SessionFace {
     // A durable gap-repair page has no assistant baseline. Clearing transient
     // attempts makes a held notification reopen follow once for an atomic
     // page/baseline pair instead of applying it to an unrelated repair cut.
+    this.bufferedHistory = undefined
     const visible = this.assistantStream.replace(entries, assistantStream)
     this.baseSeq = SessionLogOffset(entries[0]?.event.seq ?? 0)
     this.hasMore = hasMore
@@ -714,6 +761,7 @@ export class Session implements SessionFace {
         this.observeSubmissionInsertions(target, inbox?.[target] ?? [], 0, projections.asOfSeq)
       }
     }
+    this.bufferOlder()
     this.notifier.markDirty()
   }
 
@@ -767,6 +815,7 @@ export class Session implements SessionFace {
     if (event.type === 'turn/start') this.firstPromptPendingTurn = false
     if (event.type === 'turn/end') this.completedSeq = event.seq
     this.eventSource.append(entry)
+    if (event.type === 'turn/end') this.bufferOlder()
     // After the feed append: the conversation assembly's animation frame is
     // registered by the feed subscribers above, so the echo-retirement frame
     // scheduled here always runs after the durable node became renderable.

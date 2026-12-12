@@ -1,5 +1,5 @@
 /** Host HTTP bridge for browser-client RPC. */
-import type { Context } from '@deepseek-ai/cordis'
+import { Service, type Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-attachment'
@@ -10,7 +10,7 @@ import { API_PATH } from './api-path.ts'
 import { CONNECT_PATH } from './connect-protocol.ts'
 import { bridge, DEFAULT_MAX_REQUEST_BODY_BYTES } from './http-bridge.ts'
 import { assertTrustedAuthority } from './api-request-trust.ts'
-import { BrowserAuth } from './browser-auth.ts'
+import TokenAuthentication from '@deepseek-ai/dsh-host-authentication-token'
 import { HostConnectionService } from './rpc-host.ts'
 import { ConnectionRecoveryConfigSchema, resolveConnectionConfig, type ConnectionRecoveryConfig } from './recovery-config.ts'
 
@@ -90,10 +90,12 @@ function assertImageBodyCapacity(ctx: Context, maxRequestBodyBytes: number): voi
 }
 
 /** Services required before providing Connection. */
-export const inject = ['credentials']
+export const inject = []
 
 /** Browser authentication, request limits, and connection recovery configuration. */
 export interface ConnectionConfig {
+  /** Explicit external providers disable legacy browser/API token creation. Default: token. */
+  authentication?: 'token' | 'external'
   /** Browser recovery timing, injected into each served page. */
   recovery?: ConnectionRecoveryConfig
   /**
@@ -110,6 +112,7 @@ export interface ConnectionConfig {
 }
 
 export const Config: z<ConnectionConfig> = z.object({
+  authentication: z.union([z.const('token'), z.const('external')]).default('token'),
   recovery: ConnectionRecoveryConfigSchema.default({}),
   trustedHosts: z.array(String).default([]),
   cookieMaxAgeDays: z.natural().min(1).default(30),
@@ -124,6 +127,19 @@ export const Config: z<ConnectionConfig> = z.object({
  * @param config - resolved plugin config (schema defaults applied).
  */
 export async function apply(ctx: Context, config?: ConnectionConfig): Promise<void> {
+  resolveConnectionConfig(config?.recovery)
+  assertImageBodyCapacity(ctx, config?.maxRequestBodyBytes ?? DEFAULT_MAX_REQUEST_BODY_BYTES)
+  if (config?.authentication === 'external' || ctx.get('credentials') !== undefined) return install(ctx, config)
+  const ready = Promise.withResolvers<void>()
+  ctx.inject(['credentials'], async (scope) => {
+    try { await install(scope, config); ready.resolve() }
+    catch (error) { ready.reject(error); throw error }
+  })
+  await ready.promise
+}
+
+/** Mount the carrier only after its selected credential prerequisites are available. */
+async function install(ctx: Context, config?: ConnectionConfig): Promise<void> {
   const recovery = resolveConnectionConfig(config?.recovery)
   // The Loader resolves schema defaults; hand-built test contexts may pass none.
   const trustedHosts = config?.trustedHosts ?? []
@@ -133,11 +149,15 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
   // silently authorizing its hostname prefix at request time.
   for (const entry of trustedHosts) assertTrustedAuthority(entry)
   assertImageBodyCapacity(ctx, maxRequestBodyBytes)
-  const connection = new HostConnectionService(
-    ctx,
-    trustedHosts,
-    await BrowserAuth.create(ctx.root, ctx.credentials, cookieMaxAgeDays),
-  )
+  const credentials = ctx.get('credentials')
+  if (config?.authentication !== 'external' && credentials === undefined) {
+    throw new Error('client-connection: token authentication requires credentials; mount a provider or select external authentication')
+  }
+  const connection = new HostConnectionService(ctx, trustedHosts)
+  if (config?.authentication !== 'external') {
+    const token = new TokenAuthentication(ctx, { cookieMaxAgeDays })
+    await token[Service.init]()
+  }
   ctx.inject(['webServer'], (webCtx) => {
     assertImageBodyCapacity(webCtx, maxRequestBodyBytes)
     webCtx.on('webserver/index-inject', (table) => {

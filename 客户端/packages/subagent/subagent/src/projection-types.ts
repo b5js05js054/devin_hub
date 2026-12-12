@@ -10,6 +10,8 @@ import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 export type SubagentCatalogEntry =
   & {
     readonly id: SessionId
+    /** Sibling-unique short name; absent on historical catalog records. */
+    readonly name?: string
     readonly createdAt: number
   }
   & (

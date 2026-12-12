@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-New commands start in the Session's current working directory. Relative `workdir` values resolve from that directory; per-call overrides and background jobs do not change it.
+Mount `dsh-execution-world` alongside this tool. Each call resolves its captured filesystem, optional shell, directory, and standing sandbox policy through `executionWorlds`. With no explicit environment selection, commands retain the Session's current working directory. Relative `workdir` values resolve through that world's filesystem, not the Host platform. Nested calls inherit their root's selection; a selected world without a shell fails instead of using the Host executor. Background starters retain the same captured shell, and per-call directory overrides do not change the Session or permission roots.
 
 Load this plugin in any composition where the agent should run PowerShell commands — typically a Windows composition whose `ctx.shell` is backed by a PowerShell executor. It registers the `pwsh` tool once the executor provider and the `dsh-shell-env` registry are mounted.
 

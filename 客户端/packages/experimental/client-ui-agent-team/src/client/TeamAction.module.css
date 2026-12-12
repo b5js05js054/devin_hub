@@ -122,6 +122,17 @@
   margin-top: 8px;
 }
 
+.mode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 4px 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+}
+
 .roster {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

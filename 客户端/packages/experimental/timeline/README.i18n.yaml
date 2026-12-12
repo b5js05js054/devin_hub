@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/timeline/README.md
+/:
+  en: 8f747724846b0721
+  zh: 6d7a787e3d5d0d2d
+/timeline:
+  en: 5050791e05aed9eb
+  zh: cd1b9c1694edda22
+/timeline/use:
+  en: ec4e9e04815464c4
+  zh: 251409ca62397d25
+/timeline/reports-and-costs:
+  en: 160bf0ebcd7da784
+  zh: e6517df5548d7db9
+/timeline/persistence:
+  en: 9feaffb1a11d7b05
+  zh: a2011c2a4bebe00f
+/timeline/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/timeline/model-experience/task-tools-and-optional-interval-requests:
+  en: 338e7a4157e35fe1
+  zh: da6c86dbd3e9c985
+/timeline/model-experience/task-tools-and-optional-interval-requests/what-the-model-sees:
+  en: 19cc1fa19cef4a2c
+  zh: f63893094e220b3a
+/timeline/model-experience/task-tools-and-optional-interval-requests/token-effect:
+  en: 0dbfc916483bfe8a
+  zh: dd62f97abb9ac772
+/timeline/model-experience/task-tools-and-optional-interval-requests/kv-cache-effect:
+  en: 38ac0ac715c24087
+  zh: df96ded31f8057d2
+/timeline/known-limitations-and-deferred-work:
+  en: a9f7c8fbbd9dd835
+  zh: 90cb636c1ddc363e

@@ -1,0 +1,68 @@
+# Standalone opt-in profile: no base, model adapter or Web application.
+- insert:
+    - id: session
+      name: '@deepseek-ai/dsh-session'
+    - id: session-projection
+      name: '@deepseek-ai/dsh-session-projection'
+    - id: attachment-local
+      name: '@deepseek-ai/dsh-attachment-local'
+    - id: working-directory
+      name: '@deepseek-ai/dsh-working-directory'
+    - id: filesystem
+      name: '@deepseek-ai/dsh-fs-local'
+    - id: subprocess
+      name: '@deepseek-ai/dsh-subprocess-local'
+    - id: sandbox
+      name: '@deepseek-ai/dsh-sandbox-local'
+    - id: sandbox-policy
+      name: '@deepseek-ai/dsh-sandbox-policy'
+      config:
+        mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+        workspaceRoot: !!js process.env.DSH_CUA_WORKSPACE ?? dshHomePath('cua-mcp', 'workspace')
+    - id: tools
+      name: '@deepseek-ai/dsh-tools'
+    - id: system-prompt
+      name: '@deepseek-ai/dsh-system-prompt'
+      config:
+        includeHarnessIdentity: false
+        includeRuntimeContext: false
+        personaPrefix: ''
+    - id: user-questions
+      name: '@deepseek-ai/dsh-user-questions'
+    # Empty hub satisfies Agent creation; no adapter or model turn is mounted.
+    - id: llm
+      name: '@deepseek-ai/dsh-llm'
+    - id: agent
+      name: '@deepseek-ai/dsh-agent'
+    - id: agent-loop
+      name: '@deepseek-ai/dsh-agent-loop'
+      config:
+        agents: []
+    - id: cua-program-runtime
+      name: '@deepseek-ai/dsh-ptc-runtime-node'
+      config:
+        executionMode: persistent-in-memory
+        replScoped: true
+    - id: cua-provider-registry
+      name: '@deepseek-ai/dsh-computer-use'
+    - id: cua-windows
+      name: '@deepseek-ai/dsh-experimental-cua-windows'
+      disabled: !!js process.platform !== 'win32' || process.env.DSH_CUA_NATIVE !== '1'
+      config:
+        screenshotTarget:
+          width: 2048
+          height: 2048
+          maxImageBytes: 2097152
+    - id: cua-macos
+      name: '@deepseek-ai/dsh-experimental-cua-macos'
+      disabled: !!js process.platform !== 'darwin' || process.env.DSH_CUA_NATIVE !== '1'
+      config:
+        screenshotTarget:
+          width: 2048
+          height: 2048
+          maxImageBytes: 2097152
+    - id: cua-mcp
+      name: '@deepseek-ai/dsh-experimental-cua-mcp'
+      config:
+        consent: !!js process.env.DSH_CUA_CONSENT ?? 'elicit'
+        workspace: !!js process.env.DSH_CUA_WORKSPACE ?? dshHomePath('cua-mcp', 'workspace')

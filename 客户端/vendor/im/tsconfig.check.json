@@ -1,0 +1,29 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rewriteRelativeImportExtensions": false,
+    "noImplicitThis": false,
+    "composite": false,
+    "incremental": false,
+    "rootDir": "../..",
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false,
+    "noImplicitOverride": false,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noImplicitAny": false,
+    "jsx": "react-jsx"
+  },
+  "include": [
+    "*/src/**/*.ts",
+    "*/tests/**/*.ts",
+    "*/tests/**/*.tsx",
+    "../element/src/**/*.ts",
+    "../http/src/**/*.ts",
+    "../http/tests/**/*.ts",
+    "../fetch-file/src/**/*.ts",
+    "../fetch-file/tests/**/*.ts"
+  ],
+  "references": []
+}

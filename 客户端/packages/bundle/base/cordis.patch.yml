@@ -125,6 +125,15 @@
     - id: credentials
       name: '@deepseek-ai/dsh-credentials-local'
 
+    - id: deepseek-auth
+      name: '@deepseek-ai/dsh-deepseek-auth'
+
+    - id: office-kit
+      name: '@deepseek-ai/dsh-office-kit'
+
+    - id: tool-document
+      name: '@deepseek-ai/dsh-tool-document'
+
     # The pi-ai multi-provider twin, mounted dormant: zero routes (and no extra
     # models in the picker) until a `llm-pi-ai:` settings section supplies provider
     # profiles — then those routes register live, keys resolving per request
@@ -163,6 +172,9 @@
     # Shared projection registry: subagent catalog identity (mode/label) folds
     # through its registered units, so the `list_agents` surface below fails
     # loud without it; web layers reuse this same mount for list rows.
+    - id: execution-world
+      name: '@deepseek-ai/dsh-execution-world'
+
     - id: working-directory
       name: '@deepseek-ai/dsh-working-directory'
 
@@ -304,6 +316,12 @@
       name: '@deepseek-ai/dsh-agent-instructions'
       config:
         maxBytes: 65536
+
+    - id: cli-account
+      name: '@deepseek-ai/dsh-cli-account'
+
+    - id: upstream-skills
+      name: '@deepseek-ai/dsh-upstream-skills'
 
     - id: skill
       name: '@deepseek-ai/dsh-skill'

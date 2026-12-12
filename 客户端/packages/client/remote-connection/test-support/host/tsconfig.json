@@ -1,0 +1,29 @@
+{
+  "extends": "../../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../../lib/test-host",
+    "tsBuildInfoFile": "../../lib/test-host/tsconfig.tsbuildinfo",
+    "strict": true,
+    "noEmitOnError": true,
+    "disableSourceOfProjectReferenceRedirect": true
+  },
+  "files": [
+    "index.ts",
+    "types.ts"
+  ],
+  "references": [
+    { "path": "../../../../../vendor/cordis" },
+    { "path": "../../../../../vendor/include" },
+    { "path": "../../../../../vendor/loader" },
+    { "path": "../../../../credentials/credentials-local" },
+    { "path": "../../../../host/webserver" },
+    { "path": "../../../connection/tsconfig.host.json" },
+    { "path": "../../../../typert/registry" },
+    { "path": "../../../../typert/loader" },
+    { "path": "../../../../api/gateway/tsconfig.host.json" },
+    { "path": "../../../../api/remote-access/tsconfig.host.json" },
+    { "path": "../../../../util/launch-environment" },
+    { "path": "../../tsconfig.host.json" }
+  ]
+}

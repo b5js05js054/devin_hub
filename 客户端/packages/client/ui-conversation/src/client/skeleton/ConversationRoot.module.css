@@ -15,27 +15,6 @@
   min-width: 0;
 }
 
-.sessionPanel {
-  flex: 0 0 clamp(240px, 30%, 360px);
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-}
-
-.sessionPanel:not(:has(> :global([data-slot='conversation.session.panel']) > *)) {
-  display: none;
-}
-
-@container conversation-main (max-width: 720px) {
-  .mainBody {
-    flex-direction: column;
-  }
-
-  .sessionPanel {
-    flex: 0 1 auto;
-    max-height: 45%;
-  }
-}
 
 /* 76px with its rule: the height of the Sidebar's tab strip and header row
    (ui-dockkit `.tabStrip` 38px + the pane header's 38px), so the two rules
@@ -301,11 +280,13 @@ button.crumb:hover {
 }
 
 .widthHandle[data-side='left'] {
-  right: calc(50% + var(--dsh-chat-content-width) / 2 + 24px);
+  right: calc(50% + var(--dsh-chat-end-inset, 0px) / 2 + var(--dsh-chat-content-width) / 2 + 24px);
+  width: min(10px, calc((100% - var(--dsh-chat-end-inset, 0px) - var(--dsh-chat-content-width)) / 2 - 48px));
 }
 
 .widthHandle[data-side='right'] {
-  left: calc(50% + var(--dsh-chat-content-width) / 2 + 24px);
+  left: calc(50% - var(--dsh-chat-end-inset, 0px) / 2 + var(--dsh-chat-content-width) / 2 + 24px);
+  width: min(10px, calc((100% + var(--dsh-chat-end-inset, 0px) - var(--dsh-chat-content-width)) / 2 - 48px));
 }
 
 /* The glow: a short 2px bar following the captured pointer's Y, centered in the strip
@@ -372,10 +353,6 @@ button.crumb:hover {
   gap: var(--dsh-composer-stack-gap);
 }
 
-.quoteButton {
-  align-self: center;
-}
-
 /* Common seat for the composer chain (fallback + elected overlay siblings). */
 .composerSeat {
   display: flex;
@@ -423,12 +400,18 @@ button.crumb:hover {
   --dsh-composer-card-max-width: calc(var(--dsh-chat-content-width) + 32px);
   --dsh-composer-side-clearance: 16px;
   --dsh-composer-dock-inset: 8px;
+  --dsh-chat-end-reserve-max: calc(var(--dsh-conversation-viewport-width, 0px) - var(--dsh-chat-content-width) - 32px);
+  --dsh-chat-end-inset: min(
+    max(0px, calc((var(--dsh-chat-end-reserve-max) - var(--dsh-chat-end-reserve, 0px)) * 10000000 + 1000px)),
+    calc(2 * max(0px, var(--dsh-chat-end-reserve, 0px) - (var(--dsh-conversation-viewport-width, 0px) - var(--dsh-chat-content-width)) / 2))
+  );
 }
 
 .embeddedBody {
   overflow: hidden;
   --dsh-chat-content-width: min(calc(100% - 32px), 920px);
   --dsh-composer-card-max-width: min(calc(100% - 16px), 952px);
+  --dsh-chat-end-inset: 0px;
   --dsh-composer-side-clearance: 8px;
   --dsh-composer-dock-inset: 8px;
 }
@@ -442,6 +425,7 @@ button.crumb:hover {
      `.list`, ui-sidebar-files FilesBody `.body`): the bar sits 2px clear of
      the column's edge instead of flush against it. */
   margin-right: 2px;
+  padding-inline-end: var(--dsh-chat-end-inset, 0px);
   overflow-y: auto;
   /* Reserved unconditionally: the composer seat rides this box's content box in
      Chat and its padding box under a view's composer overlay, so an `auto`

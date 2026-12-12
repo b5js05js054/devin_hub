@@ -58,6 +58,9 @@ export function ConversationContent(props: ConversationContentProps) {
     if (seat === null || scroller === null) return
     seatObserver.current = new ResizeObserver(() => {
       scroller.style.setProperty('--dsh-composer-height', `${seat.offsetHeight}px`)
+      scroller.parentElement?.style.setProperty('--dsh-conversation-viewport-width', `${scroller.clientWidth}px`)
+      scroller.parentElement?.style.setProperty('--dsh-conversation-viewport-height', `${scroller.clientHeight}px`)
+      scroller.parentElement?.style.setProperty('--dsh-composer-height', `${seat.offsetHeight}px`)
       scroller.style.setProperty(
         '--dsh-conversation-viewport-height',
         `${scroller.clientHeight}px`,
@@ -172,7 +175,7 @@ export function ConversationContent(props: ConversationContentProps) {
       {hero && <HeroShell t={t} renderSlot={renderSlot} />}
       {hero && heroWorkspaceRow}
       {zone !== undefined && renderSlot('conversation.input.dock', zone)}
-      {canQuote && body !== null ? <QuoteSelection key={sessionId} body={body} appendQuote={appendQuote} t={t} /> : null}
+      {canQuote && body !== null ? <QuoteSelection key={sessionId} body={body} appendQuote={appendQuote} renderSlot={renderSlot} /> : null}
       {inputBar}
     </div>
   )
@@ -198,6 +201,7 @@ export function ConversationContent(props: ConversationContentProps) {
       ref={setBody}
       className={clsx(css.body, props.variant === 'embedded' && css.embeddedBody)}
       data-conversation-content=""
+      data-conversation-variant={props.variant}
       data-conversation-session={sessionId}
       data-conversation-region="chat"
       data-content-phase={phase}

@@ -16,6 +16,8 @@ const SKILL_NAMES = ['office', 'office-docx', 'office-pptx', 'office-xlsx', 'off
 export interface Config {
   /** Absolute assets directory containing skill folders; defaults to packaged assets. */
   assetRoot?: string
+  /** Keep six legacy skill names callable; false exposes only the unified office entry. Defaults to false. */
+  legacySkills?: boolean
   /** Standalone Node executable; defaults to the current executable outside Electron and SEA. */
   node?: string
   /** Absolute LibreOffice Kit CLI entry; false explicitly disables CLI access. */
@@ -25,6 +27,7 @@ export interface Config {
 /** Validated resource configuration. */
 export const Config: z<Config> = z.object({
   assetRoot: z.string().min(1),
+  legacySkills: z.boolean().default(false),
   node: z.string().min(1),
   cli: z.union([z.string().min(1), z.const(false)]),
 })
@@ -69,7 +72,8 @@ function officeRuntime(config: Config): string {
 export function apply(ctx: Context, config: Config = {}): void {
   const assetRoot = config.assetRoot ?? fileURLToPath(new URL('../assets/', import.meta.url))
   if (!isAbsolute(assetRoot)) throw new Error('skill-office: assetRoot must be an absolute directory')
-  const candidates: SkillCandidate[] = SKILL_NAMES.map((skillName) => {
+  const names = config.legacySkills === true ? SKILL_NAMES : ['office'] as const
+  const candidates: SkillCandidate[] = names.map((skillName) => {
     const directory = join(assetRoot, skillName)
     const path = join(directory, 'SKILL.md')
     const { description } = parseSkill(readFileSync(path, 'utf8'), path)

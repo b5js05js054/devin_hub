@@ -152,6 +152,44 @@ export class WorkingDirectoryService extends Service {
   }
 
   /**
+   * Capture the committed directory and provider without filesystem I/O. The returned resolver
+   * validates that fixed directory once, restoring the original project when unavailable. Recovery
+   * commits only if the Session still selects the captured value.
+   * @param agent - exact owner of the directory snapshot.
+   * @param signal - optional cancellation of its later validation; omission follows service lifetime.
+   * @returns lazy directory validation shared by repeated calls to this resolver.
+   */
+  capture(agent: Agent, signal?: AbortSignal): () => Promise<string> {
+    const session = agent.session
+    const current = this.get(session)
+    const original = session.header.cwd ?? this.defaultDirectory
+    const fs = this.ctx.fs
+    let resolved: Promise<string> | undefined
+    return () => resolved ??= this.serialize(agent, signal, async (control) => {
+      const target = await fs.resolve(current, { signal: control })
+      const info = await fs.stat(target, control)
+      control.throwIfAborted()
+      agent.ctx.fiber.assertActive()
+      if (info?.type === 'directory') {
+        if (this.get(session) === current && this.ctx.sessionProjections.stateOf(session, 'workingDirectory') === null) {
+          session.append('working-directory/change', { cwd: current })
+        }
+        return current
+      }
+      const fallback = await fs.resolve(original, { cwd: original, signal: control })
+      const fallbackInfo = await fs.stat(fallback, control)
+      control.throwIfAborted()
+      agent.ctx.fiber.assertActive()
+      if (fallbackInfo?.type !== 'directory') {
+        throw new Error(`working-directory: directory does not exist: ${JSON.stringify(original)}`)
+      }
+      const restored = fs.processPath(fallback)
+      if (this.get(session) === current) this.commit(agent, restored, true, control)
+      return restored
+    })
+  }
+
+  /**
    * Change one Session's directory without changing existing processes or permissions.
    * @param agent - live or unpublished Agent owning the Session.
    * @param path - absolute path or a path relative to its current directory.

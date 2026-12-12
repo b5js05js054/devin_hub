@@ -6,6 +6,7 @@ import { globSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
+import type { UserConfigFn } from 'tsdown'
 import { TypeScriptProject } from './ts-project.ts'
 
 const GATE = 'verify-client-packages'
@@ -354,7 +355,10 @@ function collectModuleViolations(facts: ClientPackageFacts): string[] {
       if (supplier === pkg.name) {
         violations.push(pkg.manifest + ': dsh.client.external names its own row ' + JSON.stringify(specifier))
       } else if (supplier !== undefined) {
-        if (pkg.manifest.startsWith('packages/client/')) {
+        const sharedRealmError = pkg.manifest === 'packages/client/script-realm-iframe/package.json'
+          && pkg.name === '@deepseek-ai/dsh-client-script-realm-iframe'
+          && specifier === '@deepseek-ai/dsh-client-script-realm/client'
+        if (pkg.manifest.startsWith('packages/client/') && !sharedRealmError) {
           violations.push(
             pkg.manifest + ': client feature package requests runtime external ' + JSON.stringify(specifier)
             + '; import shared types only or call an injected Cordis service',
@@ -496,7 +500,12 @@ function stringArray(
   return value as string[]
 }
 
-async function readStaticLinkedRoster(root: string): Promise<Set<string>> {
+/**
+ * Read the static Client roster from each package's Client build configuration.
+ * @param root - repository whose package configurations are inspected.
+ * @returns names of packages using the static Client preset.
+ */
+export async function readStaticLinkedRoster(root: string): Promise<Set<string>> {
   const presetUrl = pathToFileURL(resolve(import.meta.dirname, '..', STATIC_PRESET_SOURCE)).href
   const preset = await import(presetUrl) as { isStaticLinkedConfig?: unknown }
   if (typeof preset.isStaticLinkedConfig !== 'function') {
@@ -507,9 +516,9 @@ async function readStaticLinkedRoster(root: string): Promise<Set<string>> {
   for (const configPath of globSync(CONFIG_GLOB, { cwd: root }).map(normalizePath).sort()) {
     const loaded = await import(pathToFileURL(resolve(root, configPath)).href) as { default?: unknown }
     if (typeof loaded.default !== 'function') continue
-    const configs = (loaded.default as (input: { env: Record<string, string> }) => unknown)({
+    const configs = await (loaded.default as UserConfigFn)({
       env: { DSH_BUILD_FACE: 'client' },
-    })
+    }, { ci: process.env.CI === 'true' })
     if (!Array.isArray(configs) || !predicate(configs)) continue
     const manifest = JSON.parse(
       readFileSync(resolve(root, configPath.replace(/tsdown\.config\.ts$/, 'package.json')), 'utf8'),

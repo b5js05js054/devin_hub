@@ -7,6 +7,8 @@ import type { ToolDefinition, ToolExecution } from './index.ts'
 export interface ToolRegistration {
   readonly definition: ToolDefinition
   readonly deferred: boolean
+  /** Registration-owned availability checked after scope restrictions and before discovery. */
+  readonly available?: (scope: ScopeKey | undefined) => boolean
 }
 
 /** The tool inspects registrations and changes which schemas one Agent receives. */

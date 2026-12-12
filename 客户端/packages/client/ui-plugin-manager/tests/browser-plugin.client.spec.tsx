@@ -75,6 +75,9 @@ async function bench(runtime?: SlotTestRuntime) {
         visible: ['alpha'], direct: ['alpha'], nested: [], discoverable: [], restricted: [], runtimeDependencies: { ptcRuntime: 'not-required' as const },
       } })),
       listBundles, listPlugins,
+      readBundleDetail: vi.fn<Context['remote']['pluginManager']['readBundleDetail']>(async () => ({
+        ok: true, value: { status: 'none' },
+      })),
       install: rejectHostWrite, uninstall: rejectHostWrite,
       setBundleEnabled: rejectHostWrite, setPluginEnabled: rejectHostWrite,
       registries: vi.fn(() => Promise.resolve({ ok: true as const, value: { registry: null, fallbackRegistries: [], resolved: null } })),
@@ -143,7 +146,7 @@ describe('ui-plugin-manager browser plugin', () => {
     const retry = view.getByRole('button', { name: 'Retry this page' })
     b.loadBundle.mockClear()
     let releaseDownload!: () => void
-    const download = new Promise<void>(resolve => { releaseDownload = resolve })
+    const download = new Promise<void>((resolve) => { releaseDownload = resolve })
     let activated = false
     b.loadBundle.mockImplementation(async () => {
       await download
@@ -269,7 +272,10 @@ describe('ui-plugin-manager browser plugin', () => {
     const unread = () => { throw new Error('The sidebar icon must not read application state') }
     const glyph = render(<PluginsPanelIcon size={18} active={false}
       usePanelInfo={unread} useSessions={unread} useSessionStatus={unread} useSessionRetainInfo={unread}
-      useWorkspaces={unread} useResource={unread} {...allowAllAccess} />)
+      useWorkspaces={unread} useResource={unread} {...allowAllAccess}
+      useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+      useMediaQuery={() => false}
+      useMobile={() => false} />)
     expect(glyph.container.querySelector('svg')?.getAttribute('width')).toBe('18')
     expect(icon.options).toMatchObject({ id: PANEL_ID, order: 0 })
     expect(icon.locale).toBe(NS)

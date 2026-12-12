@@ -1,6 +1,6 @@
 /** Direct Messages transport with one cancellable lifecycle per model request. */
 
-import { attributionHeaders, COMPACTION_REFUSED_CODE, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
+import { attributionHeaders, COMPACTION_REFUSED_CODE, HarnessError, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, ImageAttachmentAccessResolver, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { DeepSeekLlmApiJson } from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
@@ -76,7 +76,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
     } catch (error) {
       if (timeoutOf(watchdog.signal, 'MESSAGES_IDLE') !== undefined) throw new LlmError('DeepSeek Messages stream idle timeout', 'TIMEOUT', { cause: error })
       if (options.signal?.aborted) throw new LlmError('DeepSeek Messages request aborted', 'ABORTED', { cause: error })
-      if (error instanceof LlmError) throw error
+      if (error instanceof HarnessError) throw error
       throw new LlmError('DeepSeek Messages transport failed', 'TRANSPORT', { cause: error })
     } finally {
       consumer.abort()
@@ -96,7 +96,9 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
       options.messages, connection, options.model, this.dependencies.resolveAttachments?.(), this.imageAccess, signal,
     )
     const auth = await this.dependencies.resolveAuth(connection)
+    if (auth.revoked !== undefined) signal = AbortSignal.any([signal, auth.revoked])
     try {
+      signal.throwIfAborted()
       const files = new RequestFiles(this.files, {
         baseURL: connection.baseURL, headers: auth.headers,
       },
@@ -166,6 +168,9 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         return
       }
     } catch (error) {
+      if (auth.revoked?.aborted) {
+        throw new LlmError('DeepSeek request authorization was withdrawn. Sign in again before retrying.', 'AUTH', { cause: auth.revoked.reason })
+      }
       if (auth.onRequestError !== undefined) {
         let mapped: unknown
         try { mapped = await auth.onRequestError(error) }

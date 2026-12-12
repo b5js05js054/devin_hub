@@ -21,16 +21,18 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-experimental-browser-use-stagehand-native` | `stagehand_act`, `stagehand_extract`, `stagehand_navigate`, `stagehand_observe`, `stagehand_screenshot`, `stagehand_tabs` | `ctx.browserUse`, `ctx.agents`, `ctx.tools`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-browser` | `browser` | `ctx.tools`, `ctx.subprocess`, `ctx.systemPrompt`, `Google Chrome or Microsoft Edge installed on the host` | `tool/call`, `tool/result`, `files the browser saves in the Session output directory` | - | browser runs ordered commands of the packaged agent-browser CLI (`agent-browser`) through ctx.subprocess in a browser owned by the calling Session. The command reference the model follows is the `tool:browser` system-prompt section, not this schema. It is independent of the experimental `ctx.browserUse` providers and does not take their exclusive registration. |
 | `@deepseek-ai/dsh-tool-ask-user` | `ask_user_question` | `ctx.tools`, `ctx.userQuestions` | `tool/call`, `tool/result after an answer or timeout`, `late user/message` | - | ask_user_question keeps the original blocking behavior by default; set `mode: timed` to opt into a foreground timeout and pending result while the question remains answerable. In timed mode, `timeout: -1` keeps that call blocking indefinitely. |
-| `@deepseek-ai/dsh-tools` | `run_code` | `ctx.workingDirectory (Agent executions)`, `ctx.tools`, `ctx.ptcRuntime (execution time)`, `ctx.systemPrompt` | `tool/call`, `one tool/ptc-dispatch-start + tool/ptc-dispatch pair per bridged sub-call`, `tool/result` | - | Owned by the tool registry as a reserved transport outside filterable capability layers under `mode: ptc` (see the PTC mode Agent Note). Under `ptc` it is the registry's only wire contribution; the other visible capabilities are declared in a generated SDK section in the loaded runtime's language, and a program calls them through bindings scheduled under the native concurrency contract (submission-ordered starts and policy; concurrency-safe bodies overlap up to `maxParallelSubCalls`) that re-enter the complete guarded tool pipeline and link each nested execution to this outer result. |
+| `@deepseek-ai/dsh-tools` | `run_code` | `ctx.workingDirectory (Agent executions)`, `ctx.tools`, `ctx.ptcRuntime (execution time)`, `ctx.systemPrompt` | `tool/call`, `one tool/ptc-dispatch-start + tool/ptc-dispatch pair per bridged sub-call`, `tool/result` | - | Owned by the tool registry as a reserved transport outside filterable capability layers under `mode: ptc` (see the PTC mode Agent Note). Under `ptc` it is the registry's only wire contribution; the other visible capabilities are declared in a generated SDK section in the loaded runtime's language, and a program calls them through bindings scheduled under the native concurrency contract (submission-ordered starts and policy; concurrency-safe bodies overlap up to `maxParallelSubCalls`) that re-enter the complete guarded tool pipeline and link each nested execution to this outer result. The catalog uses a non-executing TypeScript function-body runtime descriptor; deployed runtime metadata determines the language, program syntax, timeout and sandbox parameters. |
 | `@deepseek-ai/dsh-plan-mode` | `exit_plan_mode` | `ctx.tools`, `ctx.systemPrompt`, `ctx.userQuestions (execution time, opportunistic)` | `tool/call`, `plan/mode inactive on an approved review`, `tool/result` | - | exit_plan_mode stays in the model-facing schema while planning is inactive so transitions add no tool-catalog churn on top of the plan-policy change. Its execute path rejects calls outside plan mode; in plan mode it presents the plan over the user-questions seam (approve / keep planning with feedback), and approval logs plan mode inactive at the step boundary. |
-| `@deepseek-ai/dsh-tool-bash` | `bash` | `ctx.workingDirectory`, `ctx.tools`, `ctx.shell`, `ctx.systemPrompt`, `ctx.shellEnv`, `ctx.jobs for run_in_background and the job-backed foreground path` | `tool/call`, `tool/result` | - | The bash tool is the model-facing consumer of the bash executor seam. With a job registry composed every call registers with the generic `ctx.jobs` runtime as it starts, collected/stopped through the `job_*` tools from `@deepseek-ai/dsh-tool-jobs`; without one, or with `enableRunInBackground: false`, the tool registers a foreground-only schema without the `run_in_background` parameter. |
+| `@deepseek-ai/dsh-tool-bash` | `bash` | `ctx.workingDirectory`, `ctx.tools`, `ctx.executionWorlds`, `ctx.shell`, `ctx.systemPrompt`, `ctx.shellEnv`, `ctx.jobs for run_in_background and the job-backed foreground path` | `tool/call`, `tool/result` | - | The bash tool is the model-facing consumer of the bash executor seam. With a job registry composed every call registers with the generic `ctx.jobs` runtime as it starts, collected/stopped through the `job_*` tools from `@deepseek-ai/dsh-tool-jobs`; without one, or with `enableRunInBackground: false`, the tool registers a foreground-only schema without the `run_in_background` parameter. |
 | `@deepseek-ai/dsh-tool-present` | `present` | `ctx.workingDirectory`, `ctx.tools`, `ctx.fs`, `ctx.sessionProjections` | `tool/call`, `deliverables/presented after a successful final result`, `tool/result` | - | Deliveries belong to the calling Session; Web ui-deliverables supplies source-file opening and cards. |
-| `@deepseek-ai/dsh-tool-pwsh` | `pwsh` | `ctx.workingDirectory`, `ctx.tools`, `ctx.shell`, `ctx.systemPrompt`, `ctx.shellEnv`, `ctx.jobs for run_in_background and the job-backed foreground path` | `tool/call`, `tool/result` | - | The pwsh tool is the PowerShell-dialect consumer of the bash executor seam for Windows compositions (a PowerShell executor such as `@deepseek-ai/dsh-pwsh-local` backs `ctx.shell`); it mirrors the bash tool call-for-call minus sandbox controls — `run_in_background` runs register with the generic `ctx.jobs` runtime and are collected/stopped through the `job_*` tools, and the managed `DSH_*` environment comes from `@deepseek-ai/dsh-shell-env`. Each call runs in a fresh process (no persistent PTY session), with native `C:\...` paths and `$env:NAME` variables. |
+| `@deepseek-ai/dsh-tool-pwsh` | `pwsh` | `ctx.workingDirectory`, `ctx.tools`, `ctx.executionWorlds`, `ctx.shell`, `ctx.systemPrompt`, `ctx.shellEnv`, `ctx.jobs for run_in_background and the job-backed foreground path` | `tool/call`, `tool/result` | - | The pwsh tool is the PowerShell-dialect consumer of the bash executor seam for Windows compositions (a PowerShell executor such as `@deepseek-ai/dsh-pwsh-local` backs `ctx.shell`); it mirrors the bash tool call-for-call minus sandbox controls — `run_in_background` runs register with the generic `ctx.jobs` runtime and are collected/stopped through the `job_*` tools, and the managed `DSH_*` environment comes from `@deepseek-ai/dsh-shell-env`. Each call runs in a fresh process (no persistent PTY session), with native `C:\...` paths and `$env:NAME` variables. |
 | `@deepseek-ai/dsh-tool-cordis` | `cordis_inspect_list`, `cordis_inspect_query` | `ctx.tools`, `ctx.cordisInspect` | `tool/call`, `tool/result` | - | Creator mode provides two read-only runtime inspection tools. The Cordis host runner supplies the inspection registry; Client queries require a connected page. Author persistent changes as bundles and install them with plugin_manager. |
 | `@deepseek-ai/dsh-tool-bash-persistent` | `bash` | `ctx.workingDirectory`, `ctx.tools`, `ctx.terminals`, `an owning Agent at execution time` | `tool/call`, `PTY shell state`, `tool/result` | - | One owner-isolated persistent bash tool; deployment composition supplies the PTY backend and may override the model-facing environment description. |
 | `@deepseek-ai/dsh-tool-pwsh-persistent` | `pwsh` | `ctx.workingDirectory`, `ctx.tools`, `ctx.terminals`, `an owning Agent at execution time` | `tool/call`, `PTY shell state`, `tool/result` | - | One owner-isolated persistent pwsh tool, the Windows counterpart of the persistent bash tool; deployment composition supplies a pwsh-dialect PTY backend and may override the model-facing environment description. |
+| `@deepseek-ai/dsh-tool-document` | `document_convert`, `document_recalculate`, `document_render` | `ctx.tools`, `ctx.fs`, `ctx.workingDirectory`, `ctx.agents`, `ctx.officeKit (execution time)`, `ctx.attachments + ctx.llm with an image-capable route (render execution)` | `tool/call`, `durable image attachments`, `Office kit private temporary output files`, `tool/result` | - | Document tools are absent until a successful Office skill load or logged user-explicit invocation activates them for the calling Agent. The catalog shows that activated view under default bounds. Rendering needs attachments and an image-capable route; conversion and recalculation return temporary outputs, never write workspace files, and do not overwrite inputs. No Office engine is mounted during harvest. |
+| `@deepseek-ai/dsh-experimental-tool-environment` | `change_host` | `ctx.environments`, `ctx.tools`, `ctx.workingDirectory`, `ctx.sessionProjections`, `ctx.systemPrompt`, `ctx.executionWorlds`, `ctx.fs`, `ctx.sandboxPolicy` | `tool/call`, `plugin:tool-environment/selection`, `required runtime context for the selected host`, `tool/result` | - | Opt-in host selection; allowHostSwitch defaults to false, so change_host remains declared but model-originated execution is refused. Trusted callers may select a registered host and directory. Selection never logs in, opens SSH, restarts terminals or widens sandbox permissions; consumers must use the execution-world service. |
 | `@deepseek-ai/dsh-tool-str-replace-editor` | `str_replace_editor` | `ctx.tools`, `ctx.fs` | `tool/call`, `fs/observed after view presence/absence, edit absence, or successful mutation`, `tool/result` | - | Standalone view/create/unique literal replace/line insert tool over the filesystem seam; it composes with any shell or terminal API. |
-| `@deepseek-ai/dsh-tool-fs` | `edit`, `notebook_edit`, `notebook_read`, `read`, `read_image`, `write` | `ctx.workingDirectory`, `ctx.tools`, `ctx.fs`, `ctx.systemPrompt`, `ctx.attachments (image-tool registration)`, `ctx.llm + an image-capable route (image-tool execution)` | `tool/call`, `fs/write-intent or fs/edit-intent for mutations`, `fs/observed after read presence/absence or successful file operation`, `durable attachment (read_image)`, `tool/result` | - | The read-before-write/edit policy is added by `@deepseek-ai/dsh-fs-observation-policy` (an `fs/*` event-gate plugin, no schema change); a deployment that loads these tools is expected to also load it. The image tool is not registered without `ctx.attachments`; its schema is route-independent, and execution refuses unless the exact routed model declares image input. |
+| `@deepseek-ai/dsh-tool-fs` | `edit`, `notebook_edit`, `notebook_read`, `read`, `read_image`, `write` | `ctx.workingDirectory`, `ctx.tools`, `ctx.fs`, `ctx.executionWorlds`, `ctx.systemPrompt`, `ctx.attachments (image-tool registration)`, `ctx.llm + an image-capable route (image-tool execution)` | `tool/call`, `fs/write-intent or fs/edit-intent for mutations`, `fs/observed after read presence/absence or successful file operation`, `durable attachment (read_image)`, `tool/result` | - | The read-before-write/edit policy is added by `@deepseek-ai/dsh-fs-observation-policy` (an `fs/*` event-gate plugin, no schema change); a deployment that loads these tools is expected to also load it. The image tool is not registered without `ctx.attachments`; its schema is route-independent, and execution refuses unless the exact routed model declares image input. |
 | `@deepseek-ai/dsh-tool-fs-search` | `glob`, `grep` | `ctx.workingDirectory`, `ctx.tools`, `ctx.subprocess`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | glob and grep are unconditional discovery tools that spawn the packaged ripgrep binary (`@vscode/ripgrep`) through ctx.subprocess as ordinary foreground calls (never background jobs) — no host `rg` install and no shell layer. The catalog uses `sampleOverCapGlobResults: true`; deployments must choose that behavior explicitly. Capped results save the complete formatted list through the optional ctx.spillStore backend; returned locators are follow-up-readable/searchable when the backend exposes local paths in co-located deployments. |
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`, `terminal_list`, `terminal_open`, `terminal_read`, `terminal_send`, `terminal_signal` | `ctx.workingDirectory`, `ctx.tools`, `ctx.terminals`, `ctx.systemPrompt`, `ctx.jobs at call time for run_in_background` | `tool/call`, `tool/result` | - | The six terminal tools are opt-in and complement one-shot shell/filesystem tools. `terminal_send(run_in_background: true)` registers with `ctx.jobs`; TUI, named key sequences, BEL, resize, auto-start, and cross-agent sharing are absent from the schema. |
 | `@deepseek-ai/dsh-tool-goal` | `create_goal`, `get_goal`, `update_goal` | `ctx.tools`, `ctx.agents`, `ctx.goals`, `ctx.systemPrompt`, `a calling Agent in an authorized open turn` | `tool/call`, `goal/change for mutations`, `tool/result` | - | create, edit, pause, and resume require direct-human root authority; complete and blocked also accept the exact current goal round. The default blocked lower bound is three admitted rounds. |
@@ -38,17 +40,29 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-lsp` | `lsp` | `ctx.workingDirectory`, `ctx.tools`, `ctx.lsp`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | The lsp tool keeps provider selection and language-server subprocesses behind ctx.lsp, so its model-visible schema stays stable across providers. Requires a registered provider (e.g. `@deepseek-ai/dsh-lsp-stdio`) at runtime; without one, a query returns the structured `LSP_UNAVAILABLE` error rather than changing the schema. |
 | `@deepseek-ai/dsh-tool-ralph` | `ralph` | `ctx.tools`, `ctx.workflowEngine`, `ctx.subagents`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents every fresh round)` | `tool/call`, `tool/result`, `workflow and child session events during execution` | - | A fixed foreground workflow starts one fresh structured child per round; the model selects only the immutable objective and an optional round cap. |
 | `@deepseek-ai/dsh-tool-skill` | `skill` | `ctx.workingDirectory`, `ctx.tools`, `ctx.agents`, `ctx.skills` | `tool/call`, `tool/result`, `user/message replacement catalogs via agent.inject()` | - | - |
+| `@deepseek-ai/dsh-tool-session-control` | `session_send_message` | `ctx.tools`, `ctx.sessionController`, `ctx.workspaceRegistry`, `a calling Agent` | `tool/call`, `recipient Agent inbox and user/message on input claim`, `tool/result acceptance receipt` | - | Opt-in and disabled in default compositions. Sends only on the user’s explicit request to another ordinary Session, including cold Sessions restored by the controller. The receipt confirms inbox acceptance, not a reply or completion. Self, archived and subagent-owned targets are refused; no automatic retry or permission override is added. |
+| `@deepseek-ai/dsh-tool-session-list` | `list_session`, `list_workspace` | `ctx.tools`, `ctx.sessions`, `ctx.sessionQuery`, `ctx.workspaceRegistry`, `ctx.sessionProjections`, `ctx.sessionProjectionCache (optional cold metadata)` | `tool/call`, `tool/result` | - | Opt-in and absent from default profiles. Grants runtime-wide Workspace and ordinary Session metadata access, not a directory-scoped ACL. Pagination follows filtering and ordering; listing reads headers and available projections without reading cold logs or activating Agents. |
 | `@deepseek-ai/dsh-tool-session-query` | `session_event_read`, `session_event_search`, `session_event_trace`, `session_search`, `session_trace` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `a calling Agent for workspace authority` | `tool/call`, `tool/result` | - | The five read-only tools hide provider cursors and authorize every result from the immutable calling agent session. The package is opt-in; compositions that need enforced deadlines or bounded inline output also mount the generic timeout or spill policies. |
 | `@deepseek-ai/dsh-tool-subagent` | `list_subagent_models`, `subagent` | `ctx.tools`, `ctx.subagents`, `ctx.systemPrompt`, `ctx.sessionProjections`, `ctx.subagentModelDiscovery`, `ctx.llm for model discovery and selected-route validation` | `tool/call`, `tool/result`, `child session events through the chosen provider` | `subagent`, `subagent_fork` | `toolName` defaults to `subagent`. The catalog shows the `spawn` backend with model selection off. Web presets use `modelSelectionSettings` to sample the Host preference for each new top-level Session. Child Sessions inherit that decision. An enabled Session adds `provider`, `model`, and `reasoning_effort` to the delegation tool and exposes the shared `list_subagent_models`. The shipped `subagent_fork` uses a fixed route. On spawn, `allowedAgentPresets` adds `agent_preset`. Each instance selects its backend through `provider`. Delegation returns a child id promptly. Local children accept follow-ups, and external backends report their single execution automatically. |
-| `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message` | `ctx.tools`, `ctx.subagents`, `ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The globally named discovery, interruption, and local-message tools over managed subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries). |
+| `@deepseek-ai/dsh-experimental-tool-subagent-oar` | `subagent_oar` | `ctx.tools`, `ctx.subagents`, `a configured independent one-shot subagent provider (execution time)`, `a calling Agent` | `tool/call`, `tool/result activation receipt`, `child Session events and parent completion notice through ctx.subagents` | - | Experimental opt-in external delegation. providers is required with no default; the catalog chooses the sole alias catalog mapped to provider catalog, without mounting or starting OAR. Deployment aliases form the runtime enum. Each call selects an independent one-shot provider; native installation, login, model settings and permissions belong to that provider. Follow-up and continuation are not exposed. |
+| `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message`, `wait_agent` | `ctx.tools`, `ctx.subagents`, `ctx.agents`, `ctx.sessionProjections (subagent catalog)`, `ctx.systemPrompt (optional tree identity context)` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The globally named discovery, interruption, and local-message tools over managed subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `wait_agent` for pending input and `list_agents` from its separately loaded `/list-agents` plugin. The shared subagent catalog and live Agent registry own discovery. |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`, `job_list`, `job_output` | `ctx.tools`, `ctx.jobs`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `user/message via agent.inject() for background completion notices` | - | The kind-agnostic background-job controller: background bash commands and PTY sends are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`. |
-| `@deepseek-ai/dsh-experimental-tool-agent-team` | `interrupt_agent`, `list_agents`, `send_message`, `spawn_teammate`, `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update`, `wait_agent` | `ctx.agents`, `ctx.agentTeams`, `ctx.tools`, `ctx.systemPrompt`, `ctx.subagents`, `ctx.sessionProjections`, `ctx.subagentModelDiscovery`, `an exact live Team member Agent`, `ctx.llm for model discovery and selected-route validation` | `tool/call`, `team/member`, `team/task`, `agent/inbox/spliced`, `user/message on inbox claim`, `tool/result` | - | The opt-in Agent Teams profile patch installs these tools for the Lead, formal teammates, and local subagents and disables the base profile’s ordinary delegation and control tools. Enabling model selection for a Session adds `provider`, `model`, and `reasoning_effort` to `spawn_teammate` and exposes the shared `list_subagent_models` tool. `allowedAgentPresets` exposes `agent_preset` for fresh teammates. Forks inherit the Lead preset. |
+| `@deepseek-ai/dsh-experimental-tool-agent-team` | `interrupt_agent`, `list_agents`, `send_message`, `spawn_teammate`, `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update`, `wait_agent` | `ctx.agents`, `ctx.agentTeams`, `ctx.tools`, `ctx.systemPrompt`, `ctx.subagents`, `ctx.sessionProjections`, `ctx.subagentModelDiscovery`, `an exact live Team member Agent`, `ctx.llm for model discovery and selected-route validation` | `tool/call`, `team/member`, `team/task`, `agent/inbox/spliced`, `user/message on inbox claim`, `tool/result` | - | This compatibility package re-exports @deepseek-ai/dsh-tool-agent-team. Team mode is off by default; the catalog explicitly enables its in-memory Lead tree through the real Team service before harvesting the canonical tool registrations. Enabling model selection for a Session adds `provider`, `model`, and `reasoning_effort` to `spawn_teammate` and exposes the shared `list_subagent_models` tool. `allowedAgentPresets` exposes `agent_preset` for fresh teammates. Forks inherit the Lead preset. |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
 | `@deepseek-ai/dsh-tool-working-directory` | `working_directory` | `ctx.tools`, `ctx.workingDirectory` | `tool/call`, `working-directory/change`, `user context for directory changes`, `tool/result` | - | Reads or changes the calling Session directory. Existing shells and processes retain their own directories; origin metadata and permission roots stay fixed. |
 | `@deepseek-ai/dsh-experimental-tool-worktree` | `create_worktree` | `ctx.tools`, `ctx.worktrees`, `a calling Agent` | `tool/call`, `Git branch and checkout`, `working-directory/change`, `tool/result` | - | Explicit experimental composition only. Creates a new branch and checkout from a pinned local commit under existing write permissions, then changes the Session directory. Leaving retains the branch and checkout. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`, `ctx.workflowEngine`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents the script children)` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-workspace-dependencies` | `load_workspace_dependencies` | `ctx.tools` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`, `web_search` | `ctx.tools`, `ctx.web`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | web_search and web_fetch keep provider selection behind ctx.web so model-visible schemas stay stable across backend swaps. |
+
+## Registry Adapters
+
+These packages select entry points rather than declare new tools. Each is booted on a fresh context; observed schemas and their sources must match the declaring package. Native selection alone exposes no tools.
+
+| Registry adapter | Mode | Observed entry points | Requires | Writes / affects | Deployment note |
+| --- | --- | --- | --- | --- | --- |
+| `@deepseek-ai/dsh-tool-registry-native` | `native` | - | `ctx.tools` | `scope-owned native entry-point selection` | Explicit native registry adapter; it declares no tools or schemas. Admitted definitions remain owned by their contributing plugins. Unloading the selected root blocks calls until a replacement is mounted. |
+| `@deepseek-ai/dsh-tool-registry-ptc` | `ptc` | `run_code` | `ctx.tools`, `ctx.ptcRuntime`, `ctx.systemPrompt` | `scope-owned PTC entry-point selection`, `generated bindings and direct-call instructions` | Explicit PTC registry adapter; run_code remains declared by @deepseek-ai/dsh-tools, not this plugin. The catalog uses the same non-executing TypeScript function-body descriptor as the transport owner. Runtime language, syntax and supported controls determine the observed schema; no runtime process starts during harvest. |
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 
@@ -497,6 +511,24 @@ List, create, select, or close a Stagehand browser tab.
 
 Source: [`packages/experimental/browser-use-stagehand-native/src/index.ts`](../packages/experimental/browser-use-stagehand-native/src/index.ts)
 
+<a id="deepseek-aidsh-tool-registry-native"></a>
+
+## `@deepseek-ai/dsh-tool-registry-native`
+
+Registry adapter source: [`packages/core/tool-registry-native/src/index.ts`](../packages/core/tool-registry-native/src/index.ts)
+
+Explicit native registry adapter; it declares no tools or schemas. Admitted definitions remain owned by their contributing plugins. Unloading the selected root blocks calls until a replacement is mounted.
+
+<a id="deepseek-aidsh-tool-registry-ptc"></a>
+
+## `@deepseek-ai/dsh-tool-registry-ptc`
+
+Registry adapter source: [`packages/core/tool-registry-ptc/src/index.ts`](../packages/core/tool-registry-ptc/src/index.ts)
+
+Selects `run_code`, declared by [`@deepseek-ai/dsh-tools`](#deepseek-aidsh-tools).
+
+Explicit PTC registry adapter; run_code remains declared by @deepseek-ai/dsh-tools, not this plugin. The catalog uses the same non-executing TypeScript function-body descriptor as the transport owner. Runtime language, syntax and supported controls determine the observed schema; no runtime process starts during harvest.
+
 <a id="deepseek-aidsh-tool-browser"></a>
 
 ## `@deepseek-ai/dsh-tool-browser`
@@ -647,7 +679,7 @@ ask_user_question keeps the original blocking behavior by default; set `mode: ti
 
 ### `run_code`
 
-Execute a TypeScript program against the available tools. Takes two required arguments: `code`, the program to execute, and `description`, a short summary of what the program does. Call tools as `await tools.name(args)` per the declarations in the system prompt. Curate the program output. Image-bearing subtool results are attached after the run.
+Execute a TypeScript program against the available tools. Takes two required arguments: `code`, the BODY of an async function (erasable syntax only; top-level `await` and `return` work), and `description`, a short summary of what the program does. Call tools as `await tools.name(args)` per the declarations in the system prompt. Only what you print or return is program output — curate it. Image-bearing subtool results are attached after the run. Each program starts in the Session's current directory. Running programs keep their initial directory.
 
 ```json
 {
@@ -655,27 +687,11 @@ Execute a TypeScript program against the available tools. Takes two required arg
   "properties": {
     "code": {
       "type": "string",
-      "description": "The TypeScript program to execute, following this tool's execution instructions."
+      "description": "The program: the body of an async TypeScript function."
     },
     "description": {
       "type": "string",
       "description": "Clear, concise description of what this program does in active voice, 5-10 words (shown in the UI). Examples: \"Count TODO markers across packages\"; \"Read failing test and its fixture\"; \"Rename config key in every cordis.yml\"."
-    },
-    "timeoutMs": {
-      "type": "number",
-      "description": "Positive elapsed-time budget in milliseconds, capped by the deployment maximum."
-    },
-    "sandbox_permissions": {
-      "type": "string",
-      "description": "Wider sandbox mode for this complete program execution; requires justification and approval.",
-      "enum": [
-        "workspace-write",
-        "danger-full-access"
-      ]
-    },
-    "justification": {
-      "type": "string",
-      "description": "Reason this complete program needs wider access, shown to the user for approval. Use the language of the user’s current request."
     }
   },
   "required": [
@@ -687,7 +703,7 @@ Execute a TypeScript program against the available tools. Takes two required arg
 
 Source: [`packages/core/tools/src/ptc.ts`](../packages/core/tools/src/ptc.ts)
 
-Owned by the tool registry as a reserved transport outside filterable capability layers under `mode: ptc` (see the PTC mode Agent Note). Under `ptc` it is the registry's only wire contribution; the other visible capabilities are declared in a generated SDK section in the loaded runtime's language, and a program calls them through bindings scheduled under the native concurrency contract (submission-ordered starts and policy; concurrency-safe bodies overlap up to `maxParallelSubCalls`) that re-enter the complete guarded tool pipeline and link each nested execution to this outer result.
+Owned by the tool registry as a reserved transport outside filterable capability layers under `mode: ptc` (see the PTC mode Agent Note). Under `ptc` it is the registry's only wire contribution; the other visible capabilities are declared in a generated SDK section in the loaded runtime's language, and a program calls them through bindings scheduled under the native concurrency contract (submission-ordered starts and policy; concurrency-safe bodies overlap up to `maxParallelSubCalls`) that re-enter the complete guarded tool pipeline and link each nested execution to this outer result. The catalog uses a non-executing TypeScript function-body runtime descriptor; deployed runtime metadata determines the language, program syntax, timeout and sandbox parameters.
 
 <a id="deepseek-aidsh-plan-mode"></a>
 
@@ -958,6 +974,160 @@ Run commands in a persistent PowerShell shell. State, including the current dire
 Source: [`packages/shell/tool-pwsh-persistent/src/index.ts`](../packages/shell/tool-pwsh-persistent/src/index.ts)
 
 One owner-isolated persistent pwsh tool, the Windows counterpart of the persistent bash tool; deployment composition supplies a pwsh-dialect PTY backend and may override the model-facing environment description.
+
+<a id="deepseek-aidsh-tool-document"></a>
+
+## `@deepseek-ai/dsh-tool-document`
+
+### `document_convert`
+
+Convert a document to another format. Return a temporary file to copy to its destination with the shell.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "input": {
+      "type": "string",
+      "description": "Path to doc, docx, odt, xls, xlsx, ods, ppt, pptx, or odp; not modified."
+    },
+    "format": {
+      "type": "string",
+      "description": "Word: pdf, docx, odt, txt. Excel: pdf, xlsx, ods, csv. PowerPoint: pdf, pptx, odp.",
+      "enum": [
+        "pdf",
+        "docx",
+        "odt",
+        "txt",
+        "xlsx",
+        "ods",
+        "csv",
+        "pptx",
+        "odp"
+      ]
+    },
+    "sheet": {
+      "type": "string",
+      "description": "Exact worksheet name for CSV only; required when the workbook has several sheets."
+    }
+  },
+  "required": [
+    "input",
+    "format"
+  ]
+}
+```
+
+Source: [`packages/document/tool-document/src/index.ts`](../packages/document/tool-document/src/index.ts)
+
+### `document_recalculate`
+
+Recalculate spreadsheet formulas. Return a temporary workbook to copy to its destination with the shell.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "input": {
+      "type": "string",
+      "description": "Path to an xls, xlsx, or ods workbook; not modified."
+    },
+    "format": {
+      "type": "string",
+      "description": "Output workbook format.",
+      "enum": [
+        "xlsx",
+        "ods"
+      ]
+    }
+  },
+  "required": [
+    "input",
+    "format"
+  ]
+}
+```
+
+Source: [`packages/document/tool-document/src/index.ts`](../packages/document/tool-document/src/index.ts)
+
+### `document_render`
+
+Render document pages, slides, or worksheet areas as images you can view.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "input": {
+      "type": "string",
+      "description": "Path to doc, docx, odt, xls, xlsx, ods, ppt, pptx, odp, or pdf; not modified."
+    },
+    "pages": {
+      "type": "array",
+      "description": "Distinct one-based pages or slides; omit for all. Spreadsheets use sheet and range instead.",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "sheet": {
+      "type": "string",
+      "description": "Exact worksheet name; omit to render every visible sheet."
+    },
+    "range": {
+      "type": "string",
+      "description": "A1 range, such as A1:H40; requires sheet. Omit for the used area."
+    },
+    "dpi": {
+      "type": "integer",
+      "description": "Resolution from 24 to 600; default 144."
+    },
+    "renderer": {
+      "type": "string",
+      "description": "Rendering backend; omit to use the first available for this file type. poppler renders pdf only.",
+      "enum": [
+        "libreoffice",
+        "poppler"
+      ]
+    }
+  },
+  "required": [
+    "input"
+  ]
+}
+```
+
+Source: [`packages/document/tool-document/src/index.ts`](../packages/document/tool-document/src/index.ts)
+
+Document tools are absent until a successful Office skill load or logged user-explicit invocation activates them for the calling Agent. The catalog shows that activated view under default bounds. Rendering needs attachments and an image-capable route; conversion and recalculation return temporary outputs, never write workspace files, and do not overwrite inputs. No Office engine is mounted during harvest.
+
+<a id="deepseek-aidsh-experimental-tool-environment"></a>
+
+## `@deepseek-ai/dsh-experimental-tool-environment`
+
+### `change_host`
+
+Select a registered execution host and its working directory. Does not log in or change sandbox permissions.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "host": {
+      "type": "string"
+    },
+    "cwd": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "host"
+  ]
+}
+```
+
+Source: [`packages/experimental/tool-environment/src/index.ts`](../packages/experimental/tool-environment/src/index.ts)
+
+Opt-in host selection; allowHostSwitch defaults to false, so change_host remains declared but model-originated execution is refused. Trusted callers may select a registered host and directory. Selection never logs in, opens SSH, restarts terminals or widens sandbox permissions; consumers must use the execution-world service.
 
 <a id="deepseek-aidsh-tool-str-replace-editor"></a>
 
@@ -2042,6 +2212,96 @@ Load the full instructions for a skill. Call it before acting on a task that nam
 
 Source: [`packages/skill/tool-skill/src/index.ts`](../packages/skill/tool-skill/src/index.ts)
 
+<a id="deepseek-aidsh-tool-session-control"></a>
+
+## `@deepseek-ai/dsh-tool-session-control`
+
+### `session_send_message`
+
+Send a message to an independent session. Use this tool only when the user explicitly asks you to send a message to another session.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "type": "string",
+      "description": "The target session ID."
+    },
+    "message": {
+      "type": "string",
+      "description": "Nonblank message to deliver."
+    }
+  },
+  "required": [
+    "session_id",
+    "message"
+  ]
+}
+```
+
+Source: [`packages/session/tool-session-control/src/index.ts`](../packages/session/tool-session-control/src/index.ts)
+
+Opt-in and disabled in default compositions. Sends only on the user’s explicit request to another ordinary Session, including cold Sessions restored by the controller. The receipt confirms inbox acceptance, not a reply or completion. Self, archived and subagent-owned targets are refused; no automatic retry or permission override is added.
+
+<a id="deepseek-aidsh-tool-session-list"></a>
+
+## `@deepseek-ai/dsh-tool-session-list`
+
+### `list_session`
+
+List non-subagent sessions by latest human prompt time, newest first, then by ID. Returns IDs, available titles, and ISO creation and update times. Missing activity metadata uses creation time; unavailable titles are null.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "workspace_id": {
+      "type": "string",
+      "description": "Workspace ID from list_workspace. Lists only its member sessions. Omit to list sessions in every workspace and outside all workspaces."
+    },
+    "archived": {
+      "type": "boolean",
+      "description": "Return only archived sessions when true, otherwise only unarchived sessions. Defaults to false."
+    },
+    "limit": {
+      "type": "integer",
+      "description": "Maximum entries to return, from 1 to 100. Defaults to 20."
+    },
+    "offset": {
+      "type": "integer",
+      "description": "Number of matching entries to skip. Defaults to 0."
+    }
+  }
+}
+```
+
+Source: [`packages/session-query/tool-session-list/src/index.ts`](../packages/session-query/tool-session-list/src/index.ts)
+
+### `list_workspace`
+
+List workspaces in registry order, including empty workspaces. Returns IDs, titles, paths, and creation and update times.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "limit": {
+      "type": "integer",
+      "description": "Maximum entries to return, from 1 to 100. Defaults to 20."
+    },
+    "offset": {
+      "type": "integer",
+      "description": "Number of matching entries to skip. Defaults to 0."
+    }
+  }
+}
+```
+
+Source: [`packages/session-query/tool-session-list/src/index.ts`](../packages/session-query/tool-session-list/src/index.ts)
+
+Opt-in and absent from default profiles. Grants runtime-wide Workspace and ordinary Session metadata access, not a directory-scoped ACL. Pagination follows filtering and ordering; listing reads headers and available projections without reading cold logs or activating Agents.
+
 <a id="deepseek-aidsh-tool-session-query"></a>
 
 ## `@deepseek-ai/dsh-tool-session-query`
@@ -2311,6 +2571,10 @@ Delegate a self-contained task to a subagent (a separate agent that works in its
 {
   "type": "object",
   "properties": {
+    "name": {
+      "type": "string",
+      "description": "Optional sibling-unique short name: lower-case letters, digits and hyphens, starting with a letter, at most 32 characters; lead is reserved. Omitted names use agent-1, agent-2, and so on."
+    },
     "cwd": {
       "type": "string",
       "description": "Initial child working directory. Relative paths use your current directory; omitted inherits it. Later directory changes in either agent are independent."
@@ -2335,6 +2599,50 @@ Source: [`packages/subagent/tool-subagent/src/index.ts`](../packages/subagent/to
 
 `toolName` defaults to `subagent`. The catalog shows the `spawn` backend with model selection off. Web presets use `modelSelectionSettings` to sample the Host preference for each new top-level Session. Child Sessions inherit that decision. An enabled Session adds `provider`, `model`, and `reasoning_effort` to the delegation tool and exposes the shared `list_subagent_models`. The shipped `subagent_fork` uses a fixed route. On spawn, `allowedAgentPresets` adds `agent_preset`. Each instance selects its backend through `provider`. Delegation returns a child id promptly. Local children accept follow-ups, and external backends report their single execution automatically.
 
+<a id="deepseek-aidsh-experimental-tool-subagent-oar"></a>
+
+## `@deepseek-ai/dsh-experimental-tool-subagent-oar`
+
+### `subagent_oar`
+
+Delegate a self-contained task to a configured external agent. Choose its runtime for each call. The child works in its own context and does not see this conversation. This tool returns the child's name; a later completion notice includes its final answer. The child does not accept follow-up messages. Start independent tasks together and continue useful work while they run. When only waiting for their results remains, end your turn instead of polling.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "runtime": {
+      "type": "string",
+      "description": "Configured external runtime for this task.",
+      "enum": [
+        "catalog"
+      ]
+    },
+    "description": {
+      "type": "string",
+      "description": "A short description of the delegated task, for display."
+    },
+    "name": {
+      "type": "string",
+      "description": "Optional short name for the subagent, unique among the subagents you create: lower-case letters, digits, and hyphens, starting with a letter, at most 32 characters; lead is reserved for the root agent. Omitted names default to agent-1, agent-2, and so on."
+    },
+    "prompt": {
+      "type": "string",
+      "description": "The complete, self-contained task. Include all context the external agent needs."
+    }
+  },
+  "required": [
+    "runtime",
+    "description",
+    "prompt"
+  ]
+}
+```
+
+Source: [`packages/experimental/tool-subagent-oar/src/index.ts`](../packages/experimental/tool-subagent-oar/src/index.ts)
+
+Experimental opt-in external delegation. providers is required with no default; the catalog chooses the sole alias catalog mapped to provider catalog, without mounting or starting OAR. Deployment aliases form the runtime enum. Each call selects an independent one-shot provider; native installation, login, model settings and permissions belong to that provider. Follow-up and continuation are not exposed.
+
 <a id="deepseek-aidsh-tool-subagent-control"></a>
 
 ## `@deepseek-ai/dsh-tool-subagent-control`
@@ -2347,14 +2655,15 @@ Ask a subagent to stop its current work. This call returns without waiting for i
 {
   "type": "object",
   "properties": {
+    "agent": {
+      "type": "string",
+      "description": "Full path of a descendant created under you, as shown by list_agents."
+    },
     "agent_id": {
       "type": "string",
-      "description": "The id of an agent created under you: your direct child or a deeper descendant."
+      "description": "Legacy Session id of a descendant; prefer agent for its full named tree path."
     }
-  },
-  "required": [
-    "agent_id"
-  ]
+  }
 }
 ```
 
@@ -2362,7 +2671,7 @@ Source: [`packages/subagent/tool-subagent-control/src/index.ts`](../packages/sub
 
 ### `list_agents`
 
-List subagents you started, with their ids, labels, and status. running means it is working; inactive means it is not currently working. You will be notified when a subagent finishes; there is no need to keep checking its status. Use send_message to continue the conversation.
+List continuable agents with their names, ids, labels, and turn status. running means it is working; inactive means it is not currently working. You will be notified when a subagent finishes; there is no need to keep checking its status. Use send_message to continue the conversation.
 
 ```json
 {
@@ -2370,10 +2679,11 @@ List subagents you started, with their ids, labels, and status. running means it
   "properties": {
     "scope": {
       "type": "string",
-      "description": "children (default) lists direct children, which accept send_message in any status. descendants lists the whole tree below you with each entry's parent session id and depth; entries deeper than 1 accept only interrupt_agent.",
+      "description": "children (default) lists direct children, which accept send_message in any status. descendants lists agents below you with each entry's parent session id and depth. tree includes lead and all reachable members of your verified tree; use their root-relative paths with send_message.",
       "enum": [
         "children",
-        "descendants"
+        "descendants",
+        "tree"
       ]
     }
   }
@@ -2390,9 +2700,13 @@ Send a message to an agent. A working agent receives it at its next step; an idl
 {
   "type": "object",
   "properties": {
+    "agent": {
+      "type": "string",
+      "description": "Another agent’s root-relative named path, or lead, as shown by list_agents."
+    },
     "agent_id": {
       "type": "string",
-      "description": "The agent id of your direct continuable child, or your direct parent when you are a resident continuable child."
+      "description": "Legacy Session id of another agent in your tree; prefer agent for named paths."
     },
     "message": {
       "type": "string",
@@ -2400,7 +2714,6 @@ Send a message to an agent. A working agent receives it at its next step; an idl
     }
   },
   "required": [
-    "agent_id",
     "message"
   ]
 }
@@ -2408,7 +2721,25 @@ Send a message to an agent. A working agent receives it at its next step; an idl
 
 Source: [`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)
 
-The globally named discovery, interruption, and local-message tools over managed subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries).
+### `wait_agent`
+
+Wait for input at your next step, including agent messages, completion notifications, and user steering. Returns immediately if new input is pending. `timedOut: false` means new input is pending. Pending input is delivered to the model after code execution finishes.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "timeout_ms": {
+      "type": "integer",
+      "description": "Wait duration in milliseconds, from 10000 through 3600000. Defaults to 30000."
+    }
+  }
+}
+```
+
+Source: [`packages/subagent/tool-subagent-control/src/wait-agent.ts`](../packages/subagent/tool-subagent-control/src/wait-agent.ts)
+
+The globally named discovery, interruption, and local-message tools over managed subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `wait_agent` for pending input and `list_agents` from its separately loaded `/list-agents` plugin. The shared subagent catalog and live Agent registry own discovery.
 
 <a id="deepseek-aidsh-tool-jobs"></a>
 
@@ -2506,7 +2837,7 @@ Interrupt one teammate's current turn while preserving its pending inbox. Team L
 }
 ```
 
-Source: [`packages/experimental/tool-agent-team/src/index.ts`](../packages/experimental/tool-agent-team/src/index.ts)
+Source: [`packages/team/tool-agent-team/src/index.ts`](../packages/team/tool-agent-team/src/index.ts)
 
 ### `list_agents`
 
@@ -2519,7 +2850,7 @@ List the Lead, formal teammates and addressable local experts. Each expert has a
 }
 ```
 
-Source: [`packages/experimental/tool-agent-team/src/index.ts`](../packages/experimental/tool-agent-team/src/index.ts)
+Source: [`packages/team/tool-agent-team/src/index.ts`](../packages/team/tool-agent-team/src/index.ts)
 
 ### `send_message`
 
@@ -2545,7 +2876,7 @@ Send one message to another Team member. A running target receives it at the nea
 }
 ```
 
-Source: [`packages/experimental/tool-agent-team/src/index.ts`](../packages/experimental/tool-agent-team/src/index.ts)
+Source: [`packages/team/tool-agent-team/src/index.ts`](../packages/team/tool-agent-team/src/index.ts)
 
 ### `spawn_teammate`
 
@@ -2605,7 +2936,7 @@ Create one named, durable teammate. Only the Team Lead may call this tool.
 }
 ```
 
-Source: [`packages/experimental/tool-agent-team/src/index.ts`](../packages/experimental/tool-agent-team/src/index.ts)
+Source: [`packages/team/tool-agent-team/src/index.ts`](../packages/team/tool-agent-team/src/index.ts)
 
 ### `team_task_create`
 
@@ -2645,7 +2976,7 @@ Create one unowned pending task on the shared Team task board.
 }
 ```
 
-Source: [`packages/experimental/tool-agent-team/src/index.ts`](../packages/experimental/tool-agent-team/src/index.ts)
+Source: [`packages/team/tool-agent-team/src/index.ts`](../packages/team/tool-agent-team/src/index.ts)
 
 ### `team_task_get`
 
@@ -2666,7 +2997,7 @@ Read the complete latest value of one shared task before changing or executing i
 }
 ```
 
-Source: [`packages/experimental/tool-agent-team/src/index.ts`](../packages/experimental/tool-agent-team/src/index.ts)
+Source: [`packages/team/tool-agent-team/src/index.ts`](../packages/team/tool-agent-team/src/index.ts)
 
 ### `team_task_list`
 
@@ -2705,7 +3036,7 @@ List shared tasks, including readiness, owner, revision, blockers, and write-sco
 }
 ```
 
-Source: [`packages/experimental/tool-agent-team/src/index.ts`](../packages/experimental/tool-agent-team/src/index.ts)
+Source: [`packages/team/tool-agent-team/src/index.ts`](../packages/team/tool-agent-team/src/index.ts)
 
 ### `team_task_update`
 
@@ -2772,11 +3103,11 @@ Compare-and-set a shared task action using the latest revision from team_task_ge
 }
 ```
 
-Source: [`packages/experimental/tool-agent-team/src/index.ts`](../packages/experimental/tool-agent-team/src/index.ts)
+Source: [`packages/team/tool-agent-team/src/index.ts`](../packages/team/tool-agent-team/src/index.ts)
 
 ### `wait_agent`
 
-Wait for the next teammate status, message, or shared-task change after this call starts. This never wakes inactive members and returns noProgress immediately when no other member is running or provisioning. Re-list after wakeup or timeout instead of polling.
+Wait for input at your next step, including agent messages, completion notifications, and user steering. Returns immediately if new input is pending. `timedOut: false` means new input is pending. Pending input is delivered to the model after code execution finishes.
 
 ```json
 {
@@ -2790,9 +3121,9 @@ Wait for the next teammate status, message, or shared-task change after this cal
 }
 ```
 
-Source: [`packages/experimental/tool-agent-team/src/index.ts`](../packages/experimental/tool-agent-team/src/index.ts)
+Source: [`packages/subagent/tool-subagent-control/src/wait-agent.ts`](../packages/subagent/tool-subagent-control/src/wait-agent.ts)
 
-The opt-in Agent Teams profile patch installs these tools for the Lead, formal teammates, and local subagents and disables the base profile’s ordinary delegation and control tools. Enabling model selection for a Session adds `provider`, `model`, and `reasoning_effort` to `spawn_teammate` and exposes the shared `list_subagent_models` tool. `allowedAgentPresets` exposes `agent_preset` for fresh teammates. Forks inherit the Lead preset.
+This compatibility package re-exports @deepseek-ai/dsh-tool-agent-team. Team mode is off by default; the catalog explicitly enables its in-memory Lead tree through the real Team service before harvesting the canonical tool registrations. Enabling model selection for a Session adds `provider`, `model`, and `reasoning_effort` to `spawn_teammate` and exposes the shared `list_subagent_models` tool. `allowedAgentPresets` exposes `agent_preset` for fresh teammates. Forks inherit the Lead preset.
 
 <a id="deepseek-aidsh-tool-todo"></a>
 

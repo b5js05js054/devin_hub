@@ -34,6 +34,12 @@
     }
   },
   "dependencies": {
+    "@deepseek-ai/dsh-cli-account": "workspace:*",
+    "@deepseek-ai/dsh-upstream-skills": "workspace:*",
+    "@deepseek-ai/dsh-execution-world": "workspace:*",
+    "@deepseek-ai/dsh-deepseek-auth": "workspace:*",
+    "@deepseek-ai/dsh-office-kit": "workspace:*",
+    "@deepseek-ai/dsh-tool-document": "workspace:*",
     "@deepseek-ai/dsh-hmr": "workspace:*",
     "@deepseek-ai/cordis-plugin-timer": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:*",

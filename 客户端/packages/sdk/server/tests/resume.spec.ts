@@ -65,7 +65,10 @@ describe('SDK persisted session resume', () => {
     const restored = second.ctx.agents.get(SessionId('saved-session'))!.session
     expect(restored.header.cwd).toBe(root)
     expect(restored.snapshotEvents().slice(0, original.length)).toEqual(original)
-    expect(restored.snapshotEvents().at(-1)).toMatchObject({ type: 'session/end-seed' })
+    expect(restored.snapshotEvents().slice(original.length)).toMatchObject([
+      { type: 'session/end-seed' },
+      { type: 'model/selection', data: { provider: 'mock', model: 'resumed-model' } },
+    ])
     expect(second.adapter.requests).toHaveLength(0)
     expect(second.events).toEqual([])
     await second.server.prompt({ sessionId: 'saved-session', contentBlocks: [{ type: 'text', text: 'what did I say?' }] })
@@ -80,6 +83,17 @@ describe('SDK persisted session resume', () => {
     expect(restored.snapshotEvents().slice(0, original.length)).toEqual(original)
     expect(restored.snapshotEvents().filter(event => event.type === 'turn/end')).toHaveLength(2)
     await expect(second.server.resume({ sessionId: 'saved-session' })).rejects.toThrow('already open')
+    await second.server.shutdown()
+    const stored = await second.ctx.sessionPersistence.open(SessionId('saved-session'), 'read')
+    try {
+      const persisted = (await stored.read()).events
+      expect(persisted.slice(0, original.length)).toEqual(original)
+      expect(persisted.filter(event => event.type === 'model/selection').map(event => event.data)).toEqual([
+        { provider: 'mock', model: 'resumed-model' },
+      ])
+    } finally {
+      await stored.close()
+    }
   })
 
   it('repairs an interrupted final turn before accepting new input', async () => {

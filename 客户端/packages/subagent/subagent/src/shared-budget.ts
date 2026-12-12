@@ -9,6 +9,7 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
 import { SubagentError } from './error.ts'
+import { verifiedTreeRoot } from './tree-root.ts'
 import type { SubagentBudgetAccount as BudgetAccount } from './projection-types.ts'
 
 /** Limits shared by a root Agent and its local children. */
@@ -133,18 +134,7 @@ export class SharedBudget {
   }
 
   private root(agent: Agent): Session {
-    const seen = new Set<SessionId>()
-    let owner = agent
-    while (owner.session.header.origin === 'subagent') {
-      const parentId = owner.session.header.parentSession
-      const parent = parentId === undefined ? undefined : this.ctx.agents.get(parentId)
-      if (parent === undefined || seen.has(parent.id) || !this.ctx.agents.isOwnedBy(owner.id, parent)) {
-        throw new SubagentError('Shared budget requires the live root and parent chain. Reopen the root session.', 'SHARED_BUDGET_ROOT')
-      }
-      seen.add(owner.id)
-      owner = parent
-    }
-    return owner.session
+    return verifiedTreeRoot(this.ctx, agent).session
   }
 
   private account(root: Session): BudgetAccount {

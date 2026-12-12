@@ -43,6 +43,9 @@ const kit = {
   useSessions: unusedHook, useSessionStatus,
   usePanelInfo, useSessionRetainInfo: () => undefined, useResource, useWorkspaces: unusedHook,
   ...allowAllAccess,
+  useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+  useMediaQuery: () => false,
+  useMobile: () => false,
 }
 
 describe('Desktop collapsed update badge', () => {

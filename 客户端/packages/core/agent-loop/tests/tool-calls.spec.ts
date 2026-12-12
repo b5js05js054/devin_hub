@@ -150,7 +150,7 @@ describe('tool-call scheduler: grouping and barriers', () => {
     expect(order).toEqual(['r-start-A1', 'r-end-A1', 'w-A2', 'r-start-A3', 'r-end-A3'])
   })
 
-  it('reclassifies pending calls after an exclusive barrier replaces their tool', async () => {
+  it('rejects pending calls after an exclusive barrier replaces their declared tool', async () => {
     const adapter = new MockAdapter([
       multiCall([
         { id: 'c1', name: 'replace', args: { id: '0' } },
@@ -160,6 +160,7 @@ describe('tool-call scheduler: grouping and barriers', () => {
       textResponse('done'),
     ])
     const ctx = await harness(adapter)
+    onTestFinished(() => ctx.fiber.dispose())
     const replacement = gatedExclusiveTool('x')
     const disposeSafe = ctx.tools.register(defineContentToolFixture({
       name: 'x',
@@ -181,17 +182,14 @@ describe('tool-call scheduler: grouping and barriers', () => {
     const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
-    await until(() => replacement.started.length === 1)
-    await new Promise(r => setTimeout(r, 5))
-    expect(replacement.started).toEqual(['1'])
-    replacement.release('1')
-    await until(() => replacement.started.length === 2)
-    expect(replacement.started).toEqual(['1', '2'])
-    replacement.release('2')
-    await waitForIdle(ctx, agent)
+    await agent.whenIdle()
+    expect(replacement.started).toEqual([])
+    expect(events(agent).filter(event => event.type === 'tool/result').map(event => [
+      event.data.message.source.callId, event.data.message.isError === true,
+    ])).toEqual([['c1', false], ['c2', true], ['c3', true]])
   })
 
-  it('stops replenishing when a result observer makes the next call exclusive', async () => {
+  it('drains started calls before rejecting a replacement introduced by a result observer', async () => {
     const adapter = new MockAdapter([
       multiCall([
         { id: 'c1', name: 'x', args: { id: '1' } },
@@ -201,6 +199,7 @@ describe('tool-call scheduler: grouping and barriers', () => {
       textResponse('done'),
     ])
     const ctx = await harness(adapter, 2)
+    onTestFinished(() => ctx.fiber.dispose())
     const initial = gatedParallelTool('x')
     const replacement = gatedExclusiveTool('x')
     const disposeInitial = ctx.tools.register(initial.tool)
@@ -216,13 +215,15 @@ describe('tool-call scheduler: grouping and barriers', () => {
     initial.release('1')
     await until(() => events(agent).some(event =>
       event.type === 'tool/result' && event.data.message.source.callId === ToolCallId('c1')))
-    await new Promise(r => setTimeout(r, 5))
     expect(replacement.started).toEqual([])
+    expect(events(agent).filter(event => event.type === 'tool/call').map(event => event.data.callId)).toEqual(['c1', 'c2'])
     initial.release('2')
-    await until(() => replacement.started.length === 1)
-    expect(replacement.started).toEqual(['3'])
-    replacement.release('3')
-    await waitForIdle(ctx, agent)
+    await agent.whenIdle()
+    expect(initial.started).toEqual(['1', '2'])
+    expect(replacement.started).toEqual([])
+    expect(events(agent).filter(event => event.type === 'tool/result').map(event => [
+      event.data.message.source.callId, event.data.message.isError === true,
+    ])).toEqual([['c1', false], ['c2', false], ['c3', true]])
   })
 })
 

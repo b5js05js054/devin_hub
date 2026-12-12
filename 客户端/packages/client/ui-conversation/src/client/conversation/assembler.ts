@@ -353,11 +353,16 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
 
   /**
    * Rebuild against the current Registry set after a low-frequency plugin change.
+   * @param entries - replacement window; omission replays the current loaded inputs.
+   * @param hasMore - whether older history remains; omission keeps its current value.
    * @returns immediate publication request.
    */
-  rebuildRegistry(): ConversationPublication {
+  rebuildRegistry(
+    entries: readonly SessionEventLikeEntry[] = this.sortedInputs(),
+    hasMore: boolean = this.hasMore,
+  ): ConversationPublication {
     this.resetViewBuilders()
-    return this.replaceWindow(this.sortedInputs(), this.hasMore)
+    return this.replaceWindow(entries, hasMore)
   }
 
   /**

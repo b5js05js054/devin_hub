@@ -5,6 +5,7 @@
  */
 
 import type {} from '@deepseek-ai/dsh-working-directory'
+import { resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
@@ -206,9 +207,11 @@ export class BashTerminalBackend implements TerminalBackend {
     const argv = await spawnArgv(this.ctx, this.config, policy, spec.signal)
     spec.signal?.throwIfAborted()
     if (argv[0] === undefined) throw new Error('terminal-bash: sandbox returned empty argv')
+    const base = await this.ctx.workingDirectory.ensure(spec.owner, spec.signal)
+    const cwd = spec.cwd === undefined ? base : resolve(base, spec.cwd)
     const terminal = await this.spawnTerminal({
       argv,
-      cwd: spec.cwd ?? await this.ctx.workingDirectory.ensure(spec.owner, spec.signal),
+      cwd,
       env: childEnvironment(spec, this.config.shellDialect),
       rows: this.config.rows,
       cols: this.config.cols,

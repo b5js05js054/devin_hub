@@ -6,6 +6,8 @@ import { parseBootManifest, readRelease } from './manifest.ts'
 import type { BootManifest, ClientModuleLoader } from './manifest.ts'
 import { ReleaseChangeGate, type ClientReleaseChange } from './release-change.ts'
 import { notifySubscribers } from './notify.ts'
+import { SyncedConfigEntry } from './synced-config.ts'
+import { ISOLATED_REALM_PROVIDER_ROWS } from './isolated-realms.ts'
 import { removeOwnedStyles, tearDownEntryFiber } from './entry-lifecycle.ts'
 
 /** Page-local failures do not change the Host's bundle enablement. */
@@ -21,6 +23,7 @@ interface ModuleIndex {
   update(manifest: BootManifest, managed: Iterable<string>): void
   invalidateForReplacement(id: string, rev: string): void
   prune(roots: Iterable<string>): void
+  dispose(): Promise<void>
 }
 
 /** Numeric values mirror Cordis's const enum, which bundle loaders cannot import as a runtime object. */
@@ -48,6 +51,7 @@ export class ClientEntries {
   /** Admits only Host graphs of the page's boot release. */
   private readonly release: ReleaseChangeGate
   private readonly managed = new Map<string, Entry>()
+  private readonly synced = new Map<string, SyncedConfigEntry>()
   private readonly revisions = new Map<string, string>()
   private loader: Loader | undefined
   private queue: Promise<void> = Promise.resolve()
@@ -83,15 +87,39 @@ export class ClientEntries {
    */
   start(loader: Loader, manifest: BootManifest): Promise<void> {
     if (this.loader !== undefined) throw new Error('client-modules: entries already started')
+    if (manifest.modules.some(row => row.isolation?.script === true)
+      && ISOLATED_REALM_PROVIDER_ROWS.some(id => !manifest.plugins.some(row => row.id === id))) {
+      return Promise.reject(new Error(`client-modules: script isolation needs the ${ISOLATED_REALM_PROVIDER_ROWS.join(' and ')} entries`))
+    }
     this.loader = loader
     this.desired = manifest
+    this.applyConfig(manifest)
+    const synced = this.synced
+    loader.ctx.on('internal/config', function (_raw, next) {
+      const config: unknown = next()
+      if (this.entry === undefined || this.parent.fiber.entry === this.entry) return config
+      const activation = synced.get(this.entry.options.name)
+      if (activation === undefined) return config
+      if (this.runtime?.Config !== undefined) {
+        if (activation.empty) return config
+        throw new Error(`client-modules: ${this.entry.options.name} exports a Client Config schema and cannot receive synced Host Config`)
+      }
+      if (activation.config !== undefined && this.config === activation.config) return activation.config
+      const value = activation.activate()
+      this.ctx.effect(() => () => { activation.release(value) }, 'client-modules: configuration activation')
+      return value
+    }, { prepend: true })
     loader.ctx.effect(() => () => {
       this.stopped = true
       this.generation++
-      return this.queue
+      return this.queue.then(() => this.index.dispose())
     }, 'client-modules: entry reconciliation')
     return this.enqueue(async () => {
-      await Promise.all(this.desired.plugins.map(async ({ id }) => {
+      if (manifest.modules.some(row => row.isolation?.script === true)) {
+        for (const row of manifest.plugins.filter(row => ISOLATED_REALM_PROVIDER_ROWS.includes(row.id))) await this.create(loader, row.id)
+        await loader.await()
+      }
+      await Promise.all(this.desired.plugins.filter(row => !this.managed.has(row.id)).map(async ({ id }) => {
         await this.create(loader, id)
       }))
       await loader.await()
@@ -155,6 +183,23 @@ export class ClientEntries {
     }, id)
   }
 
+  /**
+   * Read a package's current read-only activation Config.
+   * @param packageName - Exact graph id.
+   * @returns Current activation object, or undefined between activations.
+   */
+  resolveConfigByPackage(packageName: string): object | undefined {
+    return this.synced.get(packageName)?.config
+  }
+
+  private applyConfig(manifest: BootManifest): void {
+    for (const row of manifest.plugins) {
+      const existing = this.synced.get(row.id)
+      if (existing === undefined) this.synced.set(row.id, new SyncedConfigEntry(row.config ?? {}))
+      else existing.update(row.config ?? {})
+    }
+  }
+
   private publish(snapshot: ClientEntryState): void {
     this.snapshot = snapshot
     notifySubscribers(this.listeners, 'synchronization')
@@ -191,6 +236,7 @@ export class ClientEntries {
     this.index.invalidateForReplacement(id, rev)
     await this.modules.prefetch(id)
     if (!this.current(generation)) return
+    this.synced.get(id)?.release()
     await tearDownEntryFiber(entry)
     removeOwnedStyles(id)
     if (!this.current(generation)) return
@@ -210,10 +256,12 @@ export class ClientEntries {
     this.publish({ syncing: true, failures: [] })
     const failures: { id: string; message: string }[] = []
     this.index.update(manifest, this.managed.keys())
+    this.applyConfig(manifest)
     const wanted = new Set(manifest.plugins.map(row => row.id))
     for (const [id, entry] of this.managed) {
       if (wanted.has(id)) continue
       const fiber = entry.fiber
+      this.synced.get(id)?.release()
       loader.remove(entry.id)
       this.managed.delete(id)
       this.revisions.delete(id)

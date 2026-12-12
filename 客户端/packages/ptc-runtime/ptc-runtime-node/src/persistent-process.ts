@@ -7,6 +7,8 @@ import { captureStreamWrites, LogBuffer, makeConsoleShim, makeBindingErrorClass,
 import type { BindingErrorConstructor, PendingCall, PatchableStream } from './bootstrap.ts'
 import type { DoneMessage, ProgramBootData, ProgramToHost, ReplyMessage } from './protocol.ts'
 import { clearProgramEnvironment } from './environment.ts'
+import { createVmScriptEvaluator } from './evaluators/vm-script.ts'
+import { createScopedReplEvaluator, type ScopedEvaluator } from './evaluators/scoped-repl-evaluator.ts'
 
 /** Process state owned by the REPL child; tests supply instance-local streams and environment. */
 export interface PersistentProcess {
@@ -48,6 +50,7 @@ export async function runPersistentMain(stream: Duplex, maxMessageBytes: number,
     if (current?.active && message) current.finish(prepareException(message, current.logs.remainingOutputBytes(), current.maxOutputBytes))
     callback()
   } })
+  let scoped: ScopedEvaluator | undefined
   const repl = start({ input, output, terminal: false, prompt: '', useGlobal: false, ignoreUndefined: true })
   // Interactive result setters print notices; program assignments use ordinary retained globals.
   for (const name of ['_', '_error']) {
@@ -80,6 +83,16 @@ export async function runPersistentMain(stream: Duplex, maxMessageBytes: number,
     }
     if (current?.active) { channel.close(); closed.resolve(); return }
     const { id, data } = message
+    if (data.vmScript && scoped === undefined) scoped = createVmScriptEvaluator()
+    if (data.replScoped && scoped === undefined) {
+      scoped = createScopedReplEvaluator(error => {
+        const evaluation = context.getStore()
+        if (evaluation?.active) evaluation.finish(prepareException(error, evaluation.logs.remainingOutputBytes(), evaluation.maxOutputBytes))
+      })
+    }
+    const globals = (data.replScoped || data.vmScript) && scoped !== undefined ? scoped.globals : repl.context
+    globals.console = makeConsoleShim(logSink)
+    Object.defineProperty(globals, 'process', { configurable: true, enumerable: true, writable: true, value: processState })
     const logs = new LogBuffer(data.maxOutputBytes, (text) => { send(id, { type: 'log', text }) }, () => { send(id, { type: 'output-limit' }) })
     const evaluation: Evaluation = {
       id, logs, maxOutputBytes: data.maxOutputBytes, active: true,
@@ -105,16 +118,23 @@ export async function runPersistentMain(stream: Duplex, maxMessageBytes: number,
         }
         const namespaces = makeNamespaces(data, port, pending, nextId, errorLookup)
         for (const [index, namespace] of data.namespaces.entries()) {
-          Object.defineProperty(repl.context, namespace.global, { configurable: true, value: namespaces[index] })
+          Object.defineProperty(globals, namespace.global, { configurable: true, value: namespaces[index] })
           if (namespace.errorClass) {
-            Object.defineProperty(repl.context, namespace.errorClass.name, { configurable: true, value: errorLookup.get(namespace.global) })
+            Object.defineProperty(globals, namespace.errorClass.name, { configurable: true, value: errorLookup.get(namespace.global) })
           }
+        }
+        if ((data.replScoped || data.vmScript) && scoped !== undefined) {
+          scoped.evaluate(data.code, (error, value) => {
+            evaluation.finish(error ? prepareException(error, logs.remainingOutputBytes(), data.maxOutputBytes)
+              : prepareCompletion(data.discardCompletion ? undefined : value, logs.remainingOutputBytes(), data.maxOutputBytes))
+          })
+          return
         }
         // Node's REPL treats a leading brace as an object expression before transforming await.
         const program = data.code.trimStart().startsWith('{') ? `;${data.code}` : data.code
         repl.eval(`${program}\n`, repl.context, 'ptc-repl', (error: Error | null, value: unknown) => {
           evaluation.finish(error ? prepareException(error, logs.remainingOutputBytes(), data.maxOutputBytes)
-            : prepareCompletion(value, logs.remainingOutputBytes(), data.maxOutputBytes))
+            : prepareCompletion(data.discardCompletion ? undefined : value, logs.remainingOutputBytes(), data.maxOutputBytes))
         })
       } catch (error: unknown) {
         evaluation.finish(prepareException(error, logs.remainingOutputBytes(), data.maxOutputBytes))
@@ -127,6 +147,7 @@ export async function runPersistentMain(stream: Duplex, maxMessageBytes: number,
     await closed.promise
   } finally {
     if (current) current.active = false
+    scoped?.close()
     repl.close()
     input.destroy()
     output.destroy()

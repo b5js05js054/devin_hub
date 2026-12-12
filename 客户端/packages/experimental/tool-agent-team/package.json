@@ -29,7 +29,8 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "@deepseek-ai/schemastery": "workspace:~"
+    "@deepseek-ai/schemastery": "workspace:~",
+    "@deepseek-ai/dsh-tool-agent-team": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-agent": "workspace:*",

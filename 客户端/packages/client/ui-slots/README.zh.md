@@ -25,9 +25,15 @@ kind: "package-library"
 <a id="use-this-package"></a>
 ## 使用本包
 
-编写客户端插件时都通过本包组合 UI：把组件注册进父级已声明的 slot，或声明组件将要渲染的子 slot。四种 kind 覆盖组合形态——`single`（单个占位者）、`list`（有序条目）、`keyed`（按键分派）与 `chain`（条目自行提名）。
+编写客户端插件时都通过本包组合 UI：把组件注册进父级已声明的 slot，或声明组件将要渲染的子 slot。五种 kind 覆盖组合形态——`single`（单个占位者）、`list`（有序条目）、`keyed`（按键分派）、`chain`（条目自行提名）与 `hoc`（按序包装 owner 内容的层）。
 
 会话级的 keyed slot `activity.recovery.section` 供目标和作业插件分别注册自己的区域。右侧栏的恢复页签可用时，由恢复页声明该 slot。
+
+### Hoc 层
+
+当扩展需要包装或替换 owner 经 `renderSlot(name, owner, { entryKey, children })` 传入的内容时，声明 `kind: 'hoc'`。每个注册都必须提供 `id`；省略 `key` 时匹配所有分派，精确匹配的 key 则替换同 id 的通配层。不同层按 `order` 升序嵌套（默认 0，最外层在前）；相同 order 保留账本顺序。`priority` 在各 `(key, id)` 单元内选择最低优先级的存活注册，与嵌套顺序独立；同单元同优先级的重复注册在加载时失败。
+
+`PropsRuntime<K>` 为每个 Hoc 组件提供 `children: ReactNode`，内容为下一内层或 owner 的原始内容。每层至多渲染该值一次，也可省略它来替换全部内层内容。允许不传内容；没有匹配层时原样返回 owner 内容。渲染器把失败限制在发生错误的渲染位置，并持续渲染其当前 children，直到该位置卸载；其他位置仍可使用同一注册。
 
 ### 可复用 Component Factory
 
@@ -47,7 +53,7 @@ register 调用可以用 `store: defineStore(...)` 声明 store 席位：`init` 
 
 ### 声明纪律
 
-声明即认领：注册条目成为唯一被允许渲染该键的条目；注册未声明 slot、声明已声明过的子项、在两个 scope 下挂载同一个共享句柄、或注册缺少 `select` 的 chain，都会在加载时抛出。条目的 disposer 会递归移除其声明的子 slot——账本行、贡献与 store 挂载都随同一生命周期结束而移除。
+声明即认领：注册条目成为唯一被允许渲染该键的条目；注册未声明 slot、声明已声明过的子项、在两个 scope 下挂载同一个共享句柄、注册缺少 `select` 的 chain、或注册缺少 `id` 的 Hoc 层，都会在加载时抛出。条目的 disposer 会递归移除其声明的子 slot——账本行、贡献与 store 挂载都随同一生命周期结束而移除。
 
 -----
 

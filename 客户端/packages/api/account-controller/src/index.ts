@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { isRunningAccountTask } from '@deepseek-ai/dsh-deepseek-account'
 import type {} from '@deepseek-ai/dsh-agent'
-import type { AccountBonusBatch, AccountBonusOrderId, AccountClientMetadata, AccountDetails, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { AccountBonusBatch, AccountBonusOrderId, AccountClientMetadata, AccountDetails, AccountNotification, AccountNotificationBatch, AccountNotificationEvent, AccountNotificationId, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { AccountView, SignInAttemptId } from './types.ts'
 
 /** Account commands and reconnect-safe state stream. */
@@ -54,6 +54,36 @@ export class AccountController extends TypertRemoteService {
   @Remote
   ackBonusNotified(accountId: AccountUserId, orderId: AccountBonusOrderId, client: AccountClientMetadata): Promise<boolean> {
     return this.ctx.deepseekAccount.ackBonusNotified(accountId, orderId, client)
+  }
+  /**
+   * Query unconsumed account notifications without profile reads.
+   * @param client - requesting UI identity and language.
+   * @returns notifications and the next query delay, or null when the grant is absent or changed.
+   */
+  @Remote
+  getNotifications(client: AccountClientMetadata): Promise<AccountNotificationBatch | null> {
+    return this.ctx.deepseekAccount.getNotifications(client)
+  }
+  /**
+   * Read localized notification content without consuming it.
+   * @param id - notification requested by its owning account.
+   * @param client - requesting UI identity and language.
+   * @returns content, or null when the grant is absent or changed.
+   */
+  @Remote
+  getNotificationContent(id: AccountNotificationId, client: AccountClientMetadata): Promise<AccountNotification | null> {
+    return this.ctx.deepseekAccount.getNotificationContent(id, client)
+  }
+  /**
+   * Report one explicit notification interaction without retrying.
+   * @param id - notification the user interacted with.
+   * @param event - displayed frame, non-dismiss action click, or explicit dismissal.
+   * @param client - requesting UI identity.
+   * @returns true after acceptance, not consumption; false when the grant is absent or changed.
+   */
+  @Remote
+  reportNotificationEvent(id: AccountNotificationId, event: AccountNotificationEvent, client: AccountClientMetadata): Promise<boolean> {
+    return this.ctx.deepseekAccount.reportNotificationEvent(id, event, client)
   }
   /**
    * Begin browser sign-in.

@@ -9,6 +9,10 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+This compatibility entry re-exports the canonical [`dsh-agent-team`](../../team/agent-team/README.md) implementation. Team mode defaults off; the root selects it durably, and the compatibility profile explicitly enables its original workflow. Current mode, messaging, task and projection semantics belong to that canonical reference.
+
+The root, `/types`, and `/client` entries use the canonical package’s standard exports; legacy helper modules forward through its published `/internal/*` entries and share the same runtime identities.
+
 `dsh-experimental-agent-team` gives one session a Lead, named teammates, direct messages, and a durable shared task board. Sends use each target Agent’s inbox and can cold-resume stored teammates. Team retains roster and task state; message persistence follows the target Agent’s normal policy. Mount `dsh-experimental-tool-agent-team` for model tools. The package is experimental and requires durable session storage.
 
 ## Table of Contents
@@ -129,7 +133,7 @@ Every ordinary runtime root is the implicit Lead of a Team whose `TeamId` equals
 
 `sendMessage()` checks exact caller membership, rejects self-messaging, and bounds the complete sender-framed UTF-8 content. It returns the existing inbox identity and emits Team activity only after acceptance. The target stores `agent-message` source with the actual `senderSessionId`; the first content block is `Team message from <name>:`. No new `team/message/queued` or `team/message/delivered` records are written for these sends. Team adds no per-target send ordering; delivery order belongs to the target inbox. The client presents these messages with the ordinary Agent title and icon; the message body retains the sender name.
 
-Lead delivery calls `Agent.steer()` directly. Child delivery uses the exact live direct parent to authorize the continuation and retains the actual sender as the message source. The directory follows local child catalogs from the Lead, including live one-shot parents. Nested targets remain addressable while their ancestor chain is live. Ordinary host forks have independent Teams.
+Delivery uses the canonical subagent runtime’s verified-tree messaging and retains the actual sender as the message source. Cold continuations verify the target’s creator chain under ordinary capacity and budget admission. Ordinary host forks have independent Teams.
 
 ### Shared task board
 
@@ -141,11 +145,11 @@ Tasks are complete versioned snapshots; every mutation carries `expectedRevision
 
 ### Durability model
 
-Roster and task mutations append `team/member` and `team/task` to the exact live Lead Session and flush before reporting success or waking waiters. Historical `team/message/queued` and `team/message/delivered` records remain readable; Team writes neither. All four event types are log-only: they never enter the conversation surface, so derived model history is untouched by coordination records. Session event `seq` and `time` own ordering and timing; snapshots do not duplicate them.
+Mode, roster and task mutations append `team/mode`, `team/member` and `team/task` to the exact live Lead Session and flush before reporting success or waking waiters. Historical `team/message/queued` and `team/message/delivered` records remain readable; Team writes neither. All five event types are log-only: they never enter the conversation surface, so derived model history is untouched by coordination records. Session event `seq` and `time` own ordering and timing; snapshots do not duplicate them.
 
 Historical mailbox events and `team-message` sources remain readable, and the projection still reports queued-minus-delivered records. Team never delivers or acknowledges them: a historical message that its target had not recorded stays undelivered.
 
-Mailbox projection and checkpoint admission preserve every decoded JSON field of accepted content outside the locally declared validators, including an own `__proto__` key. Local field checks cover `text`, `reasoning`, `image`, and `tool-call`; accepted unknown tags remain opaque. Team projection cache version 4 rebuilds checkpoints from earlier cache versions from the Session log; the Session format version is unchanged.
+Mailbox projection and checkpoint admission preserve every decoded JSON field of accepted content outside the locally declared validators, including an own `__proto__` key. Local field checks cover `text`, `reasoning`, `image`, and `tool-call`; accepted unknown tags remain opaque. Team projection cache version 5 rebuilds checkpoints from earlier cache versions from the Session log; the Session format version is unchanged.
 
 ### Disposal
 

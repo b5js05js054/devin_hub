@@ -25,7 +25,7 @@ The `speech` Remote connects browser recordings to `ctx.speechToText`. It expose
 <a id="use-this-package"></a>
 ## Use this package
 
-Compose with the speech Service Definition and Typert. `maxAudioBytes` and `maxDurationSeconds` limit accepted recordings. The browser UI mounts this package’s generated `/remote` contribution when enabled.
+Compose with the speech Service Definition and Typert. `maxAudioBytes` and `maxDurationSeconds` limit accepted recordings. A `providerId` of `auto` retains automatic routing and local fallback; an explicit id remains pinned. Classified provider failures carry an optional stable `details.code` for localized guidance, while legacy unclassified failures retain their reason. The browser UI mounts this package’s generated `/remote` contribution when enabled.
 
 `prepare(providerId, { downloadSource })` forwards one advertised source to the provider; omission keeps its configured policy. The catalog carries `downloadSources` for the picker. The provider rejects unavailable choices and changes to an active task’s source.
 

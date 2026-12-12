@@ -132,14 +132,25 @@ export interface StoredImageAttachment {
   data: Uint8Array
 }
 
-/** Deterministic request-image target selected by one exact model route for one attachment. */
+/** Deterministic request-image target selected by one model route; at least one byte policy must be supplied. */
 export interface ImageRequestTarget {
-  /** Target width in pixels; a target above the source keeps the source width. */
+  /** Maximum request width in pixels; byte-limit enforcement can produce a smaller image. */
   width: number
-  /** Target height in pixels; a target above the source keeps the source height. */
+  /** Maximum request height in pixels; byte-limit enforcement can produce a smaller image. */
   height: number
-  /** Encoded-byte target before base64 expansion or Files API upload; the smallest quality-ladder output is kept when no quality fits. */
-  maxBytes: number
+  /** Legacy soft encoded-byte target, used when imageTargetBytes is absent; omission uses maxImageBytes. */
+  maxBytes?: number
+  /** Hard encoded-byte limit before base64 expansion or upload; omission preserves legacy soft-only behavior. */
+  maxImageBytes?: number
+  /**
+   * Preferred encoded-byte target, overriding maxBytes; omission uses maxBytes, then maxImageBytes.
+   * Must not exceed a supplied hard limit.
+   */
+  imageTargetBytes?: number
+  /** Optional width cap tightening width; omission adds no axis limit. */
+  maxWidth?: number
+  /** Optional height cap tightening height; omission adds no axis limit. */
+  maxHeight?: number
 }
 
 /** Cached request version derived from one provider-independent normalized attachment. */

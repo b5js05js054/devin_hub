@@ -23,11 +23,16 @@ import type { ToolDefinition, ToolExecution, ToolExecutionResult } from '@deepse
 import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { McpToolLoader } from './tool-loading.ts'
 
 /** Resolved options relevant to tool bridging. */
 export interface ToolBridgeOptions {
   /** Whether a registry conflict is contained or rejects this synchronization. */
   registrationFailure: 'contain' | 'throw'
+  /** Present selects per-server loading; absence preserves the configured eager or legacy registration. */
+  loader?: McpToolLoader
+  /** Legacy deferral applies only when no explicit loading mode was selected. */
+  legacyDeferral?: boolean
   serverName: string
   toolCallTimeoutMs: number
   /** Wait for list changes the connection received before the tool response. */
@@ -120,6 +125,7 @@ export async function syncTools(
 ): Promise<ToolDisposers> {
   // Phase 1: fetch and build the next generation without touching the registry.
   const definitions = new Map<string, ToolDefinition>()
+  const rawDefinitions = new Map<string, ToolDefinition>()
   const response = client.getServerCapabilities()?.tools === undefined
     ? { tools: [] }
     : await client.listTools(undefined, { cacheMode: 'refresh' })
@@ -146,14 +152,16 @@ export async function syncTools(
         return result
       },
     }))
+    rawDefinitions.set(tool.name, definitions.get(publicName)!)
   }
 
   // Phase 2: swap generations.
   for (const dispose of previous.values()) dispose()
   const disposers: ToolDisposers = new Map()
   try {
+    if (opts.loader !== undefined) return opts.loader.publish(rawDefinitions)
     for (const [publicName, definition] of definitions) {
-      disposers.set(publicName, ctx.tools.register(definition, { deferLoading: true }))
+      disposers.set(publicName, ctx.tools.register(definition, opts.legacyDeferral === false ? undefined : { deferLoading: true }))
     }
   } catch (error) {
     // A conflict on an `mcp__<serverName>__`-qualified name means a foreign

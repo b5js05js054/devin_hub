@@ -12,9 +12,10 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
 import type {
   ScheduleCatalogEntry, ScheduleId, ScheduleRecord, ScheduleTimingChange, ScheduleUpdateContent,
-  ScheduleUpdateRequest, ScheduleUpdateResult,
+  ScheduleUpdateRequest, ScheduleUpdateResult, ScheduleTarget,
 } from '@deepseek-ai/dsh-schedule/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { TaskDestinationPicker } from './ManualTaskForm.tsx'
 import { CatalogFeedback } from './CatalogFeedback.tsx'
 import { IconCalendarOutlineRegular } from './CalendarIcon.tsx'
 import { ClockPicker } from './ClockPicker.tsx'
@@ -357,6 +358,13 @@ export function TaskDetail({
   }, [linkedShown, linkedCompact, linkedText])
   const taskIdentity = `${task.sessionId}\u0000${task.id}`
   const [edit, setEdit] = useState<RuleEdit>(() => initialRuleEdit(task))
+  const [draftBase, setDraftBase] = useState(task)
+  const latestTask = useRef(task)
+  latestTask.current = task
+  const [destination, setDestination] = useState<ScheduleTarget>(task.target ?? { kind: 'session', sessionId: task.sessionId })
+  const targetChanged = JSON.stringify(destination) !== JSON.stringify(draftBase.target ?? { kind: 'session', sessionId: task.sessionId })
+  const hasDraft = shownValues(edit.shown) !== shownValues(edit.stored) || targetChanged
+  const draftConflict = task.revision !== undefined && draftBase.revision !== task.revision && hasDraft
   // The elapsed-interval unit lives here, not in the Run time card, so the saved
   // draft's below-floor message states the same unit the row shows.
   const [intervalUnit, setIntervalUnit] = useState<IntervalUnit>(() => preferredIntervalUnit(edit.shown.draft.seconds))
@@ -468,11 +476,16 @@ export function TaskDetail({
     previousKind.current = storedValues.kind
     setTrackedIdentity(taskIdentity)
     setEdit(initialRuleEdit(task))
+    setDraftBase(task)
+    setDestination(task.target ?? { kind: 'session', sessionId: task.sessionId })
     setIntervalUnit(preferredIntervalUnit(storedValues.draft.seconds))
     setPending(false)
     setFailure(undefined)
     setDeletionConfirmed(false)
-  } else if (edit.propKey !== propKey) {
+  } else if (!draftConflict && (edit.propKey !== propKey || task.revision !== draftBase.revision
+    || task.scheduledAt !== draftBase.scheduledAt)) {
+    setDraftBase(task)
+    if (!targetChanged) setDestination(task.target ?? { kind: 'session', sessionId: task.sessionId })
     // A memory that only mirrors the record's own day set is a seed rather than a
     // choice, so any refresh that finds the two equal retires it — a renamed
     // record alone included, where the retirement settles the same state. Where
@@ -502,7 +515,7 @@ export function TaskDetail({
       : { ...current, shown: current.stored }))
   }, [task.status])
   const shown = edit.shown
-  const dirty = shownValues(shown) !== shownValues(edit.stored)
+  const dirty = shownValues(shown) !== shownValues(edit.stored) || targetChanged
   // The deletion is done once the refreshed catalog reports no row: the owner
   // then leaves the task through `onDeleted`, and the guards below keep the
   // one frame before that effect from showing a rule the deletion removed.
@@ -632,10 +645,13 @@ export function TaskDetail({
   const cancelDraft = (): void => {
     // The stored values become the shown values again, so the notice clears with them.
     chosenWeekdays.current = undefined
-    setEdit(current => ({ ...current, shown: current.stored }))
+    setDraftBase(task)
+    setDestination(task.target ?? { kind: 'session', sessionId: task.sessionId })
+    setEdit(initialRuleEdit(task))
     setFailure(undefined)
   }
   const saveDraft = async (): Promise<void> => {
+    if (draftConflict) return
     const invalid = draftError(shown)
     if (invalid !== undefined) {
       setFailure(invalid)
@@ -649,7 +665,9 @@ export function TaskDetail({
       sessionId: task.sessionId, id: task.id,
       // The refreshed record stays the complete expected rule even while an
       // unsaved draft keeps the shown values.
-      expected: timingSnapshot(task),
+      expected: timingSnapshot(draftBase),
+      ...(draftBase.revision === undefined ? {} : { expectedRevision: draftBase.revision }),
+      ...(targetChanged ? { target: destination } : {}),
       ...contentChange(shown, storedValues),
     }
     let result: RemoteResult<ScheduleUpdateResult>
@@ -678,6 +696,8 @@ export function TaskDetail({
       return
     }
     const saved = ruleValues(result.value.record)
+    setDraftBase(latestTask.current)
+    setDestination(latestTask.current.target ?? { kind: 'session', sessionId: task.sessionId })
     // A refresh that landed while this save was in flight already seeded a newer
     // record. This response describes the record the save submitted, so it must
     // not put those older values back; the newer seed stays authoritative and
@@ -853,6 +873,18 @@ export function TaskDetail({
                 value={shown.prompt}
                 onChange={(event) => { editContent({ prompt: event.target.value }) }}
               />}
+            {task.target !== undefined && task.status === 'active' && <TaskDestinationPicker value={destination} onChange={setDestination} t={t}
+              workspaces={workspaces.items.map(item => ({ id: item.workspaceId, title: item.title }))}
+              sessions={sessions.ids.filter(id => !workspaces.archivedSessionIds.includes(id))
+                .map(id => ({ id, title: sessions.byId[id]?.displayTitle ?? id }))} />}
+            {draftConflict && <div role="alert">
+              <p>{t('target.conflict')}</p><p>{task.title}</p><p>{task.prompt}</p>
+              <Button onClick={() => {
+                setDraftBase(task)
+                setEdit(current => ({ propKey, stored: storedValues, shown: mergeRuleDraft(storedValues, current.shown, current.stored) }))
+              }}>{t('target.reapply')}</Button>
+              <Button onClick={cancelDraft}>{t('target.reload')}</Button>
+            </div>}
             <RuleCard
               key={JSON.stringify([task.sessionId, task.id])}
               task={task}
@@ -900,7 +932,7 @@ export function TaskDetail({
       {dirty && !deleted && task.status !== 'inactive' && <footer className={css.saveFooter}>
         <span className={css.saveNotice}>{t('rule.unsaved')}</span>
         <Button disabled={pending} onClick={cancelDraft}>{t('rule.cancel')}</Button>
-        <Button variant="primary" disabled={pending || !dirty} onClick={() => { void saveDraft() }}>
+        <Button variant="primary" disabled={pending || draftConflict} onClick={() => { void saveDraft() }}>
           {t(pending ? 'rule.saving' : 'rule.save')}
         </Button>
       </footer>}

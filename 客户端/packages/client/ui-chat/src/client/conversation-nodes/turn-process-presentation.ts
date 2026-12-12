@@ -61,7 +61,8 @@ function derivePresentation(
     if (isAtOrOutside(node, 'turn')
       || node.anchorSeq < spec.processStartSeq
       || (spec.answerAnchorSeq !== null && node.anchorSeq >= spec.answerAnchorSeq)) continue
-    if (node.kind !== 'assistant-step' || spec.answerStep === null || node.data.step !== spec.answerStep) {
+    if (node.kind !== 'assistant-step'
+      || node.data.blocks.some(block => block.kind === 'reasoning' && block.text.trim() !== '')) {
       hasExternalProcess = true
     }
   }

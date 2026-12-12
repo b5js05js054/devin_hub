@@ -228,6 +228,14 @@ export const OPTIONAL_BUNDLES: readonly string[] = [
   '@deepseek-ai/dsh-experimental-session-titles-bundle',
   '@deepseek-ai/dsh-experimental-agent-team-profile',
   '@deepseek-ai/dsh-experimental-voice-input-bundle',
+  '@deepseek-ai/dsh-experimental-read-aloud-bundle',
+  '@deepseek-ai/dsh-office-frame-forwarding-bundle',
+  '@deepseek-ai/dsh-deepseek-chat-import',
+  '@deepseek-ai/dsh-timeline',
+  '@deepseek-ai/dsh-experimental-client-ui-connectors',
+  '@deepseek-ai/dsh-experimental-cua-bundle',
+  '@deepseek-ai/dsh-experimental-cua-mcp',
+  '@deepseek-ai/dsh-experimental-liveshare',
   '@deepseek-ai/dsh-session-auto-resume',
   '@deepseek-ai/dsh-experimental-cot-translation-bundle',
   '@deepseek-ai/dsh-experimental-auto-review',
@@ -375,7 +383,11 @@ function readPackageManifest(anchor: string): ProfileManifest {
 
 /** Return dependency names that may be imported by a loader-visible plugin. */
 function profileDependencyNames(manifest: ProfileManifest): string[] {
-  return [...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})]
+  return [
+    ...Object.keys(manifest.dependencies ?? {}),
+    ...Object.keys(manifest.optionalDependencies ?? {}),
+    ...Object.keys(manifest.peerDependencies ?? {}),
+  ]
 }
 
 /** Resolve the installation packages that the runtime resolver supplies to every profile. */
@@ -621,6 +633,9 @@ export function readProfileManifest(binName: string, dir: string): ProfileManife
   const parsed = JSON.parse(raw) as ProfileManifest | null
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`${binName}: profile manifest ${path} must hold a JSON object`)
+  }
+  if (parsed.dsh?.bundle?.listedByDefault !== undefined && typeof parsed.dsh.bundle.listedByDefault !== 'boolean') {
+    throw new Error(`${binName}: ${path}: dsh.bundle.listedByDefault must be a boolean`)
   }
   return parsed
 }

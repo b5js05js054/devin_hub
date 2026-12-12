@@ -31,6 +31,30 @@ async function setup() {
 }
 
 describe('SSH filesystem provider', () => {
+  it('sends exact binary bytes with their guarded remote policy and no text diff fields', async () => {
+    const { fs, dispatch } = await setup()
+    const bytes = Uint8Array.of(0, 255, 128, 13, 10)
+    const policy: SandboxExecutionPolicy = { mode: 'workspace-write', workspaceRoot: '/remote/work' }
+    const expected = { kind: 'createIfAbsent' as const }
+    const signal = new AbortController().signal
+    dispatch.mockResolvedValueOnce({ operation: 'create', version: 'v-binary' })
+    await expect(fs.writeBytes(target, bytes, expected, signal, policy))
+      .resolves.toEqual({ operation: 'create', version: 'v-binary' })
+    expect(dispatch).toHaveBeenCalledWith('fs.writeBytes', {
+      target, content: Buffer.from(bytes).toString('base64'), expected, policy,
+    }, signal)
+  })
+
+  it('does not replay binary mutations after a remote refusal or transport loss', async () => {
+    const { fs, dispatch } = await setup()
+    dispatch.mockRejectedValueOnce(new RemoteOperationError('binary write denied', 'FS_SANDBOX_DENIED'))
+    await expect(fs.writeBytes(target, Uint8Array.of(255))).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    dispatch.mockRejectedValueOnce(new Error('transport closed'))
+    await expect(fs.writeBytes(target, Uint8Array.of(0))).rejects.toMatchObject({ code: 'FS_IO_ERROR' })
+    expect(dispatch).toHaveBeenCalledTimes(2)
+  })
+
   it('declares watching unsupported without sending a remote request', async () => {
     const { fs, dispatch } = await setup()
     await expect(fs.watch(target, vi.fn(), new AbortController().signal))
@@ -164,7 +188,7 @@ describe('SSH filesystem provider', () => {
     expect(dispatch).toHaveBeenLastCalledWith('fs.streamClose', { id: streamId }, undefined)
   })
 
-  it.each(['FS_STALE_VERSION', 'FS_SANDBOX_DENIED', 'FS_NOT_OBSERVED'] as const)('preserves remote %s failures', async (code) => {
+  it.each(['FS_STALE_VERSION', 'FS_SANDBOX_DENIED', 'FS_NOT_OBSERVED', 'FS_PATCH_MISMATCH', 'FS_SAME_TARGET'] as const)('preserves remote %s failures', async (code) => {
     const { fs, dispatch } = await setup()
     const cause = new RemoteOperationError('remote mutation rejected', code)
     dispatch.mockRejectedValueOnce(cause)

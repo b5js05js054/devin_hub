@@ -19,6 +19,22 @@ export interface ReferenceInsert {
   readonly clipboardText: string
 }
 
+/** Readable presentation of a quote; the sent message always retains the original text. */
+export interface QuoteSummary {
+  readonly label: string
+  readonly title: string
+  readonly detail?: string | undefined
+  readonly body: string
+}
+
+/** One atomic quote in clipboard-text coordinates. */
+export interface DraftQuote {
+  readonly offset: number
+  readonly length: number
+  readonly text: string
+  readonly summary?: QuoteSummary | undefined
+}
+
 /** Persisted reference data without the current editor's occurrence identity. */
 export type DraftReference = Omit<Occurrence, 'occurrenceId'>
 
@@ -41,6 +57,7 @@ export interface DraftSnapshot {
   readonly text: string
   readonly references: readonly DraftReference[]
   readonly command?: DraftCommand
+  readonly quotes?: readonly DraftQuote[]
 }
 
 /** Plain initial text or an existing document with explicit reference identities. */

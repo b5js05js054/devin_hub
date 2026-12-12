@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import ts from 'typescript'
 import { pnpmCommand } from './release/process.ts'
+import { implementationArgs, resolveCommandCompiler, resolveCompiler } from './tsc-compat.ts'
+import type { TypeScriptCompiler } from './tsc-compat.ts'
 
 type CompilationMode = 'checked' | 'benchmark-emit'
 
@@ -49,13 +51,15 @@ export function runPnpmCommand(root: string, args: readonly string[]): void {
  * @param root - Repository root containing the aggregate tsconfig.
  * @param face - Independent compiler face whose package projects are emitted.
  * @param mode - Check package types by default; benchmark emission defers diagnostics to required full builds.
- * @returns Arguments for `process.execPath`, including the heap limit the Host face needs.
+ * @param compiler - Resolved implementation; when omitted, selects from the command environment.
+ * @returns Arguments for `process.execPath`, including any implementation-specific Node options.
  * @throws If the aggregate configuration is invalid, has no references, or can emit files.
  */
 export function referencedProjectsCompilerArgs(
   root: string,
   face: 'host' | 'client',
   mode: CompilationMode = 'checked',
+  compiler: TypeScriptCompiler = resolveCompiler(),
 ): string[] {
   const configPath = resolve(root, `tsconfig.${face}.json`)
   const config = ts.getParsedCommandLineOfConfigFile(configPath, {}, {
@@ -77,14 +81,12 @@ export function referencedProjectsCompilerArgs(
   if (config.options.noEmit !== true) {
     throw new Error(`compile-referenced-projects: ${configPath} requires noEmit: true to exclude its aggregate program`)
   }
-  return [
-    ...hostHeapArgs(face),
-    fileURLToPath(import.meta.resolve('typescript/bin/tsc')),
+  return implementationArgs(compiler, [
     '-b',
     ...mode === 'benchmark-emit' ? ['--noCheck'] : [],
     // Relative arguments keep the complete workspace graph below Windows' command-line limit.
     ...references.map(reference => relative(root, reference.path)),
-  ]
+  ])
 }
 
 /**
@@ -92,10 +94,11 @@ export function referencedProjectsCompilerArgs(
  * Project mode reads the declarations that its references already emitted and never compiles a reference,
  * so missing package outputs surface as compiler diagnostics.
  * @param face - Compiler face whose aggregate program is checked.
+ * @param compiler - Resolved implementation; when omitted, selects from the command environment.
  * @returns Arguments for `process.execPath`, run from the repository root.
  */
-export function aggregateCheckArgs(face: 'host' | 'client'): string[] {
-  return [...hostHeapArgs(face), fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '-p', `tsconfig.${face}.json`]
+export function aggregateCheckArgs(face: 'host' | 'client', compiler: TypeScriptCompiler = resolveCompiler()): string[] {
+  return implementationArgs(compiler, ['-p', `tsconfig.${face}.json`])
 }
 
 /**
@@ -103,14 +106,11 @@ export function aggregateCheckArgs(face: 'host' | 'client'): string[] {
  * Build mode skips the program when its tsbuildinfo is current; callers run it only after the
  * aggregate's references are compiled, so it finds every reference up to date and compiles none.
  * @param face - Compiler face whose aggregate program is checked.
+ * @param compiler - Resolved implementation; when omitted, selects from the command environment.
  * @returns Arguments for `process.execPath`, run from the repository root.
  */
-export function aggregateBuildArgs(face: 'host' | 'client'): string[] {
-  return [...hostHeapArgs(face), fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '-b', `tsconfig.${face}.json`]
-}
-
-function hostHeapArgs(face: 'host' | 'client'): string[] {
-  return face === 'host' ? ['--max-old-space-size=4096'] : []
+export function aggregateBuildArgs(face: 'host' | 'client', compiler: TypeScriptCompiler = resolveCompiler()): string[] {
+  return implementationArgs(compiler, ['-b', `tsconfig.${face}.json`])
 }
 
 /**
@@ -118,14 +118,16 @@ function hostHeapArgs(face: 'host' | 'client'): string[] {
  * @param root - Repository root containing the aggregate tsconfig.
  * @param face - Independent compiler face whose package projects are emitted.
  * @param mode - Check package types by default; benchmark emission defers diagnostics to required full builds.
+ * @param compiler - Resolved implementation; when omitted, selects from the command environment.
  * @throws If the aggregate emits files, its configuration is invalid, or package compilation fails.
  */
 export function compileReferencedProjects(
   root: string,
   face: 'host' | 'client',
   mode: CompilationMode = 'checked',
+  compiler: TypeScriptCompiler = resolveCompiler(),
 ): void {
-  runStep(root, compilerStep(root, face, mode, []))
+  runStep(root, compilerStep(root, face, mode, [], compiler))
 }
 
 function compilerStep(
@@ -133,13 +135,14 @@ function compilerStep(
   face: 'host' | 'client',
   mode: CompilationMode,
   needs: readonly LibraryStepId[],
+  compiler: TypeScriptCompiler,
 ): LibraryStep {
   return {
     id: face === 'host' ? 'host-src' : 'client-src',
     label: `${face} compiler`,
-    displayCommand: `tsc -b${mode === 'benchmark-emit' ? ' --noCheck' : ''} <tsconfig.${face}.json references>`,
+    displayCommand: `tsc [${compiler}] -b${mode === 'benchmark-emit' ? ' --noCheck' : ''} <tsconfig.${face}.json references>`,
     command: process.execPath,
-    args: referencedProjectsCompilerArgs(root, face, mode),
+    args: referencedProjectsCompilerArgs(root, face, mode, compiler),
     needs,
   }
 }
@@ -170,19 +173,25 @@ function pnpmStep(id: LibraryStepId, label: string, args: readonly string[], nee
  * @param root - Repository root containing the compiler and bundle configurations.
  * @param faces - `host` lists Host compilation and bundling, which produce the Typert outputs; `all` adds Desktop and Client.
  * @param mode - Check package types by default; benchmark emission defers diagnostics to required full builds.
+ * @param compiler - Resolved implementation; when omitted, selects once for all steps from the command environment.
  * @returns The ordered steps; each step needs its predecessor.
  * @throws If an aggregate configuration is invalid.
  */
-export function libraryBuildSteps(root: string, faces: 'host' | 'all', mode: CompilationMode = 'checked'): LibraryStep[] {
+export function libraryBuildSteps(
+  root: string,
+  faces: 'host' | 'all',
+  mode: CompilationMode = 'checked',
+  compiler: TypeScriptCompiler = resolveCompiler(),
+): LibraryStep[] {
   const host: LibraryStep[] = [
-    compilerStep(root, 'host', mode, []),
+    compilerStep(root, 'host', mode, [], compiler),
     pnpmStep('host-bundle', 'Host bundle', ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'host'], ['host-src']),
   ]
   if (faces === 'host') return host
   return [
     ...host,
     pnpmStep('desktop-bundle', 'Desktop bundle', ['--filter', '@deepseek-ai/dsh-desktop', 'run', 'bundle'], ['host-bundle']),
-    compilerStep(root, 'client', mode, ['desktop-bundle']),
+    compilerStep(root, 'client', mode, ['desktop-bundle'], compiler),
     pnpmStep('client-bundle', 'Client bundle', ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'client'], ['client-src']),
   ]
 }
@@ -194,13 +203,14 @@ export function libraryBuildSteps(root: string, faces: 'host' | 'all', mode: Com
  * imports both, needs the two. Unlike {@link libraryBuildSteps}, no step writes runnable bundles.
  * @param root - Repository root containing the compiler configurations.
  * @param faces - `host` lists Host compilation and the Typert pass; `all` adds Client compilation.
+ * @param compiler - Resolved implementation; when omitted, selects once for all steps from the command environment.
  * @returns The steps in report order.
  * @throws If an aggregate configuration is invalid.
  */
-export function contractSteps(root: string, faces: 'host' | 'all'): LibraryStep[] {
-  const host = [compilerStep(root, 'host', 'checked', []), typertStep()]
+export function contractSteps(root: string, faces: 'host' | 'all', compiler: TypeScriptCompiler = resolveCompiler()): LibraryStep[] {
+  const host = [compilerStep(root, 'host', 'checked', [], compiler), typertStep()]
   if (faces === 'host') return host
-  return [...host, compilerStep(root, 'client', 'checked', ['host-src', 'host-typert'])]
+  return [...host, compilerStep(root, 'client', 'checked', ['host-src', 'host-typert'], compiler)]
 }
 
 function runStep(root: string, step: LibraryStep): void {
@@ -229,21 +239,28 @@ function stepFailure(step: LibraryStep, exit: number | NodeJS.Signals | null): E
  * @param root - Repository root containing the compiler and bundle configurations.
  * @param hostOnly - Stop after Host compilation and bundling, which produce the Typert outputs.
  * @param mode - Check package types by default; benchmark emission defers diagnostics to required full builds.
+ * @param compiler - Resolved implementation; when omitted, selects once for all steps from the command environment.
  * @throws If any compiler or bundler fails.
  */
-export function buildLibraryArtifacts(root: string, hostOnly: boolean, mode: CompilationMode = 'checked'): void {
-  for (const step of libraryBuildSteps(root, hostOnly ? 'host' : 'all', mode)) runStep(root, step)
+export function buildLibraryArtifacts(
+  root: string,
+  hostOnly: boolean,
+  mode: CompilationMode = 'checked',
+  compiler: TypeScriptCompiler = resolveCompiler(),
+): void {
+  for (const step of libraryBuildSteps(root, hostOnly ? 'host' : 'all', mode, compiler)) runStep(root, step)
 }
 
 /**
  * Compile Host package projects and, concurrently, write the generated Typert declarations
  * without bundling. Both steps run to completion even when the other fails.
  * @param root - Repository root containing the compiler configuration; the Typert pass runs there.
+ * @param compiler - Resolved implementation; when omitted, selects once for all steps from the command environment.
  * @returns A promise that settles after both steps exit.
  * @throws The failed step's error, or an `AggregateError` naming both steps when both fail.
  */
-export async function buildHostContracts(root: string): Promise<void> {
-  const results = await Promise.allSettled(contractSteps(root, 'host').map(step => runStepConcurrently(root, step)))
+export async function buildHostContracts(root: string, compiler: TypeScriptCompiler = resolveCompiler()): Promise<void> {
+  const results = await Promise.allSettled(contractSteps(root, 'host', compiler).map(step => runStepConcurrently(root, step)))
   const failures: unknown[] = []
   for (const result of results) if (result.status === 'rejected') failures.push(result.reason)
   if (failures.length === 1) throw failures[0]
@@ -256,16 +273,17 @@ if (import.meta.main) {
   const [mode] = positionals
   if (positionals.length !== 1) throw new Error(usage)
   const root = resolve(import.meta.dirname, '..')
+  const compiler = resolveCommandCompiler()
   switch (mode) {
     case 'host':
     case 'client':
-      compileReferencedProjects(root, mode)
+      compileReferencedProjects(root, mode, 'checked', compiler)
       break
     case 'host-contracts':
-      await buildHostContracts(root)
+      await buildHostContracts(root, compiler)
       break
     case 'host-libraries':
-      buildLibraryArtifacts(root, true)
+      buildLibraryArtifacts(root, true, 'checked', compiler)
       break
     default:
       throw new Error(usage)

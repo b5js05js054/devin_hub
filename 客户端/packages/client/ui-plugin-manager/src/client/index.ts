@@ -9,6 +9,7 @@
 import type {} from '@deepseek-ai/dsh-client-product-analytics/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-modules/client'
+import z from '@deepseek-ai/schemastery'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: the root `main` keyed slot the page registers into, declared by
 // ui-layout with the panel id brand, and the `sidebar.panellist` list the
@@ -22,9 +23,13 @@ import type {} from '@deepseek-ai/dsh-client-resources/client'
 // Type-only: the forwarded events' own declaration (`$on`'s key face resolves
 // through the owning package's client-safe types subpath).
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
+import { PluginDescription, type DescriptionInjected } from './PluginDescription.tsx'
+import { detailResourceProvider } from './detail-resource.ts'
 import { PluginManagerPage } from './PluginManagerPage.tsx'
 import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefreshToast.tsx'
 import { PluginsPanelIcon } from './PluginsPanelIcon.tsx'
+import { BuiltinConfiguration, type BuiltinInjected, type BuiltinTab } from './BuiltinConfiguration.tsx'
+import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 import { configLedgerSource } from './config-ledger.ts'
 import { tabLedgerSource } from './tab-ledger.ts'
 import { capabilityResourceProvider } from './capability-resource.ts'
@@ -43,6 +48,8 @@ declare module '@deepseek-ai/cordis' {
        * @param packageName - npm package name of the bundle.
        */
       openBundle(packageName: string): void
+      /** Open the plugin list without changing the current Session. */
+      openList(): void
     }
   }
 }
@@ -63,6 +70,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
+/** Explicit ownership switch when the profile stops mounting the legacy Settings plugins page. */
+export interface Config { readonly unifiedConfiguration?: boolean }
+/** Client Loader configuration; old profiles retain the original Settings slot owner. */
+export const Config: z<Config> = z.object({ unifiedConfiguration: z.boolean().default(false) })
+
 /** Dictionary namespace owned by this plugin. */
 export const NS = 'pluginManager'
 
@@ -77,10 +89,47 @@ export const inject = ['slots', 'locale', 'remote', 'remote.pluginManager', 'rem
  * opens, and keep it current on the Host's change events.
  * @param ctx - the browser plugin context.
  */
-export function apply(ctx: ClientContext): void {
+export function apply(ctx: ClientContext, config: Config = {}): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-plugin-manager: dictionaries')
   const t = ctx.locale.bind(NS)
   ctx.effect(() => ctx.resources.register(capabilityResourceProvider(ctx.remote.pluginManager)), 'ui-plugin-manager: Session capabilities')
+  ctx.effect(() => ctx.resources.register(detailResourceProvider((name, language) => ctx.remote.pluginManager.readBundleDetail(name, language))), 'ui-plugin-manager: detail resources')
+  ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
+    name: 'plugins.detail.section', id: 'plugin-description', order: -100, locale: NS,
+    inject: (): DescriptionInjected => ({
+      hooks: { detailLocale: ctx.locale },
+      imageUrl: (bundle, document, path, language) => {
+        if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/iu.test(path)) return undefined
+        return new URL(`api/plugin-manager/detail-file?${new URLSearchParams({ bundle, document, path, language })}`, globalThis.document.baseURI).href
+      },
+    }),
+  }, PluginDescription))
+  if (config.unifiedConfiguration === true) ctx.slots.inject('plugins.tab', () => {
+    let version = -1, revision = -1
+    let snapshot: readonly BuiltinTab[] = []
+    return ctx.slots.register({
+      name: 'plugins.tab', id: 'configuration', order: 100, locale: NS, label: () => t('configurationTab'),
+      children: { 'settings.plugins.tab': { kind: 'list', scope: 'root' } },
+      inject: (): BuiltinInjected => ({ hooks: { builtinTabs: {
+        getSnapshot: () => {
+          const next = ctx.slots.getVersion('settings.plugins.tab'), language = ctx.locale.getSnapshot().revision
+          if (version !== next || revision !== language) {
+            version = next
+            revision = language
+            snapshot = ctx.slots.entries('settings.plugins.tab').flatMap((entry) => {
+              const id = entry.options.id
+              return id === undefined ? [] : [{ id, label: resolveSlotLabel(entry.options.label) ?? id }]
+            })
+          }
+          return snapshot
+        },
+        subscribe: (listener) => {
+          const off = ctx.slots.subscribe('settings.plugins.tab', listener), locale = ctx.locale.subscribe(listener)
+          return () => { off(); locale() }
+        },
+      } } }),
+    }, BuiltinConfiguration)
+  })
   const controller = new PluginManagerController(ctx)
   ctx.effect(() => () => { controller.dispose() }, 'ui-plugin-manager: controller')
   // The Host says when what is installed, enabled, or composed changed — from
@@ -141,6 +190,7 @@ export function apply(ctx: ClientContext): void {
       if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) instance.actions.setView({ kind: 'list' })
     })
     const disposeNavigation = ctx.reflect.provide('pluginNavigation', {
+      openList: () => { ctx.layout.selectPanel(PANEL_ID); instance.actions.setTab('installed'); instance.actions.setView({ kind: 'list' }) },
       openBundle: (packageName: string) => {
         ctx.layout.selectPanel(PANEL_ID)
         instance.actions.setTab('installed')

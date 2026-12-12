@@ -8,15 +8,16 @@
 
 import { symbols, type Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    /** Images deferred from a successful PTC subcall's final result. */
+    /** Deferred images and retained-program recovery context. */
     'ptc-mode': { kind: 'ptc-mode' }
   }
 }
 
-import type { ContentBlock, ToolCallId, ToolSchema } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, MessageId, ToolCallId, ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { PtcBindingFunction, PtcRunResult, PtcRunSandbox, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import { approveEscalation, ESCALATION_TARGETS, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
@@ -286,7 +287,22 @@ function renderValue(value: JsonValue): string {
 }
 
 /** Canonical value returned by the outer PTC mode transport. */
-type RunCodeOutput = { logs: string[]; result?: JsonValue; sandbox?: PtcRunSandbox }
+type RunCodeOutput = { logs: string[]; result?: JsonValue; sandbox?: PtcRunSandbox; outputTruncated?: boolean }
+
+interface RetainedProgram {
+  runtimes: WeakSet<PtcRuntime>
+  pending: boolean
+  proposed?: MessageId
+}
+
+/** Resolve Cordis service wrappers to the exact provider owning retained memory. */
+function originalRuntime(runtime: PtcRuntime): PtcRuntime {
+  for (;;) {
+    const original = (runtime as PtcRuntime & { [symbols.original]?: PtcRuntime })[symbols.original]
+    if (original === undefined) return runtime
+    runtime = original
+  }
+}
 
 /**
  * Registry-private capabilities the bridge receives at construction — the
@@ -295,7 +311,7 @@ type RunCodeOutput = { logs: string[]; result?: JsonValue; sandbox?: PtcRunSandb
  */
 export interface RunCodeBridgeOptions {
   /** Snapshot only active SDK bindings for the calling Agent. */
-  bindingSchemas: (agent: ToolRunContext['agent']) => ToolSchema[]
+  bindingSchemas: (exec: ToolRunContext) => readonly ToolSchema[]
   /** Captures the calling Session current directory before program creation. */
   resolveWorkingDirectory: (exec: ToolRunContext) => Promise<string | undefined>
   /** Reads the approval channel when a program requests a wider sandbox mode. */
@@ -331,7 +347,36 @@ export interface RunCodeBridgeOptions {
  */
 export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeOptions, ctx: Context): ToolDefinition {
   const { requireRuntime, peekRuntime, maxParallel, shapeDispatchLog } = options
-  const stateOwners = new WeakMap<object, WeakSet<PtcRuntime>>()
+  const stateOwners = new WeakMap<object, RetainedProgram>()
+  const stateFor = (agent: Agent, pending: boolean): RetainedProgram => {
+    const existing = stateOwners.get(agent)
+    if (existing !== undefined) return existing
+    const state: RetainedProgram = { runtimes: new WeakSet(), pending }
+    stateOwners.set(agent, state)
+    agent.ctx.on('session/event', (session, event) => {
+      if (session !== agent.session || event.type !== 'user/message' || event.data.id !== state.proposed) return
+      state.pending = false
+      delete state.proposed
+    })
+    return state
+  }
+  ctx.on('ptc-runtime/state-lost', ({ runtime, owner }) => {
+    const state = stateOwners.get(owner)
+    if (state?.runtimes.has(originalRuntime(runtime))) state.pending = true
+  })
+  ctx.on('agent/pre-step', async ({ agent }, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter') return decision
+    const pending = stateOwners.get(agent)?.pending ?? agent.session.firstLiveSeq > 0
+    if (!pending || peekRuntime()?.retainsState !== true || !registry.getAll(agent).some(entry => entry.name === RUN_CODE_NAME)) return decision
+    const message = createUserMessage({
+      content: [{ type: 'text', text: '<system-reminder>\nThis session has a fresh persistent PTC environment for `run_code`. Recreate variables and object handles before using them. Check files and completed external actions before repeating work.'
+        + (agent.session.header.isSeeded ? ' The parent session has its own environment.' : '') + '\n</system-reminder>' }],
+      source: { kind: 'ptc-mode' },
+    })
+    stateFor(agent, true).proposed = message.id
+    return { ...decision, messages: [...decision.messages, message] }
+  })
   const calls = new PtcCalls(ctx)
   const definition = defineTool({
     name: RUN_CODE_NAME,
@@ -358,6 +403,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         properties: {
           logs: { type: 'array', required: true, items: { type: 'string' } },
           result: { type: 'json' },
+          outputTruncated: { type: 'boolean' },
           sandbox: {
             type: 'object',
             additionalProperties: false,
@@ -372,6 +418,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
       render: (_args, value) => {
         const rendered = value.result === undefined ? '' : renderValue(value.result)
         const parts = [value.logs.join('\n'), rendered].filter(part => part.length > 0)
+        if (value.outputTruncated) parts.push('Program completed. Output was truncated; read current state for missing information without repeating completed actions.')
         if (value.sandbox?.enforcement === 'partial') parts.push('File sandbox enforcement is partial on this host.')
         if (value.sandbox?.denied) parts.push(`The ${value.sandbox.mode} file sandbox denied an operation.${escalationGuidance(peekRuntime())}`)
         return [{ type: 'text', text: parts.length > 0 ? parts.join('\n') : '(run_code completed with no output)' }]
@@ -554,6 +601,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             arguments: normalized.dispatched,
             ...exec.agent ? { agent: exec.agent } : {},
             parent: exec.token,
+            ...exec.toolStep === undefined ? {} : { toolStep: exec.toolStep },
             signal: runController.signal,
           }
           type DispatchOutcome = { isError: true; message: string } | { isError: false; value: JsonValue }
@@ -690,7 +738,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         // restricted globals vanish) — the same view the SDK section declared,
         // so a program can bind exactly what its prompt promised; sub-dispatch
         // re-resolves per call through the same view (exec.agent threads down).
-        for (const schema of options.bindingSchemas(exec.agent)) {
+        for (const schema of options.bindingSchemas(exec)) {
           if (schema.name === RUN_CODE_NAME) continue
           Object.defineProperty(functions, schema.name, { enumerable: true, value: binding(deepFreeze(schema)) })
         }
@@ -700,15 +748,8 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
           try {
             if (exec.agent !== undefined) {
               const agent = exec.agent
-              let runtimes = stateOwners.get(agent)
-              if (runtimes === undefined) stateOwners.set(agent, runtimes = new WeakSet())
-              // Cordis can wrap service returns repeatedly; cleanup belongs to the original provider.
-              let provider = runtime
-              for (;;) {
-                const original = (provider as PtcRuntime & { [symbols.original]?: PtcRuntime })[symbols.original]
-                if (original === undefined) break
-                provider = original
-              }
+              const { runtimes } = stateFor(agent, false)
+              const provider = originalRuntime(runtime)
               if (!runtimes.has(provider)) {
                 agent.ctx.effect(() => () => runtime.release(agent), 'PTC retained environment')
                 runtimes.add(provider)
@@ -743,6 +784,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
           }
           return {
             logs: result.logs,
+            ...result.outputTruncated ? { outputTruncated: true } : {},
             ...result.sandbox === undefined ? {} : { sandbox: result.sandbox },
             ...result.value !== undefined ? { result: result.value } : {},
           }

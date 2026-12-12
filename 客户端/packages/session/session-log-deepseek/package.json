@@ -44,6 +44,7 @@
     "@deepseek-ai/dsh-session": "workspace:*"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-deepseek-auth": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/cordis-plugin-include": "workspace:~",
     "@deepseek-ai/cordis-plugin-loader": "workspace:~",

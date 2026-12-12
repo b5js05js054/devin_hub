@@ -7,11 +7,12 @@ import { promises as streamPromises } from 'node:stream'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
-import { DeepSeekAccount, installAccountTaskCancellation, mergePlatformCookies, platformClientHeaders, platformWireLocale, type AccountBonusBatch, type AccountBonusOrderId, type AccountClientMetadata, type AccountDetails, type AccountUserId, type AccountView, type PlatformSession, type SignInAttemptId, type SignInAttemptView } from '@deepseek-ai/dsh-deepseek-account'
+import { DeepSeekAccount, installAccountTaskCancellation, mergePlatformCookies, platformClientHeaders, platformWireLocale, type AccountBonusBatch, type AccountBonusOrderId, type AccountClientMetadata, type AccountDetails, type AccountNotification, type AccountNotificationBatch, type AccountNotificationEvent, type AccountNotificationId, type AccountUserId, type AccountView, type PlatformSession, type SignInAttemptId, type SignInAttemptView } from '@deepseek-ai/dsh-deepseek-account'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type { AuthorizationSession } from '@deepseek-ai/dsh-authorization'
 import { profile, readAccountDetail, readUnnotifiedBonuses, sendBonusNotified } from './details.ts'
 import { revokeAccount, type LogoutRetryPolicy } from './logout.ts'
+import { readNotificationContent, readNotifications, sendNotificationEvent } from './notifications.ts'
 import { AccountUnauthorizedError, PlatformAuthError, platformHeaders, platformOrigin, browserUrl, requestPlatform, initialization, exchange, loginOrigin } from './protocol.ts'
 
 const KEY = credentialKey('deepseek-account-platform', 'default')
@@ -23,6 +24,8 @@ const device = z.object({ id: z.uuid() })
 export interface Config {
   /** Platform origin serving auth-api and browser pages. */
   platformOrigin?: string
+  /** Harness API origin for account notifications. */
+  harnessOrigin?: string
   /** Native desktop identity for Host API and embedded Platform requests; null identifies the client as web. */
   desktopPlatform?: 'darwin' | 'win32' | null
   /** Optional frontend deployment selector for embedded Usage and Top-up pages. */
@@ -33,9 +36,9 @@ export interface Config {
   allowLoopbackHttp?: boolean
   /** Map authorization and completion pages to platformOrigin for private development proxies. */
   rewriteBrowserOrigin?: boolean
-  /** Host-only headers sent exclusively to platformOrigin; account authorization cannot be overridden. */
+  /** Host-only headers for Platform and notification APIs; account authorization cannot be overridden. */
   requestHeaders?: Record<string, string>
-  /** Overrides for profile, balance and embedded Platform requests; Cookie pairs merge by name. Logout retains requestHeaders. */
+  /** Overrides for profile, balance, notification and embedded requests; Cookie pairs merge by name. Logout retains requestHeaders. */
   accountRequestHeaders?: Record<string, string>
   /** Deadline for each platform HTTP request. */
   requestTimeoutMs?: number
@@ -51,6 +54,7 @@ export interface Config {
 /** Validated deployment choices. */
 export const Config = Schema.object({
   platformOrigin: Schema.string().default('https://platform.deepseek.com'),
+  harnessOrigin: Schema.string().default('https://harness.deepseek.com'),
   desktopPlatform: Schema.union([Schema.const('darwin'), Schema.const('win32'), Schema.const(null)]).default(null),
   embeddedPageDist: Schema.string().default(''),
   inferenceOrigin: Schema.string().default('https://api.deepseek.com'),
@@ -85,6 +89,7 @@ export class PlatformAccount extends DeepSeekAccount {
   static inject = ['credentials', 'authorization']
   static Config = Config
   private readonly origin: string
+  private readonly harnessOrigin: string
   private readonly embeddedPageDist: string
   private readonly inferenceOrigin: string
   private readonly rewriteBrowserOrigin: boolean
@@ -115,6 +120,7 @@ export class PlatformAccount extends DeepSeekAccount {
     const resolved = Config(config)
     this.embeddedPageDist = resolved.embeddedPageDist
     this.origin = platformOrigin(resolved.platformOrigin, resolved.allowLoopbackHttp)
+    this.harnessOrigin = platformOrigin(resolved.harnessOrigin, resolved.allowLoopbackHttp, 'harnessOrigin')
     const inference = new URL(resolved.inferenceOrigin)
     if (!['http:', 'https:'].includes(inference.protocol) || inference.username || inference.password
       || inference.pathname !== '/' || inference.search || inference.hash) {
@@ -239,6 +245,65 @@ export class PlatformAccount extends DeepSeekAccount {
     } catch (error) {
       if (error instanceof AccountUnauthorizedError) {
         if (this.detailsLifetime === lifetime) await this.expireCredential(stored.token, lifetime)
+        return false
+      }
+      throw error
+    }
+  }
+
+  override async getNotifications(client: AccountClientMetadata): Promise<AccountNotificationBatch | null> {
+    const lifetime = this.detailsLifetime
+    const headers = this.detailHeaders(client)
+    const stored = await this.readCurrentGrant(lifetime)
+    if (stored === null) return null
+    try {
+      const batch = await readNotifications(this.harnessOrigin, stored.token,
+        AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.requestTimeout)]), headers)
+      return this.detailsLifetime === lifetime ? batch : null
+    } catch (error) {
+      if (this.detailsLifetime !== lifetime) return null
+      if (error instanceof AccountUnauthorizedError) {
+        await this.expireCredential(stored.token, lifetime)
+        return null
+      }
+      throw error
+    }
+  }
+
+  override async getNotificationContent(id: AccountNotificationId,
+    client: AccountClientMetadata): Promise<AccountNotification | null> {
+    const lifetime = this.detailsLifetime
+    const headers = this.detailHeaders(client)
+    const stored = await this.readCurrentGrant(lifetime)
+    if (stored === null) return null
+    try {
+      const content = await readNotificationContent(this.harnessOrigin, stored.token, id,
+        AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.requestTimeout)]), headers)
+      return this.detailsLifetime === lifetime ? content : null
+    } catch (error) {
+      if (this.detailsLifetime !== lifetime) return null
+      if (error instanceof AccountUnauthorizedError) {
+        await this.expireCredential(stored.token, lifetime)
+        return null
+      }
+      throw error
+    }
+  }
+
+  override async reportNotificationEvent(id: AccountNotificationId,
+    event: AccountNotificationEvent, client: AccountClientMetadata): Promise<boolean> {
+    const lifetime = this.detailsLifetime
+    const headers = this.detailHeaders(client)
+    const stored = await this.readCurrentGrant(lifetime)
+    if (stored === null) return false
+    try {
+      await sendNotificationEvent(this.harnessOrigin, stored.token, id, event,
+        AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.requestTimeout)]), headers)
+      return this.detailsLifetime === lifetime
+    } catch (error) {
+      if (this.detailsLifetime !== lifetime) return false
+      if (error instanceof AccountUnauthorizedError) {
+        await this.expireCredential(stored.token, lifetime)
         return false
       }
       throw error

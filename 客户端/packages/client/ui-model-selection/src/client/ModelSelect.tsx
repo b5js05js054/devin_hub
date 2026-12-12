@@ -32,13 +32,14 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
-import type { ModelReasoningEffort, ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelReasoningEffort } from '@deepseek-ai/dsh-api-remotes/client'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
   IconDataOutlineRegular, IconWarningOutlineRegular, Input, rankByName, StateDot, Tag, Toast,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelLabelOwner, ModelSelectInjected } from './slots.ts'
+import type { ModelSelectionDraft } from './directory.ts'
 import css from './ModelSelect.module.css'
 import { orderModelProviders } from './provider-order.ts'
 
@@ -109,7 +110,7 @@ export function ModelSelect(
         ...model.reasoning?.defaultEffort === undefined
           ? {}
           : { reasoningEffort: model.reasoning.defaultEffort },
-      } satisfies ModelSelection,
+      } satisfies ModelSelectionDraft,
     }))), [groups])
   const showSearch = choices.length > 4
   const filteredGroups = useMemo(() => groups.map(group => ({
@@ -389,7 +390,7 @@ export function ModelSelect(
     })
   }
 
-  const submit = (selection: ModelSelection): void => {
+  const submit = (selection: ModelSelectionDraft): void => {
     lastActionRef.current = 'select'
     // Disabled option rows cannot retain focus while a selection is pending.
     setSelectionFocus(true)
@@ -397,7 +398,7 @@ export function ModelSelect(
     void select(selection).then(settleSelection)
   }
 
-  const choose = (selection: ModelSelection): void => {
+  const choose = (selection: ModelSelectionDraft): void => {
     if (state.current?.provider === selection.provider && state.current.model === selection.model) {
       closeAfterSelection()
       return
@@ -411,7 +412,7 @@ export function ModelSelect(
       closeAfterSelection()
       return
     }
-    const selection: ModelSelection = {
+    const selection: ModelSelectionDraft = {
       provider: state.current.provider,
       model: state.current.model,
       ...effort === undefined ? {} : { reasoningEffort: effort },

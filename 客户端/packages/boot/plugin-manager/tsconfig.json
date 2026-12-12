@@ -12,6 +12,9 @@
       "path": "../../util/package-manifest"
     },
     {
+      "path": "../../util/plugin-detail"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {

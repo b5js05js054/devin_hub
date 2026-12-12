@@ -1,11 +1,2 @@
-/** Client-safe Agent Teams roster and task views plus the `agentTeam` projection vocabulary. */
-
-export type {
-  TeamMemberPhase,
-  TeamMemberProjection,
-  TeamMemberView,
-  TeamProjection,
-  TeamTaskId,
-  TeamTaskStatus,
-  TeamTaskView,
-} from './types.ts'
+/** Compatibility entry; the canonical Team implementation lives in the stable package. */
+export * from '@deepseek-ai/dsh-agent-team/client'

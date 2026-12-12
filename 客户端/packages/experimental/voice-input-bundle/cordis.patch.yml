@@ -2,7 +2,12 @@
     - id: speech-to-text
       name: '@deepseek-ai/dsh-experimental-speech-to-text'
       config:
-        defaultProvider: sensevoice-local
+        defaultProvider: auto
+        autoOrder:
+          - deepseek-asr
+          - sensevoice-local
+    - id: speech-to-text-deepseek
+      name: '@deepseek-ai/dsh-experimental-speech-to-text-deepseek'
     - id: speech-to-text-sensevoice
       name: '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice'
       config:

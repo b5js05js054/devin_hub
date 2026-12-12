@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Config as NodeRuntimeConfig } from '@deepseek-ai/dsh-ptc-runtime-node'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type { SubagentCapabilities, SubagentProvider, SubagentResult, SubagentRun, SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
 import type { WorkflowMeta, WorkflowResult, WorkflowResultInfo, WorkflowRun, WorkflowRunInfo } from '@deepseek-ai/dsh-workflow'
@@ -122,7 +123,7 @@ function text(reply: string): SubagentResult {
 }
 
 interface SetupOptions {
-  persistent?: boolean
+  runtimeConfig?: NodeRuntimeConfig
   config?: Config
   reply?: (request: SubagentStartRequest, index: number) => SubagentResult
   manual?: boolean
@@ -135,7 +136,8 @@ interface SetupOptions {
 async function setup(options?: SetupOptions) {
   const ctx = new Context()
   await ctx.plugin(SessionProjectionRegistry)
-  await mountPtcRuntime(ctx, 'danger-full-access', options?.persistent ? 'persistent-in-memory' : 'per-call')
+  const { executionMode = 'per-call', ...runtimeConfig } = options?.runtimeConfig ?? {}
+  await mountPtcRuntime(ctx, 'danger-full-access', executionMode, runtimeConfig)
   provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SubagentRuntime)
   const provider = new StubProvider(
@@ -173,14 +175,27 @@ async function run(ctx: Context, parent: Agent, source: { script: string; meta: 
 // post-event assertions; explicit narrower timeouts inside stay authoritative.
 describe('dsh-workflow-ptc', { timeout: 120_000 }, () => {
   describe('script execution through the Node PTC runtime', () => {
-    it('awaits an async workflow in a temporary persistent-provider environment', async () => {
-      const { ctx, parent } = await setup({ persistent: true })
+    it.each([
+      { executionMode: 'per-call', format: 'function-body', retainsState: false },
+      { executionMode: 'persistent-in-memory', replScoped: false, format: 'repl', retainsState: true },
+      { executionMode: 'persistent-in-memory', format: 'scoped-repl', retainsState: true },
+      { executionMode: 'vm-script', format: 'script', retainsState: false },
+      { executionMode: 'vm-script', scriptPersistence: true, format: 'script', retainsState: true },
+    ] as const)('awaits an async workflow without an owner for $format (retainsState=$retainsState)', async ({ format, retainsState, ...runtimeConfig }) => {
+      const { ctx, parent } = await setup({ runtimeConfig })
       const execute = vi.spyOn(ctx.ptcRuntime, 'run')
+      expect(ctx.ptcRuntime.programFormat).toBe(format)
+      expect(ctx.ptcRuntime.retainsState).toBe(retainsState)
       const result = await run(ctx, parent, scripted('return await agent("hello")'))
-      expect(result.stopReason).toBe('completed')
+      expect(result.stopReason, result.error).toBe('completed')
       expect(result.value).toBe('stub reply')
       expect(execute.mock.calls[0]?.[0].stateOwner).toBeUndefined()
       expect(execute.mock.calls[0]?.[0].sandboxPolicy?.mode).toBe('danger-full-access')
+      const next = await run(ctx, parent, scripted('globalThis.count = (globalThis.count ?? 0) + 1; return globalThis.count'))
+      const last = await run(ctx, parent, scripted('globalThis.count = (globalThis.count ?? 0) + 1; return globalThis.count'))
+      expect(next.value, next.error).toBe(1)
+      expect(last.value, last.error).toBe(1)
+      expect(execute.mock.calls.every(([spec]) => spec.stateOwner === undefined)).toBe(true)
     })
 
     it('captures args at start and isolates subsequent caller and script mutations', async () => {

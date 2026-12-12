@@ -1,6 +1,6 @@
 /** Validated platform HTTP messages and restricted browser destinations. */
 import { z } from 'zod'
-import type { AccountBonusOrderId, SignInErrorCode } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { AccountBonusOrderId, AccountNotificationEvent, AccountNotificationId, SignInErrorCode } from '@deepseek-ai/dsh-deepseek-account/types'
 
 /** Protocol errors expose a stable code, never a response body or authorization URL. */
 export class PlatformAuthError extends Error {
@@ -17,14 +17,16 @@ export class AccountUnauthorizedError extends PlatformAuthError {
  * Accept HTTPS platform endpoints, or explicitly configured loopback development HTTP.
  * @param value - configured origin.
  * @param allowLoopbackHttp - development-only opt-in.
+ * @param field - configuration field in diagnostics; defaults to platformOrigin.
  * @returns normalized origin.
  */
-export function platformOrigin(value: string, allowLoopbackHttp: boolean): string {
+export function platformOrigin(value: string, allowLoopbackHttp: boolean,
+  field: 'platformOrigin' | 'harnessOrigin' = 'platformOrigin'): string {
   const url = new URL(value)
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   if (url.username || url.password || url.pathname !== '/' || url.search || url.hash
     || !(url.protocol === 'https:' || (allowLoopbackHttp && loopback && url.protocol === 'http:'))) {
-    throw new Error('account: platformOrigin must be an HTTPS origin or explicitly enabled loopback HTTP origin')
+    throw new Error(`account: ${field} must be an HTTPS origin or explicitly enabled loopback HTTP origin`)
   }
   return url.origin
 }
@@ -140,6 +142,50 @@ export function requestBonusNotified(origin: string, token: string, orderId: Acc
   return platformRequest(`${origin}/api/v0/users/ack_bonus_notified`, {
     method: 'POST', headers: { ...accountHeaders(headers, token), 'content-type': 'application/json' },
     body: JSON.stringify({ order_id: orderId }),
+  }, signal)
+}
+
+/** Read unconsumed account notifications in server order.
+ * @param origin - configured Harness API origin.
+ * @param token - stored account grant.
+ * @param signal - credential lifetime and request timeout.
+ * @param headers - deployment and client identity headers.
+ * @returns successful business payload holding the list.
+ */
+export function requestNotifications(origin: string, token: string,
+  signal: AbortSignal, headers: Record<string, string>): Promise<unknown> {
+  return platformRequest(`${origin}/api/v0/users/notifications/list`,
+    { method: 'GET', headers: accountHeaders(headers, token) }, signal)
+}
+
+/** Read localized notification content without consuming it.
+ * @param origin - configured Harness API origin.
+ * @param token - stored account grant.
+ * @param id - notification requested by its owning account.
+ * @param signal - credential lifetime and request timeout.
+ * @param headers - deployment and client identity headers.
+ * @returns successful business payload containing one notification.
+ */
+export function requestNotificationContent(origin: string, token: string, id: AccountNotificationId,
+  signal: AbortSignal, headers: Record<string, string>): Promise<unknown> {
+  return platformRequest(`${origin}/api/v0/users/notifications/content?id=${encodeURIComponent(id)}`,
+    { method: 'GET', headers: accountHeaders(headers, token) }, signal)
+}
+
+/** Report an account notification interaction once.
+ * @param origin - configured Harness API origin.
+ * @param token - stored account grant.
+ * @param id - notification the user interacted with.
+ * @param event - displayed frame, non-dismiss action click, or explicit dismissal.
+ * @param signal - credential lifetime and request timeout.
+ * @param headers - deployment and client identity headers.
+ * @returns successful business payload containing the consumption decision.
+ */
+export function requestNotificationEvent(origin: string, token: string, id: AccountNotificationId,
+  event: AccountNotificationEvent, signal: AbortSignal, headers: Record<string, string>): Promise<unknown> {
+  return platformRequest(`${origin}/api/v0/users/notifications/events`, {
+    method: 'POST', headers: { ...accountHeaders(headers, token), 'content-type': 'application/json' },
+    body: JSON.stringify({ notification_id: id, type: event }),
   }, signal)
 }
 

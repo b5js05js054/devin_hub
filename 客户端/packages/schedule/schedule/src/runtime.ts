@@ -1,4 +1,6 @@
 /** Host timer over stored tasks; Session activation is a delivery operation. */
+import { randomUUID } from 'node:crypto'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 declare module '@deepseek-ai/dsh-llm' {
@@ -82,6 +84,25 @@ export class ScheduleRuntime {
     this.timer = undefined
   }
 
+  /** Reserve a fresh identity durably before Session creation so a failed delivery reuses its pending destination. */
+  private async destination(task: ScheduleTask): Promise<SessionId> {
+    const target = task.target
+    if (target === undefined) return task.sessionId
+    if (target.kind === 'session') {
+      if (this.ctx.get('workspaceRegistry')?.archivedSessionIds.includes(target.sessionId)) throw new Error('Schedule destination is archived')
+      return target.sessionId
+    }
+    if (this.ctx.get('workspaceRegistry')?.get(target.workspaceId) === undefined) throw new Error('Schedule Workspace no longer exists')
+    const sessionId = target.kind === 'new_once' ? task.pendingTargetSessionId ?? task.sessionId
+      : task.pendingTargetSessionId ?? SessionId(`session-schedule-${randomUUID()}`)
+    if (target.kind === 'new' && task.pendingTargetSessionId === undefined) {
+      await this.commit({ ...task, pendingTargetSessionId: sessionId })
+    }
+    if (this.ctx.sessions.get(sessionId) !== undefined || await this.ctx.sessionPersistence.stat(sessionId) !== undefined) return sessionId
+    const created = await this.ctx.sessionController.create({ sessionId, workspaceId: target.workspaceId })
+    return created.sessionId
+  }
+
   private async drive(): Promise<void> {
     this.clearTimer()
     const failed = new Set<string>()
@@ -91,14 +112,18 @@ export class ScheduleRuntime {
     for (const task of due) {
       if (this.stopping) return
       if (handled.has(task.record.id)) continue
-      const group = isRecurringScheduleRecord(task.record)
-        ? due.filter(candidate => candidate.sessionId === task.sessionId && isRecurringScheduleRecord(candidate.record))
+      const destination = task.target?.kind === 'session' ? task.target.sessionId : task.sessionId
+      const reusable = task.target === undefined || task.target.kind === 'session'
+      const group = isRecurringScheduleRecord(task.record) && reusable
+        ? due.filter(candidate => (candidate.target === undefined || candidate.target.kind === 'session')
+          && (candidate.target?.sessionId ?? candidate.sessionId) === destination && isRecurringScheduleRecord(candidate.record))
         : [task]
       for (const member of group) handled.add(member.record.id)
       let admitted = group
       const committed = new Set<ScheduleTask['record']['id']>()
       try {
-        const resolved = await this.ctx.sessionController.resolveAgent(task.sessionId)
+        const targetSessionId = await this.destination(task)
+        const resolved = await this.ctx.sessionController.resolveAgent(targetSessionId)
         if ('error' in resolved) throw resolved.error
         // oxlint-disable-next-line typescript/no-unnecessary-condition -- Disposal can run while Session restoration is awaited.
         if (this.stopping) return
@@ -125,18 +150,26 @@ export class ScheduleRuntime {
         if (!flushed) throw new Error('Session persistence did not acknowledge the reminder')
         const deliveredAt = new Date(Date.now()).toISOString()
         if (!isRecurringScheduleRecord(task.record)) {
+          const { pendingTargetSessionId: _pending, ...settled } = task
           await this.commit({
-            ...task, status: 'inactive',
-            ...appendDelivery(task, { scheduledAt: task.record.scheduledAt, deliveredAt, messageId: message.id }, this.retention),
+            ...settled, status: 'inactive',
+            ...(task.revision === undefined ? {} : { revision: task.revision + 1 }),
+            ...(task.target?.kind === 'new_once' ? { target: { kind: 'session', sessionId: targetSessionId } as const } : {}),
+            ...appendDelivery(task, { scheduledAt: task.record.scheduledAt, deliveredAt, messageId: message.id,
+              ...(task.target === undefined ? {} : { targetSessionId }) }, this.retention),
           })
           committed.add(task.record.id)
         }
         for (const { task: member, occurrence } of occurrences) {
+          const { pendingTargetSessionId: _pending, ...settled } = member
           await this.commit({
-            ...member,
+            ...settled,
+            ...(member.revision === undefined ? {} : { revision: member.revision + 1 }),
+            ...(member.target?.kind === 'new_once' ? { target: { kind: 'session', sessionId: targetSessionId } as const } : {}),
             record: { ...member.record, scheduledAt: occurrence.nextScheduledAt ?? occurrence.occurrenceAt },
             status: occurrence.nextScheduledAt === undefined ? 'inactive' : 'active',
-            ...appendDelivery(member, { scheduledAt: occurrence.occurrenceAt, deliveredAt, messageId: message.id }, this.retention),
+            ...appendDelivery(member, { scheduledAt: occurrence.occurrenceAt, deliveredAt, messageId: message.id,
+              ...(member.target === undefined ? {} : { targetSessionId }) }, this.retention),
           })
           committed.add(member.record.id)
         }

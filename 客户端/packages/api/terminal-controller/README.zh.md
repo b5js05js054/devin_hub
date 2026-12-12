@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-从 Web 侧栏在 Session 当前工作目录打开执行环境的默认 shell。重新连接已有进程，并关闭 provider 管理的完整进程范围。终端输出不进入 Agent 对话记录。保留终端会占用进程和有界屏幕缓存。
+从 Web 侧栏在 Session 当前工作目录打开执行环境的默认 shell。重新连接已有进程，并关闭 provider 管理的完整进程范围。受信任插件还可以按 Session 文件策略分配 agent（智能体）控制的终端。终端输出在模型工具显式读取前不进入 Agent 对话记录。保留终端会占用进程和有界屏幕缓存。
 
 ## 目录
 
@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-Web bundle 将此包与 subprocess provider、working-directory 服务、sandbox policy 和 Typert Gateway 一起挂载。`remote.terminal` 提供 `environment`、`shells`、`list`、`create`、`retain`、`attach`、`rename` 和 `close`；每个操作均按 Session 标识限定范围。列表直接读取 Host 保留的终端，因此查看离线 Session 不会激活 Agent，也不会产生恢复错误。
+Web bundle 将此包与 subprocess provider、working-directory 服务、sandbox policy 和 Typert Gateway 一起挂载。`remote.terminal` 提供 `environment`、`shells`、`list`、`watch`、`create`、`retain`、`attach`、`rename` 和 `close`；每个操作均按 Session 标识限定范围。列表直接读取 Host 保留的终端，因此查看离线 Session 不会激活 Agent，也不会产生恢复错误。浏览器消费者从 `/types` 导入共享 DTO；Agent 分配和进程操作类型仅由 Host 入口导出。
 
 Shell 探测结果首先列出执行环境声明的默认 shell。仅当 provider 未声明默认值时，才在 POSIX 使用 `/bin/sh`，在 Windows 使用 `cmd.exe`。可选的 `shell` profile 通过可执行路径 `path`、显示名称 `name` 和参数 `args`（默认 `[]`）覆盖这一选择。选择器还会通过执行 provider 探测 `shellCandidates`，并省略确定未找到的候选。同一可执行文件名（不区分大小写，忽略 `.exe`）只列出最早的一项，因为 PATH 查找可能经由其他目录找到默认 shell，例如 merged-`/usr` 系统上 `/bin/bash` 对应的 `/usr/bin/bash`。创建请求接受探测返回的 `shellPath` 并再次验证；解析或传输失败会直接报告，不启动其他 shell。环境查询读取当前目录和限制，不校验文件系统或解析 shell，因此目录或默认 shell 不可用时仍可重新连接已有进程。POSIX 自动 profile 以交互模式启动，PowerShell 使用 `-NoLogo`，补全和启动配置仍由 shell 提供。新终端启动前通过[工作目录服务](../../session/working-directory/README.zh.md)校验当前目录，并采用该服务的恢复行为。已有终端保留其进程目录。用户终端使用执行环境中系统用户的权限，独立于 Agent 的沙箱模式和审批策略。操作系统和容器的限制仍然生效；DSH 不提升用户权限。Subprocess provider 继续清除环境中的凭据变量。
 
@@ -53,13 +53,17 @@ Shell 探测结果首先列出执行环境声明的默认 shell。仅当 provide
 
 Host 通过 `ctx.subprocess.spawnTerminal` 创建 `TERM=xterm-256color` 的终端，不启动桌面终端应用。流式 UTF-8 解码保留跨块字符和开头的 BOM，并在 EOF 将不完整的尾部字节替换为替代字符。双工 `attach` Remote 流通过 Gateway mux 传输输出和有序的 `write`/`resize` 命令。每条命令使用附件内连续递增的序号；`ack` 确认提供者已接受操作，或报告控制权拒绝。快照和状态帧携带接收附件的 `writable` 标记。Headless xterm 和序列化 addon 在此前输出写入后生成初始屏幕，后续增量携带单调序号。过慢的订阅者明确失败；重新连接恢复当前屏幕。
 
-最新连接持有输入和尺寸控制权。断开连接只释放输入权，不结束进程。显式关闭等待进程清理和最后输出；清理失败时保留资源以便重试。Session 记住已关闭的标识并拒绝迟到或重复的创建请求，包括关闭到达时仍在进行的创建。新终端使用新标识。取消创建且清理失败时，已分配的进程仍有所有者。Session owner 和 controller 卸载也会终止所拥有的进程。改变 Session 的沙箱模式时，用户终端继续以原有权限运行。控制权转移或进程退出后被拒绝的输入和尺寸请求保留输出连接并禁用输入，不重发被拒绝的输入。提供者完成时即禁用输入，无须等待输出排空；迟到的输入失败不能丢弃已正常结束的订阅者所保留的尾部帧。
+最新浏览器连接持有人类输入和尺寸控制权。连接或调整 agent 控制终端的尺寸不会转移 Agent 所有权。首条被接受的非空人类输入会在 provider 接受输入前将 `control` 永久改为 `user`；输入失败也不会恢复 Agent 权限。Agent 写入、信号和关闭均在同一个串行操作队列中检查控制权，因此接管后排队的修改操作会被拒绝。捕获的 Session 文件策略改变后也拒绝 Agent 修改操作。受信任插件使用 `openAgent`、`readScreen` 和 `inspectActivity`；这些方法不是新增 Remote 修改端点。`origin`、`control` 和 `sandboxMode` 是可选的新增元数据；创建方或控制方缺失表示用户。断开连接只释放浏览器输入权，不结束进程。显式关闭等待进程清理和最后输出；清理失败时保留资源以便重试。Session 记住已关闭的标识并拒绝迟到或重复的创建请求，包括关闭到达时仍在进行的创建。新终端使用新标识。取消创建且清理失败时，已分配的进程仍有所有者。Session owner 和 controller 卸载也会终止所拥有的进程。改变 Session 的沙箱模式时，用户终端继续以原有权限运行。控制权转移或进程退出后被拒绝的输入和尺寸请求保留输出连接并禁用输入，不重发被拒绝的输入。提供者完成时即禁用输入，无须等待输出排空；迟到的输入失败不能丢弃已正常结束的订阅者所保留的尾部帧。
+
+`watch(sessionId, signal)` 返回初始完整清单，并在创建、移除或元数据变更提交后返回合并后的完整清单。原始输出不产生清单帧。观察离线 Session 不激活其 Agent，也不分配进程；取消只释放订阅。Agent 调用方可向 `openAgent` 提供捕获的文件系统、目录、启动策略及成对终端方法；这些方法和绑定的策略复查保持固定，不解析后续 Host 选择。受信任的默认分配路径也捕获策略 provider 的生命周期，移除该 provider 后拒绝修改操作。仅 Host 可用的屏幕标记会合并自动换行后的逻辑输出行，并报告滚动历史丢失。它们不是浏览器 DTO 或 Remote 能力。
 
 初始快照公布载体的完整帧 `inputWindow`；没有 inbox 限额的进程内载体省略该字段。Client 对输入和尺寸调整都计入 JSON 转义、命令字段及载体封装的开销。未确认帧占满窗口时，命令在本地等待；提供者确认后释放额度。`maxInputBytes` 限制原始 UTF-8 输入，`maxBufferedBytes` 限制全部排队及未确认的编码输入帧。单帧无法容纳于载体窗口或 Client 缓存耗尽时，报告 `inputFull` 并取消附件，不重放排队命令。
 
-Client 在分配前将每条 Session/内容与终端身份的关联保存到独立的 localStorage key `dsh.terminal.binding.v1.*`。内容身份全局唯一；布局内的 tab id 只标识活动视图 occurrence。逐条记录的写入和删除会保留其他窗口的关联。恢复视图复用该身份；侧栏 terminal provider 先恢复自己的视图，再查询尚无视图的 Host 终端。新视图可以创建进程，恢复视图在目标缺失时显示错误，不创建替代进程。显式关闭先保存清理请求，再删除关联。当前进程元数据和屏幕内容由 Host 提供，不保存在浏览器中。Client 模型在浏览器完成屏幕解析后确认帧，在未确认 UTF-8 字节预算内连续发送输入，并忽略旧连接迟到的响应。重连建立新的命令序列，绝不重放未确认输入。提供者输入失败会结束附件；进程和恢复屏幕仍可供显式重连使用。Client 自产错误携带本地化键。插件卸载等待活跃及先前断开的输出流结束，不关闭 Host 进程。
+Client 在分配前将每条 Session/内容与终端身份的关联保存到独立的 localStorage key `dsh.terminal.binding.v1.*`。内容身份全局唯一；布局内的 tab id 只标识活动视图 occurrence。逐条记录的写入和删除会保留其他窗口的关联。恢复视图复用该身份；侧栏终端 provider 在检查已表示终端前绑定恢复的导航参数，并在正文挂载前绑定新标签。新视图可以创建进程，恢复视图在目标缺失时显示错误，不创建替代进程。显式关闭先保存清理请求，再删除关联。当前进程元数据和屏幕内容由 Host 提供，不保存在浏览器中。Client 模型在浏览器完成屏幕解析后确认帧，在未确认 UTF-8 字节预算内连续发送输入，并忽略旧连接迟到的响应。重连建立新的命令序列，绝不重放未确认输入。提供者输入失败会结束附件；进程和恢复屏幕仍可供显式重连使用。Client 自产错误携带本地化键。插件卸载等待活跃及先前断开的输出流结束，不关闭 Host 进程。
 
-客户端发现状态由当前窗口中的各个 Session 持有。并发及稍后恢复的视图共享一次列表查询，包括空结果；新标识直接通过 `create` 分配终端。显式重试会替换已完成的结果或失败，重连则为每个已经查询过的 Session 刷新一次列表。失败视图重新挂载时保留错误，不会重试。已确认的操作和 attachment 元数据优先于较早发起的列表响应，被替换连接的响应不能发布状态。单个视图释放 DOM 或结束生命周期不会取消其他视图的查询。插件卸载会丢弃缓存元数据并等待未完成的发现请求结束。其他窗口中尚未出现在本窗口的终端可通过显式刷新或重连发现；当前 attachment 自行传递实时元数据。环境查询保持独立，因为工作目录可能变化。
+Client 发现状态由每个窗口中各 Session 的唯一 `TerminalInventory` 持有。并发及稍后恢复的视图共享一次列表查询，包括空结果；新标识直接通过 `create` 分配终端。显式重试会替换已完成的结果或失败；没有清单订阅者观察的 Session 在重连时为已查询的列表刷新一次。失败视图重新挂载时保留错误，不会重试。已确认的操作和 attachment 元数据优先于较早发起的列表响应，被替换连接的响应不能发布状态。单个视图释放 DOM 或结束生命周期不会取消其他视图的查询。插件卸载会丢弃缓存元数据并等待未完成的发现请求结束。其他窗口中尚未出现在本窗口的终端可通过清单观察、显式刷新或重连发现；当前 attachment 自行传递实时元数据。环境查询保持独立，因为工作目录可能变化。
+
+`roster(sessionId)` 提供稳定的裸 observable 与重试操作；框架订阅者共享一个可重连的 `watch` 流。完整清单先在同一 inventory 中覆盖较早列表请求，再通知布局消费者。等待、断线和失败状态保留已确认元数据，不表示删除。清单提交后，侧栏消费者将尚未表示的 Agent 来源终端打开为标签。最后一个订阅者或插件卸载只释放观察，不关闭终端。
 
 独立的 `retain(sessionId, id, signal)` Remote 流确认窗口持有关系，不激活 Agent、发送屏幕输出、转移输入权或创建进程。终端 provider 提供侧栏的完整打开标签清单，Client 将其与自己保存的身份取交集。同一窗口中的重复 occurrence 共用一个持有流；孤立的旧关联不会保活任何终端。恢复输出连接前必须等待当前持有关系确认。传输取消只释放对应的物理流代次；插件卸载等待全部持有流结束。清理失败时保留所有权并重试，不重新接受连接，也不重新计算空闲宽限期。
 
@@ -80,7 +84,7 @@ Client 在分配前将每条 Session/内容与终端身份的关联保存到独�
 <a id="model-experience"></a>
 ## 模型体验
 
-间接影响由[工作目录恢复](../../session/working-directory/README.zh.md)拥有：创建终端可能更新目录用户上下文，终端输出仍不进入模型历史。
+通过[工作目录恢复](../../session/working-directory/README.zh.md)，创建终端可能更新目录用户上下文。可选的[终端面板](../../experimental/terminal-panel/README.zh.md)显式提供只读用户终端工具；仅这些工具的结果进入模型历史。
 
 #### KV 缓存影响
 

@@ -9,6 +9,8 @@ import { createZoomStore, type ZoomStore } from '../zoom/store.ts'
 import { ImageBody, type ImageInjected } from './ImageBody.tsx'
 import type { ReadDocumentBytes } from '../rpc.ts'
 import { en, zh } from './locales.ts'
+import type {} from '@deepseek-ai/dsh-client-ui-file-drag/client'
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 
 /** Image implementation identity, shared by metadata and the keyed slot. */
 export const IMAGE_BODY_ID = '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/image'
@@ -51,6 +53,11 @@ export function apply(ctx: Context, readOriginal: ReadDocumentBytes): void {
     name: 'sidebar.right.tab.document', key: IMAGE_BODY_ID, locale: 'sidebarImage', store,
     inject: (sessionId: SessionId, actions: BoundActions<ZoomStore>): ImageInjected => ({
       readOriginal,
+      prepareExport: ctx.get('fileDrag')?.native === true ? (source, signal) => {
+        const drag = ctx.get('fileDrag')
+        if (drag === undefined) throw new Error('File drag unavailable')
+        return drag.prepare(source, signal)
+      } : undefined,
       beginImageDrag: (transfer, source) => ctx.get('conversation')?.input.beginPreviewImageDrag(sessionId, transfer, source),
       retainTab: (tabId, signal) => { retainTab(tabId, signal, actions.forget) },
     }),

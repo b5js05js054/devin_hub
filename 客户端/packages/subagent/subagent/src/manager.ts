@@ -30,6 +30,9 @@ import { foldSubagentDescriptor, snapshotSubagentDescriptor } from './descriptor
 import type { SubagentDescriptorData } from './descriptor.ts'
 import { establishCatalogChild, establishExternalCatalogChild } from './catalog.ts'
 import { SubagentError } from './error.ts'
+import { verifiedTreeRoot } from './tree-root.ts'
+import { agentAddress, joinAgentPath, SiblingNameReservations } from './names.ts'
+import { listChildren, listDescendants } from './list-children.ts'
 import type { SharedBudget } from './shared-budget.ts'
 import { isAdjacentAgentSendMessageTool } from './internal.ts'
 import type { ActivationObserver } from './lifecycle.ts'
@@ -152,6 +155,7 @@ export class SubagentManager {
    */
   private readonly closingScopes = new Map<Agent, Set<Agent>>()
   private draining = false
+  private readonly names = new SiblingNameReservations()
 
   /**
    * Build one manager inside the service's Agent-injected context.
@@ -409,7 +413,10 @@ export class SubagentManager {
     // still creating its child. A turn-scoped delegation does not need this,
     // but the service is also callable outside a turn.
     const releaseHold = this.holdOwnership(parent, childId)
+    let reservation: ReturnType<SubagentManager['reserveName']> | undefined
     try {
+      reservation = this.reserveName(parent, spec.name)
+      const name = reservation.name
       const [resolvedOptions, cwd] = await Promise.all([
         resolveOptions(inheritedOptions, signal),
         this.resolveDirectory(request, signal),
@@ -478,7 +485,7 @@ export class SubagentManager {
           { source: { kind: 'user' }, signal, delivery: 'queue' },
           parent,
           () => {
-            establishCatalogChild(parent.session, childHeader, descriptor)
+            establishCatalogChild(parent.session, childHeader, descriptor, name)
           },
         )
       })
@@ -486,6 +493,8 @@ export class SubagentManager {
     } catch (error: unknown) {
       releaseHold()
       throw error
+    } finally {
+      reservation?.release()
     }
   }
 
@@ -503,6 +512,7 @@ export class SubagentManager {
     this.assertAdmitting(parent)
     const pendingId = brandString<SessionId>(randomUUID())
     const releaseHold = this.holdOwnership(parent, pendingId)
+    const reservation = spec.delivery === 'parent' ? this.reserveName(parent, spec.name) : undefined
     let activation: Activation | undefined
     try {
       const cwd = await this.resolveDirectory(spec.request, spec.signal)
@@ -523,7 +533,7 @@ export class SubagentManager {
       this.assertLiveParent(parent, activation.childId)
       spec.signal.throwIfAborted()
       if (spec.delivery === 'parent') {
-        establishExternalCatalogChild(parent.session, activation.childId, spec.label)
+        establishExternalCatalogChild(parent.session, activation.childId, spec.label, reservation?.name)
       }
       this.announce(activation)
       return this.receipt(activation)
@@ -537,6 +547,7 @@ export class SubagentManager {
       }
       throw error
     } finally {
+      reservation?.release()
       releaseHold()
     }
   }
@@ -551,11 +562,10 @@ export class SubagentManager {
   }
 
   /**
-   * Deliver one model-authored message to a direct continuable child or to the
-   * sender's direct parent. A missing direct child cold-resumes through the
-   * ordinary continuation lifecycle.
+   * Deliver one model-authored message within the sender’s verified local tree.
+   * Cold targets restore through their verified creator chain under normal admission.
    * @param sender - exact live Agent authorizing and originating the message.
-   * @param targetId - durable direct-parent or direct-child session id.
+   * @param targetId - another continuable tree member’s durable session id.
    * @param content - model-authored content to deliver.
    * @param options - pre-acceptance cancellation and the result recipient for a cold resume.
    * @returns the accepted message's inbox id.
@@ -566,32 +576,107 @@ export class SubagentManager {
     content: ContentBlock[],
     options: SubagentSendMessageOptions,
   ): Promise<MessageId> {
+    options.signal.throwIfAborted()
     if (this.ctx.agents.get(sender.id) !== sender) {
-      throw new SubagentError(
-        'message delivery requires the exact live sender agent',
-        'UNAUTHORIZED',
-      )
-    }
-    this.assertAdmitting(sender)
-    const senderActivation = this.resident.get(sender.id)
-    if (senderActivation !== undefined
-      && senderActivation.kind === 'local'
-      && senderActivation.handle.agent === sender
-      && senderActivation.parent.id === targetId) {
-      options.signal.throwIfAborted()
-      return this.sendToParent(senderActivation, sender, content)
+      throw new SubagentError('sendMessage requires the exact live sender', 'UNAUTHORIZED')
     }
     if (sender.session.header.parentSession === targetId) {
-      throw new SubagentError(
-        `agent "${sender.id}" is not a resident continuable child and cannot send to parent "${targetId}"`,
-        'UNAUTHORIZED',
-      )
+      const activation = this.resident.get(sender.id)
+      const parent = this.ctx.agents.get(targetId)
+      if (activation !== undefined && activationAgent(activation) === sender
+        && activation.parent.id === targetId && parent !== activation.parent) {
+        throw new SubagentError(`parent "${targetId}" is not available for delivery`, 'PARENT_UNAVAILABLE')
+      }
+      if (parent !== undefined && !this.ctx.agents.isOwnedBy(sender.id, parent)) {
+        throw new SubagentError(
+          `agent "${sender.id}" is not a resident continuable child and cannot send to parent "${targetId}"`,
+          'UNAUTHORIZED',
+        )
+      }
     }
-    return this.deliverToChild(sender, targetId, content, {
-      signal: options.signal,
-      delivery: 'steer',
-      resumeDelivery: options.resumeDelivery,
-    })
+    const root = this.rootOf(sender)
+    this.assertAdmitting(sender)
+    if (sender.id === targetId) throw new SubagentError('An agent cannot message itself.', 'UNAUTHORIZED')
+    const activation = this.resident.get(targetId)
+    if (activation?.kind === 'external' && this.rootOf(activation.parent) === root) {
+      throw new SubagentError('External executions cannot receive follow-up messages.', 'NOT_CONTINUABLE')
+    }
+    const source = createAgentMessage(sender, content, options.senderPrefix)
+    if (root.id === targetId) {
+      this.sendAgentMessage(root, source)
+      return source.id
+    }
+    const resident = this.ctx.agents.get(targetId)
+    if (resident !== undefined && this.rootOf(resident) === root) {
+      const identity = this.ctx.get('sessionProjections')?.snapshot(resident.session, ['subagent']).values.subagent
+      if (identity == null || identity.mode !== 'continuable' || !resident.session.isOwnSeq(identity.seq)) {
+        throw new SubagentError('The target is not a continuable member of this tree.', 'UNAUTHORIZED')
+      }
+      this.sendAgentMessage(resident, source)
+      return source.id
+    }
+    const rows = await listDescendants(this.ctx, root.id, options.signal)
+    const target = rows.find(row => row.id === targetId && row.kind === 'child' && row.mode === 'continuable')
+    if (target === undefined) throw new SubagentError('The target is not a continuable member of this tree.', 'UNAUTHORIZED')
+    this.assertAdmitting(sender)
+    if (this.rootOf(sender) !== root) throw new SubagentError('The sender tree changed.', 'UNAUTHORIZED')
+    const deliver = async (parent: Agent): Promise<MessageId> => {
+      if (this.rootOf(parent) !== root) throw new SubagentError('The target belongs to another tree.', 'UNAUTHORIZED')
+      return await this.deliverToChild(parent, targetId, [...source.content], {
+        signal: options.signal, delivery: 'steer', source: source.source, resumeDelivery: options.resumeDelivery,
+      })
+    }
+    const parent = this.ctx.agents.get(target.parentId)
+    if (parent !== undefined) return await deliver(parent)
+    return await this.withTreeParent(root, target.parentId, rows, options.signal, deliver)
+  }
+
+  /** Resolve the exact verified live root shared with model budgets. */
+  rootOf(agent: Agent): Agent {
+    return verifiedTreeRoot(this.ctx, agent)
+  }
+
+  private catalog(parent: Agent) {
+    const rows = this.ctx.get('sessionProjections')?.snapshot(parent.session, ['subagentCatalog']).values.subagentCatalog
+    if (rows === undefined) throw new SubagentError('Tree access requires subagent catalog projections.', 'SUBAGENT_CONTROL_PROJECTIONS_UNAVAILABLE')
+    return rows
+  }
+
+  private reserveName(parent: Agent, requested?: string) {
+    this.rootOf(parent)
+    return this.names.reserve(parent, new Set(this.catalog(parent).flatMap(row => row.name === undefined ? [] : [row.name])), requested)
+  }
+
+  /** Resolve a live member’s full path without trusting a descriptor as authority. */
+  namesOf(agent: Agent): { self: string; parent?: string } {
+    const root = this.rootOf(agent)
+    if (root === agent) return { self: 'lead' }
+    const path = (member: Agent): string | undefined => {
+      if (member === root) return ''
+      const parentId = member.session.header.parentSession
+      const parent = parentId === undefined ? undefined : this.ctx.agents.get(parentId)
+      if (parent === undefined) return undefined
+      return joinAgentPath(path(parent), this.catalog(parent).find(row => row.id === member.id)?.name)
+    }
+    const parentId = agent.session.header.parentSession
+    const parent = parentId === undefined ? undefined : this.ctx.agents.get(parentId)
+    return { self: agentAddress(path(agent), agent.id),
+      ...(parent === undefined ? {} : { parent: agentAddress(path(parent), parent.id) }) }
+  }
+
+  /** Restore an intermediate parent under its own verified creator and normal budget admission. */
+  private async withTreeParent<T>(
+    root: Agent, id: SessionId, rows: Awaited<ReturnType<typeof listDescendants>>, signal: AbortSignal,
+    operation: (parent: Agent) => Promise<T>,
+  ): Promise<T> {
+    if (id === root.id) return await operation(root)
+    const row = rows.find(entry => entry.id === id && entry.kind === 'child' && entry.mode === 'continuable')
+    if (row === undefined) throw new SubagentError('The target parent cannot be restored from this tree.', 'UNAUTHORIZED')
+    const restore = (parent: Agent) => this.withContinuableChild(parent, id, signal, operation)
+    const parent = this.ctx.agents.get(row.parentId)
+    return parent === undefined
+      ? await this.withTreeParent(root, row.parentId, rows, signal, restore)
+      : await restore(parent)
   }
 
   /**
@@ -805,7 +890,7 @@ export class SubagentManager {
     this.assertAdmitting(inputs.parent)
     inputs.signal.throwIfAborted()
     const lineage = this.liveLineage(inputs.parent)
-    const pool = this.resident.get(inputs.parent.id)?.pool ?? this.rootPool(inputs.parent)
+    const pool = this.resident.get(inputs.parent.id)?.pool ?? this.rootPool(this.rootOf(inputs.parent))
     const releaseCapacity = pool.reserve(this.maxActiveSubagents())
     let releaseBudget: (() => void) | undefined
     const releaseSlot = (): void => {
@@ -1316,6 +1401,8 @@ export class SubagentManager {
   private receipt(activation: Activation): SubagentActivation {
     return {
       childId: activation.childId,
+      name: joinAgentPath(this.namesOf(activation.parent).self === 'lead' ? '' : this.namesOf(activation.parent).self,
+        this.catalog(activation.parent).find(row => row.id === activation.childId)?.name) ?? activation.childId,
       result: activation.result.promise,
       dispose: () => this.dispose(activation),
     }
@@ -1378,33 +1465,6 @@ export class SubagentManager {
       /* v8 ignore stop */
     }
   }
-
-  /** Deliver one resident continuable child's message to its live direct parent. */
-  private sendToParent(
-    activation: Activation,
-    sender: Agent,
-    content: ContentBlock[],
-  ): MessageId {
-    /* v8 ignore next 6 -- only synchronous re-entrant teardown can open this
-     * transaction between exact-agent authorization and this no-await span. */
-    if (activation.closing !== undefined) {
-      throw new SubagentError(
-        `subagent "${sender.id}" activation is being disposed; the message was not delivered`,
-        'ACTIVATION_CLOSING',
-      )
-    }
-    const parent = this.ctx.agents.get(activation.parent.id)
-    if (parent !== activation.parent) {
-      throw new SubagentError(
-        'direct parent is not live; the message was not delivered',
-        'PARENT_UNAVAILABLE',
-      )
-    }
-    const message = createAgentMessage(sender, content)
-    this.sendAgentMessage(parent, message)
-    return message.id
-  }
-
   /** Send one Agent message while translating only the target's own rejection. */
   private sendAgentMessage(
     parent: Agent,
@@ -1442,6 +1502,10 @@ export class SubagentManager {
     using source = observation
     this.assertAdmitting(parent)
     this.authorizeLineage(parent, childId, source.header.parentSession)
+    const catalog = await listChildren(this.ctx, parent.id, signal)
+    if (!catalog.some(entry => entry.id === childId && entry.mode === 'continuable')) {
+      throw new SubagentError('The target is not a continuable child in this parent catalog.', 'UNAUTHORIZED')
+    }
     const ownEvents = source.events.slice(source.inheritedEventCount)
     const descriptor = foldSubagentDescriptor(ownEvents)
     if (descriptor === undefined || descriptor.mode !== 'continuable') {

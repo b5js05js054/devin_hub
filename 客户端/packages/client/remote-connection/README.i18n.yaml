@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/remote-connection/README.md
+/:
+  en: 6ce1e5cb31b8ede7
+  zh: 554f2933ff2677c7
+/deepseek-ai-dsh-client-remote-connection:
+  en: 9bbd5b81d7f513ef
+  zh: ba7d27a7b0f22dc9
+/deepseek-ai-dsh-client-remote-connection/use-this-package:
+  en: 70d97c4d6eb65ce6
+  zh: 2796bfd56e0ba745
+/deepseek-ai-dsh-client-remote-connection/browser-controls:
+  en: 177acf4a4177c7ad
+  zh: bf87ced489cd42ec
+/deepseek-ai-dsh-client-remote-connection/authentication-and-lifetime:
+  en: b885385aa66842c0
+  zh: 9ed1907c92890210
+/deepseek-ai-dsh-client-remote-connection/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-client-remote-connection/model-experience/browser-authentication:
+  en: f3682a0ef1cdeaf8
+  zh: d03286734bae957b
+/deepseek-ai-dsh-client-remote-connection/model-experience/browser-authentication/what-the-model-sees:
+  en: cb97d1cf66d5caef
+  zh: 92012f2a495896cb
+/deepseek-ai-dsh-client-remote-connection/model-experience/browser-authentication/token-effect:
+  en: 1e36d45f5dd307ad
+  zh: 51ad4876fd526d75
+/deepseek-ai-dsh-client-remote-connection/model-experience/browser-authentication/kv-cache-effect:
+  en: bd8119f265baf0fa
+  zh: 5c22bfd18c15907b
+/deepseek-ai-dsh-client-remote-connection/development-verification:
+  en: 4de82d535b0e74fe
+  zh: dc68363d99fb5eac
+/deepseek-ai-dsh-client-remote-connection/known-limitations-and-deferred-work:
+  en: 49df0f3afc9f5ad8
+  zh: 977c34cd39042d64

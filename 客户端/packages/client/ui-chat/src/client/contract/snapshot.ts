@@ -91,6 +91,7 @@ export interface ChatTurnProcessPresentation {
   /** Whether the loaded window contains this Turn's `turn/start`; folding is decided per Turn on this fact. */
   readonly turnStarted: boolean
   readonly turnClosed: boolean
+  /** Foldable content before the final answer, excluding replies without reasoning. */
   readonly hasExternalProcess: boolean
   /** A visible input after process output prevents one disclosure from hiding its surrounding groups. */
   readonly hasInterleavedInput: boolean

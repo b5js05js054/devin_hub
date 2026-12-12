@@ -1,7 +1,7 @@
 /** Source discovery and declaration validation shared by persistence documentation and schemas. */
 
-import { globSync, readFileSync } from 'node:fs'
-import { resolve, sep } from 'node:path'
+import { existsSync, globSync, readFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { parseJsDoc, pointer, rawJsDoc, reportViolations } from './jsdoc.ts'
 
@@ -58,6 +58,24 @@ export interface EventEnvelopeTypeEntry {
 }
 
 const printer = ts.createPrinter({ removeComments: true })
+
+/** Ignore only declaration outputs whose map identifies an existing paired implementation. */
+function isEmittedDeclaration(file: string, scanRoot: string, text: string): boolean {
+  if (!file.endsWith('.d.ts')) return false
+  const mapName = /(?:^|\n)\/\/[#@] sourceMappingURL=([^\s]+)\s*$/u.exec(text)?.[1]
+  if (mapName === undefined || isAbsolute(mapName) || /^[a-z][a-z0-9+.-]*:/iu.test(mapName)) return false
+  const mapPath = resolve(scanRoot, dirname(file), mapName)
+  let value: unknown
+  try { value = JSON.parse(readFileSync(mapPath, 'utf8')) }
+  catch (_missingOrInvalidDeclarationMap) { return false }
+  if (typeof value !== 'object' || value === null || !('file' in value) || value.file !== basename(file)
+    || !('sources' in value) || !Array.isArray(value.sources) || value.sources.length !== 1
+    || typeof value.sources[0] !== 'string'
+    || ('sourceRoot' in value && typeof value.sourceRoot !== 'string')) return false
+  const source = resolve(dirname(mapPath), 'sourceRoot' in value ? value.sourceRoot as string : '', value.sources[0])
+  return ['.ts', '.tsx'].some(extension => source === resolve(scanRoot, file.slice(0, -5) + extension))
+    && existsSync(source)
+}
 
 /**
  * Render a member type on one line through the TypeScript printer, which adds
@@ -142,6 +160,7 @@ export function collectLogEvents(scanRoot: string = root): LogEventEntry[] {
   for (const rel of globSync('packages/*/*/src/**/*.{ts,tsx}', { cwd: scanRoot }).map(s => s.split(sep).join('/')).sort()) {
     const abs = resolve(scanRoot, rel)
     const text = readFileSync(abs, 'utf8')
+    if (isEmittedDeclaration(rel, scanRoot, text)) continue
     if (!text.includes('SessionEventMap')) continue
     const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true)
     for (const { decl, topLevel } of sessionEventMapDecls(sf)) {
@@ -224,6 +243,7 @@ export function collectEventEnvelopeTypes(scanRoot: string = root): EventEnvelop
   for (const rel of globSync('packages/*/*/src/**/*.{ts,tsx}', { cwd: scanRoot }).map(s => s.split(sep).join('/')).sort()) {
     const abs = resolve(scanRoot, rel)
     const text = readFileSync(abs, 'utf8')
+    if (isEmittedDeclaration(rel, scanRoot, text)) continue
     if (!EVENT_ENVELOPE_TYPE_NAMES.some(name => text.includes(name))) continue
     if (packageNameFor(rel, scanRoot) !== SESSION_PACKAGE) continue
     const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true)
@@ -270,6 +290,7 @@ export function collectSurfaceEventTypes(scanRoot: string = root): string[] {
   for (const rel of globSync('packages/*/*/src/**/*.{ts,tsx}', { cwd: scanRoot }).map(s => s.split(sep).join('/')).sort()) {
     const abs = resolve(scanRoot, rel)
     const text = readFileSync(abs, 'utf8')
+    if (isEmittedDeclaration(rel, scanRoot, text)) continue
     if (!text.includes('SurfaceEventType')) continue
     const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true)
     for (const stmt of sf.statements) {

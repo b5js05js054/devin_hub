@@ -26,7 +26,9 @@ Each package owns its configuration and lifetime rules; the subsystem reference 
 
 | Package | Role | ctx key |
 |---|---|---|
-| [office-to-pdf](office-to-pdf/README.md) | Authorized Office bytes to complete PDFs with bounded queues and caching | `ctx.officeToPdf` |
+| [office-kit](office-kit/README.md) | Shared rendering, conversion, recalculation, admission, caching, and temporary outputs | `ctx.officeKit` |
+| [tool-document](tool-document/README.md) | Skill-activated document tools with existing filesystem authority and generic presentation | — |
+| [office-to-pdf](office-to-pdf/README.md) | Compatible preview Remote API delegating to Office kit when mounted | `ctx.officeToPdf` |
 
 -----
 

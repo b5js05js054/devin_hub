@@ -50,16 +50,22 @@ export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000
  * Default request-level bound on base64-encoded image payload. Every image in
  * history is re-encoded into every request body, so an unbounded conversation
  * eventually exceeds a provider or gateway request-size cap and the session
- * can never complete another request. The 20MiB default admits fifteen 1MiB
- * request versions after base64 expansion and reserves request capacity for
- * system prompts, history, tools, and JSON.
+ * can never complete another request. Fixed raw-byte shares are allocated
+ * below this base64 cap; text, tools, and JSON remain outside this bound.
  * Deployments behind stricter gateways lower it per route.
  */
 export const DEFAULT_MAX_REQUEST_IMAGE_BYTES = 20 * 1024 * 1024
 /** Default total-pixel budget preserves the complete 2048px normalized attachment. */
 export const DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET = 2048 * 2048
-/** Default raw encoded-byte target before inline base64 expansion; the smallest quality-ladder output is used when no quality fits. */
+/** Fallback raw encoded-byte cap before fixed-share allocation and inline base64 expansion. */
 export const DEFAULT_REQUEST_IMAGE_MAX_BYTES = 1024 * 1024
+
+/** Default retained image occurrence cap. */
+export const DEFAULT_MAX_REQUEST_IMAGES = 50
+/** Default count-overflow removal batch. */
+export const DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM = 10
+/** Default number of fixed image-byte budget shares. */
+export const DEFAULT_REQUEST_IMAGE_BUDGET_COUNT = 20
 
 /** Context capacity assumed for a model neither configuration nor the catalog sizes. */
 export const DEFAULT_CONTEXT_WINDOW = 262_144
@@ -171,12 +177,17 @@ export interface PiAiProviderProfile {
    * requests instead of being rejected by a request-size cap.
    */
   maxRequestImageBytes?: number
+  /** Maximum retained image occurrences per request (default 50). */
+  maxRequestImages?: number
+  /** Count-overflow removal batch, at most maxRequestImages (default min(10, maxRequestImages)). */
+  imageOffloadCountQuantum?: number
+  /** Fixed divisor of the aggregate base64 budget, independent of current image count (default 20). */
+  requestImageBudgetCount?: number
+  /** Maximum request-image width and height; omission inherits model limits. */
+  requestImageMaxDimension?: number
   /** Total-pixel budget for each deterministic inline request version. */
   requestImagePixelBudget?: number
-  /**
-   * Raw encoded-byte target for each deterministic inline request version;
-   * the smallest quality-ladder output is used when no quality fits.
-   */
+  /** Raw encoded-byte limit before allocation; omission inherits model metadata, then 1 MiB. */
   requestImageMaxBytes?: number
   /** Provider-owned model-request retry policy; omission uses normal mode with five retries. */
   retryPolicy?: RetryPolicyConfig
@@ -195,10 +206,16 @@ export interface ResolvedPiAiProviderProfile
   streamIdleTimeoutMs: number
   /** Positive request-level base64 image payload bound after defaulting. */
   maxRequestImageBytes: number
+  /** Positive retained occurrence cap after defaulting. */
+  maxRequestImages: number
+  /** Positive count-overflow removal batch after defaulting. */
+  imageOffloadCountQuantum: number
+  /** Positive fixed divisor of the aggregate image-byte budget. */
+  requestImageBudgetCount: number
   /** Positive total-pixel request-version budget after defaulting. */
   requestImagePixelBudget: number
-  /** Positive raw request-version byte target after defaulting; the smallest quality-ladder output is used when no quality fits. */
-  requestImageMaxBytes: number
+  /** Configured raw request-version limit; absence inherits the selected model. */
+  requestImageMaxBytes?: number
   /** Immutable retry policy captured with this provider route. */
   retryPolicy: ResolvedRetryPolicy
   /**
@@ -228,6 +245,9 @@ export interface Config {
   providers: Volatile<Record<string, PiAiProviderProfile>>
 }
 
+/** One provider-row config: structural route key and live profile fields. */
+export type ProviderRowConfig = { provider: string } & { [K in keyof PiAiProviderProfile]: Volatile<PiAiProviderProfile[K]> }
+
 /** Plain options accepted by the provider resolver. */
 export type Options = { [K in keyof Config]?: Config[K] extends Volatile<infer T> ? T : never }
 
@@ -244,7 +264,7 @@ const thinkingBudgets = z.object({
  * thinking state, which makes a template-driven gateway configurable without
  * restating its template.
  */
-const chatTemplateKwarg: z<ChatTemplateKwargValue> = z.union([
+const chatTemplateKwarg = z.union([
   z.string(),
   z.number(),
   z.boolean(),
@@ -253,7 +273,7 @@ const chatTemplateKwarg: z<ChatTemplateKwargValue> = z.union([
     $var: z.union(CHAT_TEMPLATE_VARS).required(),
     omitWhenOff: z.boolean(),
   }),
-])
+]) as z<ChatTemplateKwargValue>
 
 const compatProfile: z<PiAiCompatProfile> = z.object({
   supportsStore: z.boolean(),
@@ -264,6 +284,10 @@ const compatProfile: z<PiAiCompatProfile> = z.object({
   maxTokensField: z.union(MAX_TOKENS_FIELDS),
   requiresToolResultName: z.boolean(),
   requiresAssistantAfterToolResult: z.boolean(),
+  requiresNonNullAssistantContent: z.boolean(),
+  requiresToolsWithToolHistory: z.boolean(),
+  promptCacheKeyMode: z.union(['auto', 'disabled', 'enabled']),
+  supportsMessageThreads: z.boolean(),
   requiresThinkingAsText: z.boolean(),
   requiresReasoningContentOnAssistantMessages: z.boolean(),
   thinkingFormat: z.union(SUPPORTED_THINKING_FORMATS),
@@ -344,7 +368,11 @@ const profile = z.object({
   streamIdleTimeoutMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS).default(DEFAULT_STREAM_IDLE_TIMEOUT_MS),
   maxRequestImageBytes: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGE_BYTES),
   requestImagePixelBudget: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET),
-  requestImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_BYTES),
+  requestImageMaxBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
+  requestImageMaxDimension: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
+  requestImageBudgetCount: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_REQUEST_IMAGE_BUDGET_COUNT),
+  maxRequestImages: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_REQUEST_IMAGES),
+  imageOffloadCountQuantum: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
   retryPolicy: RetryPolicySchema,
 })
 
@@ -352,6 +380,26 @@ const profile = z.object({
 export const Config = z.object({
   providers: z.dict(profile).default({}).volatile(),
 })
+
+/** Shared flat provider-row schema with live profile fields and a structural route key. */
+const profileFields = profile.dict as Record<string, z>
+/** Runtime schema for an independent provider row; changing provider remounts the row. */
+export const ProviderConfig = z.object({
+  provider: z.string().required(),
+  ...Object.fromEntries(Object.entries(profileFields).map(([field, schema]) => [field, schema.volatile()])),
+})
+
+/** Read live provider-row values without its route key.
+ * @param config - parsed row configuration.
+ * @returns plain profile fields; absent values remain absent.
+ */
+export function rowProfile(config: ProviderRowConfig): PiAiProviderProfile {
+  return Object.fromEntries(Object.entries(config).flatMap(([field, value]): [string, unknown][] => {
+    if (field === 'provider') return []
+    const current: unknown = Object.hasOwn(profileFields, field) ? (value as Volatile<unknown>).get() : value
+    return current === undefined ? [] : [[field, current]]
+  }))
+}
 
 /**
  * Reject new or changed provider profiles that cannot be served. Unchanged
@@ -438,13 +486,30 @@ export function resolveProfiles(
     if (!Number.isInteger(maxRequestImageBytes) || maxRequestImageBytes <= 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" maxRequestImageBytes must be a positive integer`)
     }
+    const requestImageBudgetCount = source.requestImageBudgetCount ?? DEFAULT_REQUEST_IMAGE_BUDGET_COUNT
+    if (!Number.isSafeInteger(requestImageBudgetCount) || requestImageBudgetCount <= 0) {
+      throw new Error(`llm-pi-ai: provider "${provider}" requestImageBudgetCount must be a positive safe integer`)
+    }
+    if (requestImageBudgetCount > Math.floor(maxRequestImageBytes / 4)) {
+      throw new Error(`llm-pi-ai: provider "${provider}" maxRequestImageBytes must allow four base64 bytes per requestImageBudgetCount`)
+    }
+    const maxRequestImages = source.maxRequestImages ?? DEFAULT_MAX_REQUEST_IMAGES
+    if (!Number.isSafeInteger(maxRequestImages) || maxRequestImages <= 0) {
+      throw new Error(`llm-pi-ai: provider "${provider}" maxRequestImages must be a positive safe integer`)
+    }
+    const imageOffloadCountQuantum = source.imageOffloadCountQuantum ?? Math.min(DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM, maxRequestImages)
+    if (!Number.isSafeInteger(imageOffloadCountQuantum) || imageOffloadCountQuantum <= 0 || imageOffloadCountQuantum > maxRequestImages) {
+      throw new Error(`llm-pi-ai: provider "${provider}" imageOffloadCountQuantum must be a positive safe integer no greater than maxRequestImages`)
+    }
     const requestImagePixelBudget = source.requestImagePixelBudget ?? DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET
     if (!Number.isSafeInteger(requestImagePixelBudget) || requestImagePixelBudget <= 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" requestImagePixelBudget must be a positive safe integer`)
     }
-    const requestImageMaxBytes = source.requestImageMaxBytes ?? DEFAULT_REQUEST_IMAGE_MAX_BYTES
-    if (!Number.isSafeInteger(requestImageMaxBytes) || requestImageMaxBytes <= 0) {
-      throw new Error(`llm-pi-ai: provider "${provider}" requestImageMaxBytes must be a positive safe integer`)
+    for (const field of ['requestImageMaxBytes', 'requestImageMaxDimension'] as const) {
+      const value = source[field]
+      if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {
+        throw new Error(`llm-pi-ai: provider "${provider}" ${field} must be a positive safe integer`)
+      }
     }
     // Detached from the configuration object because pi-ai types `Model.input`
     // mutable. The schema's explicit default covers an absent key, so an empty
@@ -496,7 +561,9 @@ export function resolveProfiles(
       streamIdleTimeoutMs,
       maxRequestImageBytes,
       requestImagePixelBudget,
-      requestImageMaxBytes,
+      maxRequestImages,
+      imageOffloadCountQuantum,
+      requestImageBudgetCount,
       retryPolicy: resolveRetryPolicy(retryPolicy, `llm-pi-ai: provider "${provider}" retryPolicy`),
       ...rest.headers === undefined ? {} : { headers: { ...rest.headers } },
       ...rest.thinkingBudgets === undefined ? {} : { thinkingBudgets: { ...rest.thinkingBudgets } },

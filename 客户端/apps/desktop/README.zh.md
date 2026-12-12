@@ -144,6 +144,8 @@ Electron 拥有 `$DSH_HOME/profiles/desktop`。其 `dependencies` 包含 pnpm �
 
 应用 preload 只向 `dsh-app://app` 文档暴露启动就绪、致命启动失败上报、原生目录选择、用于 composer 路径引用的 `__DSH_HOST_PATHS__` 桥接和租约范围内的 Browser 桥接。同一个 preload 通过 `dshDesktop.deviceInfo()` 转发主进程采集的机器描述，按 `name=value` 字段以 `; ` 分隔：`platform`、`os`、`app_arch`（应用二进制实际运行的架构，模拟运行时与硬件架构不同）、`cpu` 和 `memory_gib`（物理内存总量，GiB，保留一位小数）。取值不可用时省略对应字段。该描述不包含主机名、用户名或序列号。产品页面还获得 Desktop 标记、更新展示数据和打开原生确认的操作，不能选择安装产物或授权安装。插件管理使用 Web 应用经过认证的 HTTP API；Electron 在 `dsh-app://shell/` 本地提供更新弹窗文档和资源，不依赖 Host 就绪。Electron 不提供插件管理 IPC 或独立管理页面。任何渲染进程都不会获得文件系统访问、原始 Electron IPC、shell 或任意 pnpm 参数。
 
+通用纹理传输向 Host 提供绝对接收器路径描述和关联的能力控制，不导入或启用实验性插件。原生预览[可选且默认关闭](../../packages/experimental/office-frame-forwarding-bundle/README.zh.md)。此构建返回 `supported: false` 和 `native-payload-unavailable`，不提供已验证的 receiver/hop/ingress 载荷，现有 PDF 与电子表格预览继续作为回退。仅产品文档可用的 `dshDesktop.textures.onFrame` 桥接在没有消费者时拒绝帧，并仅在 GPU 操作完成后释放已交付租约；取消订阅不会释放这些租约。原生 Electron/GPU/设备行为与各架构载荷打包仍未验证。
+
 侧栏 Agent 控制仅由用户显式操作授权给一个会话和主进程持有的客体租约。停止、原生客体输入、释放或销毁都会撤销授权；停止和释放等待所拥有的命令结束，旧会话绑定保持拒绝，不回退到另一个浏览器。请求 id 取消通过独立 IPC 穿过隔离 preload，且不撤销用户授权。状态通知保留确切会话和租约，再次授权始终需要显式操作。私有执行器把快照引用绑定到文档和原节点，取消时等待导航与停止加载确认，并在 Host 可读的输出目录中以独占创建的普通文件名保存视口截图。见[侧栏浏览器](../../packages/client/ui-sidebar-browser/README.zh.md)。
 
 只有主应用窗口启用 `<webview>`。guest 挂载必须匹配主进程签发的租约和分区；guest 保持 sandbox、context isolation 和 Web security，不启用 Node integration 或 guest preload。Browser IPC 监听只为应用文档创建。[Sidebar Browser](../../packages/client/ui-sidebar-browser/README.zh.md) 说明存储分组和 guest 限制；Host 鉴权仍独立于 URL 过滤而必需。
@@ -281,7 +283,7 @@ Windows 下载完成后的更新确认说明应用会在安装期间关闭、完
 
 原生更新浮层在文档就绪且父窗口可见时显示，并在父窗口再次显示时恢复。关闭浮层会释放输入拦截和父窗口监听。[本地窗口验证](tests/README.zh.md#verification-overlay)无需启动工作区即可检查这些切换。
 
-打包应用在启动后异步检查固定 Nightly。常规轮询以十分钟为基础间隔，每次独立采样 ±20% 的随机抖动。每次检查失败将基础延迟翻倍，上限为一小时；成功后重置。随机延迟不超过该上限，并从全部复用调用结算后开始计时。本地化的“检查更新…”菜单项（Windows 可从顶栏的“应用”菜单进入）立即执行，并复用正在进行的检查。回到前台和系统恢复时遵守相同的单调时钟截止时间。新收到的强更策略也会立即请求检查更新清单。自动检查从不弹窗或下载安装包。手动检查显示正在检查、失败或包含已安装版本号的无更新反馈。常规更新弹窗原位渐入渐出；连续弹窗替换卡片内容并重置其滚动位置，保留黑色半透明蒙层，不模糊父页面。Windows 在销毁模态窗口前先隐藏它，确保原生窗口激活切换前父窗口已恢复启用。
+Desktop 在常规更新源检查前初始化壳层拥有的更新设置，创建缺失的默认配置并迁移有效的旧偏好，同时保留无关字段。默认更新源为 Stable；Development 接受预发布版本，选择尚未解锁的 Nightly 时必须通过主进程拥有的中英文原生警告。产品主 frame 可通过 `dshDesktop.updates.channels` 读取渠道状态并请求选择，不能传入解锁授权或安装产物。文档被替换后，待完成的渠道选择不再具有授权。无效渠道设置会暂停常规更新源检查，但不会停止 Host、中转更新或既有强制更新策略流程。下载与重启确认保留确切的渠道修订号，因此切换更新源不能授权版本号相同的旧目标。打包应用在启动后异步检查所选更新源。常规轮询以十分钟为基础间隔，每次独立采样 ±20% 的随机抖动。每次检查失败将基础延迟翻倍，上限为一小时；成功后重置。随机延迟不超过该上限，并从全部复用调用结算后开始计时。本地化的“检查更新…”菜单项（Windows 可从顶栏的“应用”菜单进入）立即执行，并复用正在进行的检查。回到前台和系统恢复时遵守相同的单调时钟截止时间。新收到的强更策略也会立即请求检查更新清单。自动检查从不弹窗或下载安装包。手动检查显示正在检查、失败或包含已安装版本号的无更新反馈。常规更新弹窗原位渐入渐出；连续弹窗替换卡片内容并重置其滚动位置，保留黑色半透明蒙层，不模糊父页面。Windows 在销毁模态窗口前先隐藏它，确保原生窗口激活切换前父窗口已恢复启用。
 
 `DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS` 配置常规基础间隔，`DSH_DESKTOP_UPDATE_CHECK_MAX_BACKOFF_MS` 配置上限；两者均接受 1000 至 2147483647 的整数毫秒数，且上限不能小于间隔。省略上限时取一小时与间隔中的较大值。`DSH_DESKTOP_UPDATE_CHECK_JITTER` 配置 0 至 1 的抖动比例，默认 `0.2`；最终延迟至少一秒，且不超过上限。这些配置不改变强更策略轮询，也不授权下载重试。
 
@@ -307,6 +309,7 @@ Electron 主进程在启动时读取一次 `app.getPath('userData')/desktop/sett
 
 ```json
 {
+  "version": "1",
   "updates": {
     "allowTestAuthPopupWindow": false
   }

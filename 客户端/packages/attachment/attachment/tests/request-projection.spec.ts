@@ -23,6 +23,15 @@ describe('request image dimensions', () => {
     expect(projected.width * projected.height).toBeLessThanOrEqual(640_000)
   })
 
+  it.each([
+    [128, 64, Infinity, 40, 10, 20, 10],
+    [64, 128, Infinity, 10, 40, 10, 20],
+    [3840, 2160, 640_000, 800, 300, 533, 300],
+    [1, 9000, Infinity, 1, 4096, 1, 4096],
+  ])('fits %sx%s within pixels and both axis caps', (width, height, pixels, maxWidth, maxHeight, expectedWidth, expectedHeight) => {
+    expect(requestImageDimensions(width, height, pixels, maxWidth, maxHeight)).toEqual({ width: expectedWidth, height: expectedHeight })
+  })
+
   it('rounds a portrait inward when integer aspect rounding crosses the pixel cap', () => {
     expect(requestImageDimensions(2, 4, 5)).toEqual({ width: 1, height: 2 })
   })

@@ -1,5 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import Worlds from '@deepseek-ai/dsh-execution-world'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -12,7 +14,8 @@ import ToolRuntime, { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH } from '@deepse
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { turnBoundaryProjectionDefinition } from '@deepseek-ai/dsh-agent-loop'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session/types'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
@@ -48,9 +51,12 @@ afterAll(() => {
 /** Foreground-only harness: no job runtime (backgrounding fails loud here). */
 async function setup() {
   const ctx = new Context()
-  provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(LocalFileSystem)
+  if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(WorkingDirectory)
+  await ctx.plugin(Worlds)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalSubprocessRuntime)
   ;(ctx.subprocess as LocalSubprocessRuntime).internals = { spillDir }
@@ -63,9 +69,12 @@ async function setup() {
 /** Full harness: the generic job runtime + its controller, then the bash tool. */
 async function setupWithJobs() {
   const ctx = new Context()
-  provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(LocalFileSystem)
+  if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(WorkingDirectory)
+  await ctx.plugin(Worlds)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalJobRegistry)
   await ctx.plugin(ToolJobs)
@@ -88,14 +97,14 @@ async function registerFakeAgent(ctx: Context, sessionId: string, inject: (...ar
     id,
     ctx: scopeFiber.ctx,
     inject,
-    session: { id, header: { version: 0, id, createdAt: 0 } },
+    session: Session.create(id, undefined, { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd: process.cwd(), isSeeded: false }),
   } as unknown as Agent
   await ctx.agents.register(agent)
   return agent
 }
 let callCounter = 0
 function call(ctx: Context, name: string, args: unknown, agent?: Agent) {
-  return ctx.tools.execute({ signal: testToolSignal, callId: ToolCallId(`call-${++callCounter}`), name, arguments: args, ...agent ? { agent } : {} })
+  return ctx.tools.execute({ signal: testToolSignal, callId: ToolCallId(`call-${++callCounter}`), name, arguments: args, ...agent ? { agent: Object.assign(agent, { ctx: agent.ctx ?? ctx }) } : {} })
 }
 
 function text(result: { content: { type: string; text?: string }[] }): string {
@@ -211,13 +220,16 @@ class CountingStartExecutor extends ShellExecutor {
 
 async function setupSandboxed(withApproval = false) {
   const ctx = new Context()
-  provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(LocalFileSystem)
+  if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(WorkingDirectory)
+  await ctx.plugin(Worlds)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalJobRegistry)
   await ctx.plugin(ToolJobs)
-  await ctx.plugin(SessionProjectionRegistry)
+  if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
   ctx.sessionProjections.register(turnBoundaryProjectionDefinition)
   await ctx.plugin(SandboxPolicyService, {})
   await ctx.plugin(RecordingSandboxExecutor)
@@ -240,7 +252,7 @@ function sandboxAgent(
     ...ctx === undefined ? {} : { ctx: ctx.plugin(() => {}).ctx },
     session: {
       id,
-      header: { version: 0, id, createdAt: 0 },
+      header: { version: 0, id, createdAt: 0, cwd: process.cwd() },
       get seq() { return events.length },
       eventAt: (seq: number) => events[seq],
       snapshotEvents: () => events,
@@ -313,9 +325,12 @@ describe('bash tool', () => {
 
   it('reports truncation with the spill path', async () => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalFileSystem)
+    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectory)
+    await ctx.plugin(Worlds)
     await ctx.plugin(LocalSubprocessRuntime)
     ;(ctx.subprocess as LocalSubprocessRuntime).internals = { spillDir }
     await ctx.plugin(LocalBashExecutor, { maxOutputBytes: 100, graceMs: 200 })
@@ -329,7 +344,7 @@ describe('bash tool', () => {
   it('honors workdir', async () => {
     const ctx = await setup()
     const result = await call(ctx, 'bash', { command: 'pwd', description: 'test command', workdir: '/tmp' })
-    expect(text(result).trim()).toMatch(/\/tmp$/)
+    expect(text(result).trim()).toBe(bashPath(sibling))
   })
 
   it('surfaces spawn failures as isError', async () => {
@@ -470,9 +485,12 @@ describe('bash tool', () => {
 
   it('unregisters everything when the plugin fiber is disposed (HMR safety)', async () => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalFileSystem)
+    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectory)
+    await ctx.plugin(Worlds)
     await ctx.plugin(LocalSubprocessRuntime)
     await ctx.plugin(LocalBashExecutor, {})
     await ctx.plugin(BashEnvPlugin)
@@ -487,9 +505,12 @@ describe('bash tool', () => {
 
   it('tools depend on the executor: no registration without ctx.shell', async () => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalFileSystem)
+    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectory)
+    await ctx.plugin(Worlds)
     // inject: ['tools', 'bash'] keeps the plugin pending until bash exists.
     await ctx.plugin(BashEnvPlugin)
     await ctx.plugin(ToolBash)
@@ -504,9 +525,12 @@ describe('bash tool', () => {
     // Bypasses the schemastery defaults on purpose: apply() must stand on its
     // own `?? true` fallback when embedded programmatically without the schema.
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalFileSystem)
+    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectory)
+    await ctx.plugin(Worlds)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(LocalSubprocessRuntime)
@@ -523,9 +547,12 @@ describe('bash tool', () => {
 describe('the background surface follows the job registry', () => {
   async function bare() {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalFileSystem)
+    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectory)
+    await ctx.plugin(Worlds)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalSubprocessRuntime)
     ;(ctx.subprocess as LocalSubprocessRuntime).internals = { spillDir }
@@ -634,9 +661,12 @@ describe('background execution through the job runtime', () => {
 
   it('a pre-aborted call is skipped before the process starts', async () => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalFileSystem)
+    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectory)
+    await ctx.plugin(Worlds)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(ToolJobs)
@@ -664,9 +694,12 @@ describe('background execution through the job runtime', () => {
   it('never spawns the process when tasks.start preflight throws (no orphan, by construction)', async () => {
     // With no job controller, preflight fails before the executor can spawn.
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalFileSystem)
+    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectory)
+    await ctx.plugin(Worlds)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(CountingStartExecutor)
@@ -682,9 +715,12 @@ describe('background execution through the job runtime', () => {
 
   it('enableRunInBackground: false removes the parameter and rejects the call', async () => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalFileSystem)
+    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectory)
+    await ctx.plugin(Worlds)
     await ctx.plugin(LocalSubprocessRuntime)
     await ctx.plugin(BashEnvPlugin)
     await ctx.plugin(LocalBashExecutor, {})
@@ -717,9 +753,12 @@ describe('sandbox escalation through the generic task producer', () => {
 
   it('fails load when a confining executor has no shared sandbox-policy resolver', async () => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalFileSystem)
+    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectory)
+    await ctx.plugin(Worlds)
     await ctx.plugin(RecordingSandboxExecutor)
     await ctx.plugin(BashEnvPlugin)
     await expect(ctx.plugin(ToolBash)).rejects.toThrow('tool-bash: the mounted bash executor confines but ctx.sandboxPolicy is missing')
@@ -1027,35 +1066,42 @@ describe('processOutcome', () => {
 })
 
 describe('session-cwd routing (per-session workdir)', () => {
+  mkdirSync(join(spillDir, 'current', 'bin'), { recursive: true })
+  mkdirSync(join(spillDir, 'sibling'))
+  const current = realpathSync(join(spillDir, 'current'))
+  const sibling = realpathSync(join(spillDir, 'sibling'))
+  const bashPath = (path: string) => path.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (_match, drive: string) => '/' + drive.toLowerCase())
   // An agent whose session header carries a cwd (what session/new records).
   const agentInCwd = (cwd: string) =>
-    ({ inject: () => undefined, session: { header: { version: 0, id: 'c', createdAt: 0, cwd } } }) as unknown as Agent
+    ({ inject: () => undefined, session: Session.create(SessionId('c'), undefined, {
+      version: SESSION_FORMAT_VERSION, id: SessionId('c'), createdAt: 0, cwd, isSeeded: false,
+    }) }) as Agent
 
   it('defaults bash to the agent\'s session cwd (not the server launch dir)', async () => {
     const ctx = await setup()
-    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd('/tmp'))
-    expect(text(result).trim()).toMatch(/\/tmp$/)
+    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd(sibling))
+    expect(text(result).trim()).toBe(bashPath(sibling))
   })
 
   it('an explicit absolute workdir overrides the session cwd', async () => {
     const ctx = await setup()
-    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd', workdir: '/tmp' }, agentInCwd('/'))
-    expect(text(result).trim()).toMatch(/\/tmp$/)
+    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd', workdir: sibling }, agentInCwd(current))
+    expect(text(result).trim()).toBe(bashPath(sibling))
   })
 
   it('a relative workdir is resolved against the session cwd', async () => {
     const ctx = await setup()
-    // session cwd /usr + relative 'bin' → /usr/bin
-    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd', workdir: 'bin' }, agentInCwd('/usr'))
-    expect(text(result).trim()).toMatch(/\/usr\/bin$/)
+    // Resolve the existing bin directory against the Session's current directory.
+    const result = await call(ctx, 'bash', { command: 'pwd', description: 'pwd', workdir: 'bin' }, agentInCwd(current))
+    expect(text(result).trim()).toBe(bashPath(join(current, 'bin')))
   })
 
   it('two sessions with different cwds each run bash in their own dir', async () => {
     const ctx = await setup()
-    const inUsr = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd('/usr'))
-    const inTmp = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd('/tmp'))
-    expect(text(inUsr).trim()).toMatch(/\/usr$/)
-    expect(text(inTmp).trim()).toMatch(/\/tmp$/)
+    const inUsr = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd(current))
+    const inTmp = await call(ctx, 'bash', { command: 'pwd', description: 'pwd' }, agentInCwd(sibling))
+    expect(text(inUsr).trim()).toBe(bashPath(current))
+    expect(text(inTmp).trim()).toBe(bashPath(sibling))
   })
 
   it('falls back to the executor default when the agent has no session cwd', async () => {
@@ -1334,9 +1380,12 @@ describe('the model-facing bash tool builds its request from named args only (no
 
   async function setupRecording() {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalFileSystem)
+    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectory)
+    await ctx.plugin(Worlds)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(ToolJobs)
@@ -1491,12 +1540,13 @@ describe('resolved launch directory metadata', () => {
     const ctx = await setupWithJobs()
     const directory = mkdtempSync(join(tmpdir(), 'dsh-bash-cwd-meta-'))
     const current = join(directory, 'current')
-    const ensure = vi.spyOn(ctx.workingDirectory, 'ensure').mockResolvedValue(current)
+    mkdirSync(current)
     const resolve = ctx.shell.resolve.bind(ctx.shell)
     const resolving = vi.spyOn(ctx.shell, 'resolve').mockImplementation(request => ({ ...resolve(request), workdir: directory }))
     const launch = vi.spyOn(ctx.shell, 'execute')
     try {
       const owner = await registerFakeAgent(ctx, 'directory-metadata')
+      await ctx.workingDirectory.set(owner, current)
       const result = await call(ctx, 'bash', {
         command: 'printf metadata-ok', description: 'Read launch metadata', run_in_background: background,
         ...workdir === undefined ? {} : { workdir },
@@ -1511,7 +1561,6 @@ describe('resolved launch directory metadata', () => {
       expect(text(result)).toBe(background ? `started background job ${currentId(ctx, owner)}` : 'metadata-ok')
       if (background) await call(ctx, 'job_output', { job_id: currentId(ctx, owner), wait: true }, owner)
     } finally {
-      ensure.mockRestore()
       resolving.mockRestore()
       launch.mockRestore()
       await ctx.fiber.dispose()

@@ -2,6 +2,9 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type {} from '@deepseek-ai/dsh-agent-team/remote'
+import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -28,7 +31,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 /** Required browser services for navigation, slots, and localized copy. */
-export const inject = ['sessions', 'uiWorkspace', 'slots', 'locale']
+export const inject = ['sessions', 'uiWorkspace', 'slots', 'locale', 'remote']
 
 /**
  * Register the Team action and its dictionaries. The jobs contribution follows
@@ -44,6 +47,12 @@ export function registerAgentTeamUi(ctx: ClientContext): void {
   }
 
   const actions: TeamActionInjected = {
+    async selectMode(sessionId: SessionId, enabled: boolean): Promise<void> {
+      if ((sessions.retainInfo(sessionId).getSnapshot().retainedBy.mainView ?? 0) === 0) return
+      if (leadSessionId(sessionId) !== sessionId) return
+      const result = await ctx.remote.agentTeams.setEnabled(sessionId, enabled)
+      if (!result.ok) throw result.error
+    },
     openTeammate(sessionId: SessionId, childSessionId: SessionId): void {
       const parentSessionId = leadSessionId(sessionId)
       if ((sessions.retainInfo(sessionId).getSnapshot().retainedBy.mainView ?? 0) === 0) return
@@ -99,4 +108,23 @@ export function registerAgentTeamUi(ctx: ClientContext): void {
       inject: (): TeamJobsInjected => ({ hooks: { jobs: jobs.state }, watchRows: id => jobs.watchRows(id) }),
     }, TeamJobs))
   })
+}
+
+/**
+ * Mount the generated Team Remote and its browser controls as one owned contribution.
+ * @param ctx - browser context with the declared injection services.
+ * @param contribution - generated Team Remote definitions.
+ * @returns the disposer for controls followed by their Remote contribution.
+ */
+export async function mountAgentTeamUi(ctx: ClientContext, contribution: TypertRemoteContribution): Promise<() => Promise<void>> {
+  const disposeRemote = await ctx.remote.$mount(contribution)
+  const ui = ctx.inject(['remote.agentTeams'], registerAgentTeamUi)
+  try {
+    await ui
+  } catch (error) {
+    await ui.dispose()
+    await disposeRemote()
+    throw error
+  }
+  return async () => { await ui.dispose(); await disposeRemote() }
 }

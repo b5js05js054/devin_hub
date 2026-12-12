@@ -42,6 +42,12 @@ await handle.dispose()   // stops the loop, unregisters, removes the session, un
 
 `AgentOptions` supplies the initial provider/model route, optional adapter-owned `reasoningEffort`, and optional positive `maxTokens` output cap. The loop validates exact-model reasoning support, resolves adapter defaults, records the effective values in the request header, and applies them to each conversation request. An optional `setup(agentCtx, agent)` callback composes the agent's scoped world before it is published: `agentCtx` owns registrations, while the explicit unpublished Agent provides its Session; the Context has no reverse Agent property. Scoped tools, prompt sections, and listeners exist before any creation announcement. Setup is composition-only: drive the agent only after creation resolves.
 
+### Select a model for future steps
+
+`agent.model.current()` reads the pending recorded selection, then the latest request's selection, then the initial `AgentOptions`. `agent.model.select({ provider, model, reasoningEffort? })` appends a log-only `model/selection`; equal recorded choices add no event. Resume restores a pending choice even if no request used it before shutdown. Omitted effort follows the selected adapter's default rather than pinning a default from an earlier request. Selection records intent, not request success: failed preparation or compaction does not undo that record.
+
+Drivers capture a detached choice before prompt assembly and pass it through `AssembleContext.modelSelection` and `agent/pre-step`; later choices apply to later steps. `Agent.model` remains optional for custom drivers during migration, and `ModelSelectionRef`, `installModelSelection(ctx, ref)`, and `agent/current-model` remain supported for existing consumers.
+
 ### Drive an agent's conversation
 
 The handle's methods route identified user-role messages into the agent's inbox. `followup()` queues an ordinary next-turn prompt and wakes the driver; `steer()` submits next-step input and wakes it; `inject()` adds model-facing context without waking the driver, so it lands in the next admitted step. `cancel(cause)` aborts the active activity and, unless `keepInbox` is set, clears pending work; `whenIdle()` resolves after the whole agent reaches quiescence.
@@ -96,10 +102,10 @@ The package is built on one separation: the public `Agent` surface and registry 
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: `AgentRegistry`, factory slot, initiator scope, `CreateAgentOptions`/`ResumeAgentOptions` |
 | [`src/runtime-types.ts`](src/runtime-types.ts) | `Agent`, structural `Inbox`, `AgentStatus`, and the `agent/*` event declarations |
-| [`src/types.ts`](src/types.ts) | `AgentOptions`, cancellation causes, and inbox projection vocabulary |
+| [`src/types.ts`](src/types.ts) | `AgentOptions`, durable model choices, and inbox projection types |
+| [`src/model-selection.ts`](src/model-selection.ts) | `AgentModel`, selection projection, legacy selection listeners, and switch notices |
 | [`src/dispatch.ts`](src/dispatch.ts) | `agentEvents` fused dispatcher and `assembleContextFor(agent)` |
 | [`src/consumed-work.ts`](src/consumed-work.ts) | `foldConsumedWork(events)`: what the log's consumed work became |
-| [`src/model-selection.ts`](src/model-selection.ts) | `installModelSelection`: coupling one selection to assembly and routing |
 | [`src/archive-admission.ts`](src/archive-admission.ts) | The `turn` family of the Workspace registry's archive admission: a running turn and its user-cause cancel |
 
 ### Registry and lifecycle
@@ -158,7 +164,7 @@ Registrations through `agent.ctx` can shadow prompt sections or tools and can in
 
 #### Token effect
 
-Each provider/model switch adds one short retained user-role notice. Other scoped contributions affect only that agent and disappear on disposal.
+Selection events add no model tokens. Each provider/model switch adds one short retained user-role notice. Other scoped contributions affect only that agent and disappear on disposal.
 
 #### KV Cache effect
 

@@ -85,6 +85,8 @@ export interface DeepSeekConnectionOptions {
 export interface DeepSeekRequestAuth {
   /** Credential headers sent unchanged to the resolved endpoint. */
   headers: Readonly<Record<string, string>>
+  /** Withdrawal of this captured authorization cancels Files and Messages with AUTH; omission leaves it valid for the request. */
+  revoked?: AbortSignal
   /** Classify a failure using the captured credential; callback failure preserves the original error. */
   onRequestError?: (error: unknown) => Promise<unknown>
 }

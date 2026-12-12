@@ -5,14 +5,24 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import { TerminalView, type TerminalRemote } from './model.ts'
-import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { createSnapshotStore, notifySubscribers, type ObservableSnapshot, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { TerminalShell, WebTerminalId, WebTerminalInfo } from '../types.ts'
 import { preferredShell, rememberShell } from './shell-preference.ts'
 import { TerminalCloseRequests, type TerminalCloseRequest } from './close-requests.ts'
 import { TerminalWindowHold } from './retention.ts'
 import { TerminalBindings } from './bindings.ts'
-import { TerminalInventory } from './inventory.ts'
+import { TerminalInventory, type TerminalRosterState } from './inventory.ts'
+import { TerminalRoster } from './roster.ts'
+
+export type { TerminalRosterState } from './inventory.ts'
+
+/** A Session's stable, reference-counted metadata observation. */
+export interface TerminalRosterHandle {
+  readonly state: ObservableSnapshot<TerminalRosterState>
+  /** Restart observation after a failure; no effect without a renderer subscriber. */
+  retry(): void
+}
 
 export type { TerminalView, TerminalViewState, TerminalViewIssue, TerminalRenderFrame, TerminalRemote } from './model.ts'
 
@@ -46,6 +56,8 @@ export class ClientTerminals extends Service {
   private disposed = false
   private readonly views = new Map<SessionId, Map<string, TerminalView>>()
   private readonly inventories = new Map<SessionId, TerminalInventory>()
+  private readonly rosters = new Map<SessionId, TerminalRoster>()
+  private readonly rosterListeners = new Set<(sessionId: SessionId) => void>()
   private readonly bindings = new TerminalBindings()
   private readonly holds = new Map<SessionId, Map<WebTerminalId, TerminalWindowHold>>()
   private readonly releasing = new Set<Promise<void>>()
@@ -62,6 +74,7 @@ export class ClientTerminals extends Service {
     ctx.on('connection/reset', () => {
       if (!connected) { connected = true; return }
       for (const [sessionId, inventory] of this.inventories) {
+        if (this.rosters.get(sessionId)?.observing) continue
         void inventory.reset()?.catch((error: unknown) => {
           if (!this.disposed) {
             this.ctx.logger.warn('Terminal list refresh failed; retry terminal recovery', { sessionId, error })
@@ -71,6 +84,9 @@ export class ClientTerminals extends Service {
     })
     ctx.effect(() => async () => {
       this.disposed = true
+      const observing = [...this.rosters.values()].map(roster => roster.dispose())
+      this.rosters.clear()
+      this.rosterListeners.clear()
       const listing = [...this.inventories.values()].map(inventory => inventory.dispose())
       this.inventories.clear()
       const detaching = [...this.views.values()].flatMap(views => [...views.values()].map(view => view.dispose()))
@@ -78,7 +94,7 @@ export class ClientTerminals extends Service {
       this.bindings.clear()
       const holds = [...this.holds.values()].flatMap(holds => [...holds.values()].map(hold => hold.dispose()))
       this.holds.clear()
-      await Promise.all([...listing, ...detaching, ...holds, ...this.releasing, ...this.closing.values()])
+      await Promise.all([...observing, ...listing, ...detaching, ...holds, ...this.releasing, ...this.closing.values()])
     }, 'terminal-controller.client.views')
     for (const request of this.requests.pending()) this.cleanup(request)
   }
@@ -116,6 +132,70 @@ export class ClientTerminals extends Service {
       this.inventories.set(sessionId, inventory)
     }
     return inventory
+  }
+
+  /**
+   * Return one stable metadata source; only its subscribers open a Host watch.
+   * @param sessionId - displayed Session, without resolving an Agent.
+   * @returns reference-counted roster observation and retry command.
+   */
+  roster(sessionId: SessionId): TerminalRosterHandle {
+    let roster = this.rosters.get(sessionId)
+    if (roster === undefined) {
+      roster = new TerminalRoster(sessionId, this.inventory(sessionId), this.ctx.remote, this.remote, () => {
+        notifySubscribers(this.rosterListeners, '[terminal roster]', sessionId)
+      })
+      this.rosters.set(sessionId, roster)
+    }
+    return roster
+  }
+
+  /**
+   * Register layout reconciliation after complete Host metadata commits.
+   * @param listener - receives only the Session whose roster committed.
+   * @returns disposer removing this consumer; registration also reconciles already-live observations.
+   */
+  onRosterCommit(listener: (sessionId: SessionId) => void): () => void {
+    this.rosterListeners.add(listener)
+    for (const [sessionId, roster] of this.rosters) {
+      if (roster.observing && roster.state.getSnapshot().phase === 'live') notifySubscribers([listener], '[terminal roster]', sessionId)
+    }
+    return () => { this.rosterListeners.delete(listener) }
+  }
+
+  /**
+   * Save a restored or newly opened tab's Host identity before its body mounts.
+   * @param sessionId - tab's Session.
+   * @param contentId - globally unique content identity.
+   * @param id - committed terminal identity.
+   */
+  bind(sessionId: SessionId, contentId: string, id: WebTerminalId): void {
+    if (this.bindings.get(sessionId, contentId) === id) return
+    this.bindings.set(sessionId, contentId, id)
+    this.reconcileHolds()
+  }
+
+  /**
+   * Read a tab's saved terminal without constructing a view or allocating a process.
+   * @param sessionId - tab's Session.
+   * @param contentId - globally unique content identity.
+   * @returns saved identity, or undefined for an unbound new tab.
+   */
+  boundTerminal(sessionId: SessionId, contentId: string): WebTerminalId | undefined {
+    return this.bindings.get(sessionId, contentId)
+  }
+
+  /**
+   * Check open layout ownership and close intents without requiring a mounted body.
+   * @param sessionId - Session whose occurrences may represent the terminal.
+   * @param id - committed terminal identity.
+   * @returns whether opening another automatic tab would duplicate an occurrence or reverse a close.
+   */
+  isRepresented(sessionId: SessionId, id: WebTerminalId): boolean {
+    return this.closed.has(id) || this.requests.pending().some(request => request.sessionId === sessionId && request.id === id)
+      || [...this.tabOwners.values()].some(tabs =>
+        tabs.some(tab => tab.sessionId === sessionId && this.bindings.get(sessionId, tab.contentId) === id))
+      || [...(this.views.get(sessionId)?.values() ?? [])].some(view => view.id === id)
   }
 
   /**

@@ -8,8 +8,8 @@ import { apply as settingsApply, inject as settingsInject } from '@deepseek-ai/d
 import { TestRemote } from '@deepseek-ai/dsh-client-test-runtime'
 import {
   apply, inject, SETTINGS_NS,
-} from '@deepseek-ai/dsh-client-locale/client'
-import type { LanguageRowInjected, LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+} from '../src/client/index.ts'
+import type { LanguageRowInjected, LocaleRuntime } from '../src/client/index.ts'
 import { LOCALE_SETTINGS_NAMESPACE, LocaleSettingsSchema } from '../src/locale-settings.ts'
 import { LanguageRow } from '../src/client/LanguageRow.tsx'
 import type { createLanguageRowStore } from '../src/client/settings-store.ts'
@@ -65,6 +65,36 @@ function faceOf(slots: SlotRegistry) {
 }
 
 describe('locale apply', () => {
+  it('ships eight selectable languages, restores the Host selection after remount, and keeps English fallback', async () => {
+    const b = await bench('ja')
+    declareItems(b.slots)
+    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    const locale = b.ctx.get('locale') as LocaleRuntime
+    const { instance, face } = faceOf(b.slots)
+    expect(instance.getSnapshot().options.map(option => option.label)).toEqual([
+      '中文', 'English', '日本語', 'Español', 'Français', 'Deutsch', 'Русский', 'Português',
+    ])
+    expect(locale.getSnapshot().active).toBe('ja')
+    expect(locale.bind(SETTINGS_NS)('language.title')).toBe('言語')
+    expect(locale.bind('common')('brand.localBuild')).toBe('BaiLan')
+    const workspaceNamespace: string = 'workspace'
+    const removeWorkspace = locale.register(workspaceNamespace, 'en', { 'session.new': 'New session', 'bailan.only': 'BaiLan only' })
+    expect(locale.bind('workspace')('session.new')).toBe('新しいセッション')
+    expect(locale.bind(workspaceNamespace)('bailan.only')).toBe('BaiLan only')
+    removeWorkspace()
+    expect(locale.bind('workspace')('session.new')).toBe('session.new')
+    locale.register('fallback-test', 'en', { missing: 'English fallback' })
+    expect(locale.bind('fallback-test')('missing')).toBe('English fallback')
+    expect(() => { locale.setLocale('bad locale') }).toThrow('not registered')
+    face.setLocale('pt')
+    await vi.waitFor(() => { expect(b.mutate).toHaveBeenCalledOnce() })
+    await fiber.dispose()
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    expect(b.ctx.locale.getSnapshot().active).toBe('pt')
+    expect(b.ctx.locale.bind(SETTINGS_NS)('language.title')).toBe('Idioma')
+    await b.ctx.fiber.dispose()
+  })
   it.each(['resolve', 'reject'] as const)('contains a late native initialization %s after unloading', async (outcome) => {
     const b = await bench()
     const ready = Promise.withResolvers<unknown>()
@@ -155,7 +185,7 @@ describe('locale apply', () => {
     const { entry, instance, face } = faceOf(b.slots)
     // The inject-time re-sync sealed the init window: the mirror is current.
     expect(instance.getSnapshot().active).toBe('en')
-    expect(instance.getSnapshot().options.map(o => o.id)).toEqual(['zh', 'en'])
+    expect(instance.getSnapshot().options.map(o => o.id)).toEqual(['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'])
     // Copy rides the standard locale seat: the entry declares the namespace.
     expect(entry.locale).toBe(SETTINGS_NS)
     expect(locale.bind(SETTINGS_NS)('language.title')).toBe('Language')
@@ -176,19 +206,15 @@ describe('locale apply', () => {
     const languagePack = b.ctx.plugin({
       inject: ['locale'],
       apply: packCtx => packCtx.effect(
-        () => packCtx.locale.addLanguage({ id: 'ja', label: '日本語', fallback: 'en' }),
+        () => packCtx.locale.addLanguage({ id: 'ko', label: '한국어', fallback: 'en' }),
         'test language pack registration',
       ),
     })
     await languagePack.await()
-    expect(instance.getSnapshot().options).toEqual([
-      { id: 'zh', label: '中文' },
-      { id: 'en', label: 'English' },
-      { id: 'ja', label: '日本語' },
-    ])
+    expect(instance.getSnapshot().options.at(-1)).toEqual({ id: 'ko', label: '한국어' })
 
     await languagePack.dispose()
-    expect(instance.getSnapshot().options.map(option => option.id)).toEqual(['zh', 'en'])
+    expect(instance.getSnapshot().options.map(option => option.id)).toEqual(['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'])
   })
 
   it('loads and refreshes the explicit Host preference after nonblocking activation', async () => {

@@ -11,6 +11,7 @@
  * @module @deepseek-ai/dsh-client-modules/client
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type { SyncedConfig, SyncedConfigService } from '@deepseek-ai/dsh-client-config/types'
 import type { Loader } from '@deepseek-ai/cordis-plugin-loader'
 import { ClientModuleSystem } from './system.ts'
 import { parseBootManifest } from './manifest.ts'
@@ -65,4 +66,8 @@ export function apply(ctx: Context): void {
     throw new Error('client-modules: the Loader has no client module system')
   }
   ctx.reflect.provide('modules', modules)
+  const config: SyncedConfigService = {
+    resolveConfigByPackage: <C>(packageName: string) => modules.entries.resolveConfigByPackage(packageName) as SyncedConfig<C> | undefined,
+  }
+  ctx.reflect.provide('config', config)
 }

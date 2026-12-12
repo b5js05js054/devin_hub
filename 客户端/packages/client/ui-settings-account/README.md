@@ -46,6 +46,8 @@ The account menu's Feedback entry opens the Feishu questionnaire in the system b
 
 Account profile and balance cards share the [settings card material and radius](../../../docs/web-styling.md#corner-radii-and-settings-cards). Usage and top-up links match standard Button geometry; authorization actions use the shared Button.
 
+The sidebar account menu declares `settings.launcher.notifications` for optional [account notifications](../ui-account-notifications/README.md). It shows that contribution only with a stored credential and without Desktop or model-credential onboarding, and its account action uses the shell’s section navigation to select Account settings. The existing bonus notices retain their independent acknowledgement lifecycle.
+
 The sidebar account menu uses the shared Menu surface and backdrop blur. The signed-in menu keeps the shared row typography; the signed-out menu carries its own wider rows. Both menus label the questionnaire entry Feedback. Its Settings row shows the effective key combination supplied by the shell. Closing Settings returns focus to the sidebar account launcher.
 
 The account card’s More account information link has no underline and opens the root of the Host-provided Platform usage URL in the system browser, following `platformOrigin`.

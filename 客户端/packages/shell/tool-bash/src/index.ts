@@ -15,7 +15,8 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import { FiberState } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { isAbsolute, sep } from 'node:path'
+import { ExecutionWorldError } from '@deepseek-ai/dsh-execution-world'
+import type { ExecutionWorld } from '@deepseek-ai/dsh-execution-world'
 import { defineTool, TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, TerminalCallView, ToolDefinition, ToolExecution, ToolResult, ToolResultView } from '@deepseek-ai/dsh-tools'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -26,12 +27,12 @@ import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandb
 import { ESCALATION_TARGETS, approveEscalation, sandboxPermissionsDescription, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { DSH_ENV_PREFIX } from '@deepseek-ai/dsh-shell'
-import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellRunResult } from '@deepseek-ai/dsh-shell'
+import type { ShellExecutor, ShellExecRequest, ShellExecSpec, ShellExecution, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import { processJob, processOutcome, processSources, ringDelta } from './background.ts'
 import { parseExitStatus, renderJobRead, renderPromoted, renderResult } from './render.ts'
 
 export const name = 'tool-bash'
-export const inject = ['tools', 'shell', 'systemPrompt', 'shellEnv', 'workingDirectory']
+export const inject = ['tools', 'shell', 'systemPrompt', 'shellEnv', 'workingDirectory', 'executionWorlds']
 
 /** Configuration for the bash tool. */
 export interface Config {
@@ -142,13 +143,13 @@ function presentBashResult(args: unknown, result: ToolResult): ToolResultView | 
   return { card: 'terminal', output: body, ...exit }
 }
 
-/** Resolve a relative per-call override against the Session's current directory. */
-function resolveWorkdir(modelWorkdir: string | undefined, sessionCwd: string | undefined): string | undefined {
-  if (modelWorkdir === undefined) return sessionCwd
-  if (sessionCwd !== undefined && !isAbsolute(modelWorkdir)) {
-    return `${sessionCwd}${sep}${modelWorkdir}`
-  }
-  return modelWorkdir
+/** Resolve a per-call directory through the captured world's path namespace. */
+async function resolveWorkdir(
+  modelWorkdir: string | undefined, world: ExecutionWorld, signal: AbortSignal,
+): Promise<string | undefined> {
+  if (modelWorkdir === undefined) return world.cwd
+  const target = await world.fs.resolve(modelWorkdir, { ...world.cwd === undefined ? {} : { cwd: world.cwd }, signal })
+  return world.fs.processPath(target)
 }
 
 /** Detach the executor DTO from readonly Service Definition types into plain JSON data. */
@@ -211,8 +212,13 @@ export function apply(ctx: Context, config: Config = {}): void {
     throw new Error('tool-bash: the mounted bash executor confines but ctx.sandboxPolicy is missing')
   }
   /** Resolve the complete standing policy for this call when a confining executor is mounted. */
-  const resolveSandboxPolicy = (exec: ToolExecution): SandboxExecutionPolicy | undefined =>
-    sandboxPolicy?.resolve(exec.agent === undefined ? {} : { session: exec.agent.session })
+  const resolveSandboxPolicy = (world: ExecutionWorld): SandboxExecutionPolicy | undefined => {
+    if (world.shell?.sandboxMode === undefined) return undefined
+    if (world.sandboxPolicy === undefined) {
+      throw new ExecutionWorldError('WORLD_CAPABILITY_UNAVAILABLE', 'The selected shell confines commands but has no paired sandbox policy.')
+    }
+    return world.sandboxPolicy
+  }
 
   /**
    * Resolve a sandbox-escalation request through `ctx.approval` BEFORE
@@ -231,10 +237,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     exec: ToolExecution,
     standingPolicy: SandboxExecutionPolicy | undefined,
   ): Promise<SandboxMode> => {
-    if (escalationModes.length === 0) {
-      throw new Error('sandbox_permissions is not available in this composition (no sandboxing executor to escalate)')
+    if (escalationModes.length === 0 || standingPolicy === undefined) {
+      throw new HarnessError('sandbox_permissions is not available in this composition (no sandboxing executor to escalate)', 'SANDBOX_ESCALATION_UNAVAILABLE')
     }
-    const effectiveMode = (standingPolicy as SandboxExecutionPolicy).mode
+    const effectiveMode = standingPolicy.mode
     return approveEscalation(
       { requestedMode: mode, justification, effectiveMode, subject: 'command' },
       {
@@ -263,7 +269,9 @@ export function apply(ctx: Context, config: Config = {}): void {
     const background = jobs !== undefined
     const promote = background && promoteOnTimeout
     /** Register the command as a job; the process spawns inside the starter, after admission. */
-    const startJob = (registry: JobRegistry, args: BashToolArgs, exec: ToolExecution, spec: ShellExecSpec): StartedJob => {
+    const startJob = (
+      registry: JobRegistry, args: BashToolArgs, exec: ToolExecution, spec: ShellExecSpec, shell: ShellExecutor,
+    ): StartedJob => {
       let proc: ShellExecution | undefined
       let stopped: string | undefined
       const id = registry.start({
@@ -275,7 +283,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         run: () => {
           const hooks = processJob(
             async (signal) => {
-              proc = await ctx.shell.execute({ ...spec, signal })
+              proc = await shell.execute({ ...spec, signal })
               return proc
             },
             started => processOutcome(started, escalationModes),
@@ -477,7 +485,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       },
       async execute(args: BashToolArgs, exec) {
         // Description is display metadata; workdir defaults to the caller's session.
-        const standingPolicy = resolveSandboxPolicy(exec)
+        const world = await ctx.executionWorlds.resolve(exec)
+        const shell = world.shell
+        if (shell === undefined) {
+          throw new ExecutionWorldError('WORLD_CAPABILITY_UNAVAILABLE', 'The selected execution world has no command executor.')
+        }
+        const standingPolicy = resolveSandboxPolicy(world)
         validateBashArgs(args, standingPolicy?.mode)
         const approvedMode = args.sandbox_permissions !== undefined && args.justification !== undefined
           ? await approveBashEscalation(args.sandbox_permissions, args.justification, exec, standingPolicy)
@@ -485,8 +498,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const policy = approvedMode === undefined
           ? standingPolicy
           : { ...(standingPolicy as SandboxExecutionPolicy), mode: approvedMode }
-        const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
-        const workdir = resolveWorkdir(args.workdir, cwd)
+        const workdir = await resolveWorkdir(args.workdir, world, exec.signal)
         const dshEnv = ctx.shellEnv.collect(exec)
         const request: ShellExecRequest = {
           command: args.command,
@@ -505,8 +517,8 @@ export function apply(ctx: Context, config: Config = {}): void {
           }
           // The caller owns cancellation until ctx.jobs commits detached ownership.
           if (exec.signal.aborted) throw toolAborted()
-          const spec = ctx.shell.resolve({ ...request, onExpiry: 'none' })
-          return { kind: 'background' as const, jobId: startJob(jobs, args, exec, spec).id, cwd: spec.workdir }
+          const spec = shell.resolve({ ...request, onExpiry: 'none' })
+          return { kind: 'background' as const, jobId: startJob(jobs, args, exec, spec, shell).id, cwd: spec.workdir }
         }
         // A foreground call is a job the tool waits on, so the command is
         // visible and killable from the moment it starts and outlives the wait
@@ -514,17 +526,17 @@ export function apply(ctx: Context, config: Config = {}): void {
         // job limit, no controller) runs the command under the deadline kill
         // instead, exactly as a composition without a registry does.
         if (jobs !== undefined && promote) {
-          const spec = ctx.shell.resolve({ ...request, onExpiry: 'none' })
+          const spec = shell.resolve({ ...request, onExpiry: 'none' })
           let attached: StartedJob | undefined
           try {
-            attached = startJob(jobs, args, exec, spec)
+            attached = startJob(jobs, args, exec, spec, shell)
           } catch (error) {
             ctx.logger.warn(`bash: job registration refused, running in the foreground with the timeout kill instead: ${String(error)}`)
           }
           if (attached !== undefined) return waitOnJob(jobs, attached, exec, spec)
         }
-        const spec = ctx.shell.resolve({ ...request, signal: exec.signal })
-        const foreground = await ctx.shell.execute(spec)
+        const spec = shell.resolve({ ...request, signal: exec.signal })
+        const foreground = await shell.execute(spec)
         const result = await foreground.result()
         if (result.aborted) throw toolAborted()
         return { kind: 'foreground' as const, ...canonicalBashResult(result, spec.workdir) }

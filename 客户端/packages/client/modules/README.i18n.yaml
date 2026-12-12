@@ -32,6 +32,12 @@
 /deepseek-ai-dsh-client-modules/use-this-package/sharing-modules:
   en: 1778b5a63ecde5e8
   zh: 537b4f8c755af8ad
+/deepseek-ai-dsh-client-modules/use-this-package/public-volatile-configuration:
+  en: 24fbf9994ce15b40
+  zh: 9264761979a301ab
+/deepseek-ai-dsh-client-modules/use-this-package/explicit-script-isolation:
+  en: 4dd089e5eb9a299c
+  zh: 6fad1ca628b7f7f7
 /deepseek-ai-dsh-client-modules/use-this-package/build-requirements:
   en: b6a4d3b901c89efe
   zh: 615b5f3eec41f281

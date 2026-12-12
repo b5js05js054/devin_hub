@@ -30,6 +30,8 @@ export function SubagentRunId(id: string): SubagentRunId {
 
 /** One managed child execution and its result delivery policy. */
 export interface SubagentActivationSpec {
+  /** Optional sibling-unique short name; omission allocates the first free agent-N. */
+  readonly name?: string
   /** Registered backend to use. */
   readonly provider: string
   /** Short task label retained in cataloged child membership. */
@@ -46,6 +48,8 @@ export interface SubagentActivationSpec {
 
 /** A managed execution; disposal addresses this exact activation, never a later resume. */
 export interface SubagentActivation {
+  /** Full tree path when named, otherwise the durable child identity. */
+  readonly name?: string
   /** Stable identity of the child. */
   readonly childId: SessionId
   /** Accepted inbox message, when the backend has a local inbox. */
@@ -68,10 +72,12 @@ export type SubagentInterruptAuthority =
   | { readonly kind: 'user'; readonly parentSessionId: SessionId }
   | { readonly kind: 'ancestor'; readonly agent: Agent }
 
-/** Options for one model-authored message between adjacent Agents. */
+/** Options for one model-authored message between verified local tree members. */
 export interface SubagentSendMessageOptions {
   /** Caller cancellation, owning the operation only until inbox acceptance. */
   readonly signal: AbortSignal
+  /** Runtime-authored sender heading; omission retains the standard Agent heading and verified sender source. */
+  readonly senderPrefix?: string
   /**
    * Result recipient when this message cold-resumes a child. Defaults to `parent`.
    * With `caller`, observe `subagent/end` for the result. A resident activation keeps its recipient.

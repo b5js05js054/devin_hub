@@ -8,6 +8,7 @@ import SqliteSessionQuery from '@deepseek-ai/dsh-session-query-sqlite'
 import * as Official from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import * as Account from '@deepseek-ai/dsh-llm-deepseek-account'
 import type { DeepSeekAccount } from '@deepseek-ai/dsh-deepseek-account'
+import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 import DeepSeekLlmApiExtensionRegistry from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
 import * as SessionLogDeepSeek from '@deepseek-ai/dsh-session-log-deepseek'
 import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
@@ -127,6 +128,7 @@ export async function paidFixture(cleanups: Array<() => Promise<void>>, options:
   let translator = options.translator ?? {}, withNativeOwners = true
   const rows = () => [
     { id: 'llm', name: '@deepseek-ai/dsh-llm' },
+    { id: 'auth', name: '@deepseek-ai/dsh-deepseek-auth' },
     { id: 'session', name: '@deepseek-ai/dsh-session' },
     { id: 'storage', name: '@deepseek-ai/dsh-session-persistence-jsonl', config: { root: storedRoot, compression: 'none' } },
     { id: 'official-custom-id', name: options.officialName ?? '@deepseek-ai/dsh-llm-deepseek-api-key', disabled: !withNativeOwners, config: {
@@ -145,6 +147,7 @@ export async function paidFixture(cleanups: Array<() => Promise<void>>, options:
   await writeFile(configPath, JSON.stringify(rows()))
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-llm', LlmRuntime], ['@deepseek-ai/dsh-session', SessionStore],
+    ['@deepseek-ai/dsh-deepseek-auth', DeepSeekAuth],
     ['@deepseek-ai/dsh-session-persistence-jsonl', JsonlPersistence], ['@deepseek-ai/dsh-session-query-sqlite', SqliteSessionQuery],
     [options.officialName ?? '@deepseek-ai/dsh-llm-deepseek-api-key', Official],
     ['@deepseek-ai/dsh-llm-deepseek-account', Account], ['@deepseek-ai/dsh-experimental-translator', Translator],
@@ -172,7 +175,8 @@ export async function paidFixture(cleanups: Array<() => Promise<void>>, options:
     } as never)
     host.provide('deepseekAccount', {
       resolveToken: async (_baseURL: string): Promise<string | undefined> => signedIn ? 'fixture-account-token' : undefined,
-    } as DeepSeekAccount)
+      rejectToken: async () => { signedIn = false },
+    } satisfies Pick<DeepSeekAccount, 'resolveToken' | 'rejectToken'>)
   })
   let ctx = await start(), session: Session | undefined
   cleanups.push(async () => { await ctx.fiber.dispose() })
@@ -220,5 +224,6 @@ export async function paidFixture(cleanups: Array<() => Promise<void>>, options:
       await writeFile(configPath, JSON.stringify(rows()))
       ctx = await start()
     },
-    setConfigured(value: boolean) { configured = value }, setSignedIn(value: boolean) { signedIn = value } }
+    setConfigured(value: boolean) { configured = value }, setSignedIn(value: boolean) { signedIn = value },
+    signOut() { signedIn = false; ctx.emit('deepseek-account/signed-out') } }
 }

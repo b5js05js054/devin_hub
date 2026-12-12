@@ -34,7 +34,7 @@ kind: "package-reference"
 
 ### 最小配置
 
-每台服务器添加一条配置项。桥接器注册每个服务器工具时设置 `deferLoading: true`。默认情况下，模型收到所有可见工具的声明。在 `tools` 插件启用 `discovery: true` 后，每个 Agent 可通过 `tool_discovery` 检索、激活及撤销工具。服务器重新注册工具后需要重新激活。
+每台服务器添加一条配置项。设置 `toolLoading: on-demand` 后，每台服务器提供 `mcp__<server>__load_tools`，接受服务器原始工具名，仅为当前调用 Agent 加载。原有 scope 的允许/拒绝清单与执行守卫继续生效；加载不会将工具迁入不受继承权限约束的 Agent 自有注册。卸载服务器会撤回加载器及已加载工具。显式 `eager` 提供全部获准工具。不填写 `toolLoading` 时保留现有配置的 `deferLoading`/`tool_discovery` 行为。
 
 ```yaml
 - id: mcp-github

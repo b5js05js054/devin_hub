@@ -8,6 +8,7 @@
     "src"
   ],
   "references": [
+    { "path": "../../account/deepseek-auth" },
     {
       "path": "../../../vendor/cordis"
     },
@@ -37,6 +38,18 @@
     },
     {
       "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../interaction/commands"
+    },
+    {
+      "path": "../../interaction/user-questions"
+    },
+    {
+      "path": "../../interaction/permission-presets"
+    },
+    {
+      "path": "../../goal/goal"
     }
   ]
 }

@@ -23,8 +23,8 @@ export type {
   UserTextDocumentInput, UserTextEvaluator, UserTextId, UserTextNode, UserTextRule, UserTextTransformContext,
 } from './contract/user-text.ts'
 export type { UserTextRegistry } from './conversation/user-text-registry.ts'
-export { apply, Config, inject } from './apply.ts'
-export type { Config as ConversationConfig } from './apply.ts'
+export { apply, inject } from './apply.ts'
+export type { Config, Config as ConversationConfig } from './apply.ts'
 export { UiConversation } from './conversation/assembly.ts'
 export type { ConversationBinding } from './conversation/assembly.ts'
 export type { ConversationGroupRegistry } from './conversation/group-registry.ts'
@@ -92,7 +92,7 @@ export type {
   ConversationStore, ConvViewOwnerProps, ConvViewProps, EmptyWorkspaceOwnerProps,
   HeroAgentPresetOwnerProps, HeroBrandMarkOwnerProps, InputControlOwnerProps, InputZone,
   MessageImageLabels, MessageImageLoader, MessageImageSource, MessageImagesContentInput, MessageImagesOwnerProps, UseConversation,
-  UserTextInput, UserTextInjected, UserTextNodeOwnerProps, UserTextNodeProps,
+  QuotePreviewInput, QuoteSelectionInput, UserTextInput, UserTextInjected, UserTextNodeOwnerProps, UserTextNodeProps,
   UseConversationViews,
 } from './contract/slots.ts'
 export type {
@@ -102,7 +102,7 @@ export type {
   PreviewDropImage, PreviewImageDrag, PreviewImageDragSource, SessionInput,
   SessionInputResolver, SubmitAttachment, SubmitOutcome,
 } from './contract/input.ts'
-export type { ArbitrateKey, ArbitrateOutcome, DraftInput, DraftReference, DraftSnapshot, ReferenceInsert, TokenSpan } from './contract/draft-editor.ts'
+export type { ArbitrateKey, ArbitrateOutcome, DraftInput, DraftQuote, DraftReference, DraftSnapshot, QuoteSummary, ReferenceInsert, TokenSpan } from './contract/draft-editor.ts'
 export type { ComposerBlock, ComposerBlocks } from './contract/composer-blocks.ts'
 
 declare module '@deepseek-ai/cordis' {

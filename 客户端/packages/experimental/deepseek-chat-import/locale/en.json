@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Import DeepSeek chats",
+    "description": "Owner-only import of DeepSeek export ZIPs; no model requests during import."
+  }
+}

@@ -210,6 +210,12 @@ describe('client bundle purity gate', () => {
     expect(() => resolveId('@deepseek-ai/dsh-client-web-react/store')).toThrow(/purity/)
   })
 
+  it('inlines the stateless file-export utility without admitting unrelated package requests', () => {
+    expect(resolveId('@deepseek-ai/dsh-util-file-drag')).toBeNull()
+    expect(() => resolveId('@deepseek-ai/dsh-util-file-drag-unrelated')).toThrow(/purity/)
+    expect(() => resolveId('@deepseek-ai/dsh-util-file-drag/private')).toThrow(/purity/)
+  })
+
   it('lets inline-safe libraries inline', () => {
     expect(resolveId('@deepseek-ai/dsh-session/surface')).toBeNull()
     expect(resolveId('@deepseek-ai/dsh-brand')).toBeNull()

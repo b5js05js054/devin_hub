@@ -7,6 +7,13 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { resolve } from 'node:path'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import type {} from '@deepseek-ai/dsh-commands'
+import type {} from '@deepseek-ai/dsh-permission-presets'
+import { QueryActivity } from './query-activity.ts'
+import { queryCommand } from './query-input.ts'
+import { queryCommandImages, queryContent } from './query-content.ts'
+import { SdkUserQuestionBridge } from './user-questions.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { admitEncodedImages, type EncodedImageAttachment, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -17,6 +24,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import type SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type { SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
+import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 import type {
   InitializeParams,
   InitializeResult,
@@ -24,6 +32,9 @@ import type {
   SessionEventNotification,
   SessionPromptParams,
   SessionPromptResult,
+  SessionQueryParams,
+  SessionQueryResult,
+  CommandExecution,
   SessionResumeParams,
   SessionWaitParams,
   SessionWorkingDirectoryParams,
@@ -93,12 +104,21 @@ export class HarnessSdkJsonRpcServer {
   private shutdownTask: Promise<Record<string, never>> | undefined
   private shuttingDown = false
   private initialized = false
+  private readonly lifetime = new AbortController()
+  private readonly userQuestions: SdkUserQuestionBridge
+  private readonly queryInvocation = new AsyncLocalStorage<QueryActivity>()
+  private readonly queryActivities = new Set<QueryActivity>()
+  private readonly commandTasks = new Set<Promise<CommandExecution | undefined>>()
 
   constructor(
     private readonly ctx: Context,
     private readonly transport: JsonRpcTransportPeer,
     private readonly options: HarnessSdkJsonRpcServerOptions = {},
   ) {
+    this.userQuestions = new SdkUserQuestionBridge(ctx, transport, agent => this.sessions.get(agent.session.id)?.handle.agent === agent)
+    ctx.inject(['goals'], (goalCtx) => {
+      goalCtx.effect(() => () => { for (const activity of this.queryActivities) activity.goalUnavailable() })
+    })
     const serverOptions = this.options
     this.disposers.push(ctx.on('session/event', (session, event) => {
       const record = this.sessions.get(session.id)
@@ -169,7 +189,13 @@ export class HarnessSdkJsonRpcServer {
       : ReasoningEffortId(params.reasoningEffort)
     if (!this.hasAdapterFor(provider)) {
       if (provider !== 'deepseek-official') throw new Error(`no adapter registered for provider "${provider}"`)
-      this.llmFiber = await this.ctx.plugin(LlmDeepSeek)
+      this.llmFiber = await this.ctx.plugin({
+        name: 'sdk-deepseek-fallback',
+        async apply(ctx: Context) {
+          if (ctx.get('deepseekAuth') === undefined) await ctx.plugin(DeepSeekAuth)
+          await ctx.plugin(LlmDeepSeek)
+        },
+      })
     }
     // Adapter presence was read from this service above; a successful fallback mount also requires it.
     const llm = this.ctx.get('llm') as LlmRuntime
@@ -184,6 +210,7 @@ export class HarnessSdkJsonRpcServer {
     this.model = model
     this.reasoningEffort = reasoningEffort
     this.maxTokens = params.maxTokens
+    this.userQuestions.enabled = params.capabilities?.userQuestions === true
     this.initialized = true
     return { serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' } }
   }
@@ -213,6 +240,56 @@ export class HarnessSdkJsonRpcServer {
   }
 
   /**
+   * Route ordered input through the native registry or ordinary prompt admission.
+   * @param params - receiving Session and prompt or supported command blocks.
+   * @returns the durable prompt receipt or native command acknowledgment.
+   * @throws on routing or runtime failures; a recognized command never retries as a prompt.
+   */
+  async query(params: SessionQueryParams): Promise<SessionQueryResult> {
+    if (!this.initialized) throw new Error('SDK server is not initialized')
+    if (this.shuttingDown) throw new Error('SDK server is shutting down')
+    const text = params.contentBlocks.find(block => block.type === 'text')
+    if (text?.text.trim().startsWith('/')) {
+      const commands = this.ctx.get('commands')
+      if (commands !== undefined) {
+        const rec = await this.getOrCreateSession(params.sessionId)
+        this.lifetime.signal.throwIfAborted()
+        this.assertLiveAgent(rec, params.sessionId)
+        const line = queryCommand(text.text, commands.list(rec.handle.agent))
+        if (line !== undefined) {
+          const images = queryCommandImages(params.contentBlocks, text)
+          const activity: QueryActivity = new QueryActivity(this.ctx, rec.handle.agent, this.transport,
+            () => this.queryInvocation.getStore() === activity, this.lifetime.signal,
+            (current) => { this.queryActivities.delete(current) })
+          this.queryActivities.add(activity)
+          try {
+            const task = this.queryInvocation.run(activity, () => commands.execute(rec.handle.agent, line, images.map(image => ({
+              type: 'image', data: image.data, mediaType: image.mimeType,
+            })), this.lifetime.signal))
+            this.commandTasks.add(task)
+            try {
+              const execution = await task
+              if (execution === undefined) throw new Error('The selected command is unavailable in this SDK profile')
+              activity.accept(execution)
+              return { kind: 'command', execution }
+            } finally {
+              this.commandTasks.delete(task)
+            }
+          } catch (error) {
+            activity.close()
+            throw error
+          }
+        }
+      }
+    }
+    const receipt = await this.prompt({
+      sessionId: params.sessionId,
+      contentBlocks: params.contentBlocks,
+    })
+    return { kind: 'prompt', ...receipt }
+  }
+
+  /**
    * Restore a persisted session and repair its interrupted final turn without sending input.
    * Uses the initialized model route while preserving the stored session identity and directory.
    * Rejects missing, unreadable, or already owned sessions; never creates a replacement.
@@ -226,7 +303,7 @@ export class HarnessSdkJsonRpcServer {
     if (this.sessions.has(sessionId) || this.sessionCreations.has(sessionId)) {
       throw new Error(`SDK session is already open or opening: ${sessionId}`)
     }
-    await this.openSession(sessionId, true)
+    await this.openSession(sessionId, true, params.permissionMode)
     return {}
   }
 
@@ -302,8 +379,11 @@ export class HarnessSdkJsonRpcServer {
 
   private async performShutdown(): Promise<Record<string, never>> {
     this.shuttingDown = true
+    this.lifetime.abort(new Error('SDK server is shutting down'))
+    this.userQuestions.close()
     const pendingCreations = [...this.sessionCreations.values()]
     await Promise.allSettled(pendingCreations)
+    await Promise.allSettled([...this.commandTasks])
     this.sessionCreations.clear()
     const records = [...this.sessions.values()]
     this.sessions.clear()
@@ -346,12 +426,24 @@ export class HarnessSdkJsonRpcServer {
         return this.initialize(params as unknown as InitializeParams)
       case 'session/prompt':
         return this.prompt(params as unknown as SessionPromptParams)
+      case 'session/query': {
+        if (typeof params?.sessionId !== 'string' || params.sessionId.length === 0) {
+          throw new TypeError('session/query requires a non-empty sessionId string')
+        }
+        return this.query({ sessionId: params.sessionId, contentBlocks: queryContent(params.contentBlocks) })
+      }
       case 'session/resume': {
         const sessionId = params?.sessionId
         if (typeof sessionId !== 'string' || sessionId.length === 0) {
           throw new TypeError('session/resume requires a non-empty sessionId string')
         }
-        return this.resume({ sessionId })
+        const unknownKey = Object.keys(params ?? {}).find(key => key !== 'sessionId' && key !== 'permissionMode')
+        if (unknownKey !== undefined) throw new TypeError(`unknown session/resume parameter ${JSON.stringify(unknownKey)}`)
+        const permissionMode = params?.permissionMode
+        if (permissionMode !== undefined && (typeof permissionMode !== 'string' || permissionMode.length === 0)) {
+          throw new TypeError('session/resume permissionMode must be a non-empty string')
+        }
+        return this.resume({ sessionId, ...permissionMode === undefined ? {} : { permissionMode } })
       }
       case 'session/wait': {
         const sessionId = params?.sessionId
@@ -385,8 +477,8 @@ export class HarnessSdkJsonRpcServer {
     return this.openSession(sessionId, false)
   }
 
-  private openSession(sessionId: string, resume: boolean): Promise<SessionRecord> {
-    const creation = this.createSession(sessionId, resume)
+  private openSession(sessionId: string, resume: boolean, permissionMode?: string): Promise<SessionRecord> {
+    const creation = this.createSession(sessionId, resume, permissionMode)
     this.sessionCreations.set(sessionId, creation)
     void creation.then(
       () => { this.sessionCreations.delete(sessionId) },
@@ -395,7 +487,12 @@ export class HarnessSdkJsonRpcServer {
     return creation
   }
 
-  private async createSession(sessionId: string, resume: boolean): Promise<SessionRecord> {
+  private async createSession(sessionId: string, resume: boolean, permissionMode?: string): Promise<SessionRecord> {
+    const permissions = permissionMode === undefined ? undefined : this.ctx.get('permissionPresets')
+    if (permissionMode !== undefined) {
+      if (permissions === undefined) throw new Error('session/resume permissionMode requires the permission-presets service')
+      permissions.resolve(permissionMode)
+    }
     // No preset composition: this server's compositions keep the model-facing
     // rows in the host plane, so this agent reads them from the global layer. A
     // deployment that configures a roster has to join one here first
@@ -409,6 +506,16 @@ export class HarnessSdkJsonRpcServer {
     const handle = await (resume ? this.ctx.agents.resume({
       resumeSessionId: brandString<SessionId>(sessionId),
       agentOptions,
+      setup: (_agentCtx, agent) => {
+        if (agent.model === undefined) throw new Error(
+          'SDK session/resume requires Agent model selection support to apply the initialized model route',
+        )
+        agent.model.select({
+          provider: this.provider, model: this.model,
+          ...this.reasoningEffort === undefined ? {} : { reasoningEffort: this.reasoningEffort },
+        })
+        if (permissionMode !== undefined && permissions !== undefined) permissions.set(agent.session, permissionMode)
+      },
     }) : this.ctx.agents.create({
       sessionId: brandString<SessionId>(sessionId),
       meta: { cwd: this.cwd },

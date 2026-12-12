@@ -47,6 +47,7 @@
     "eventsource-parser": "^3.1.0"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-deepseek-auth": "workspace:*",
     "@deepseek-ai/dsh-llm-deepseek-api-key": "workspace:*",
     "@deepseek-ai/dsh-llm-deepseek-account": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",

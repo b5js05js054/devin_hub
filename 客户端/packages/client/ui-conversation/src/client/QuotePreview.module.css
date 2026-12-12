@@ -1,0 +1,54 @@
+.quote {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  max-inline-size: min(80%, 300px);
+  vertical-align: baseline;
+  color: var(--dsw-alias-state-business-primary);
+  font: inherit;
+}
+.source {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remove {
+  display: inline-flex;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.remove:hover, .remove:focus-visible { background: var(--dsw-alias-interactive-bg-hover); }
+.popover {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-block-size: min(420px, 70dvh);
+  padding: 8px 10px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 20px;
+}
+.inlineBody, .summaryDetail { color: var(--dsw-alias-label-secondary); }
+.summaryTitle { color: var(--dsw-alias-state-business-primary); }
+.visuallyHidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

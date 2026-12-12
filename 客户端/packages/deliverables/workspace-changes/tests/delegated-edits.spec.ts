@@ -8,6 +8,7 @@ import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
+import Worlds from '@deepseek-ai/dsh-execution-world'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mountRuntime } from '../../../ptc-runtime/ptc-runtime-node/tests/setup.ts'
@@ -32,6 +33,7 @@ async function boot(persistence = false) {
   if (persistence) await mountLocalActivations(ctx)
   const harness = await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(LocalSubprocessRuntime)
+  await ctx.plugin(Worlds)
   await ctx.plugin(ToolFs)
   await ctx.plugin(WorkspaceChanges)
   // A shared working-tree snapshot cannot distinguish two simultaneous writers. Exercise the capture-only path.

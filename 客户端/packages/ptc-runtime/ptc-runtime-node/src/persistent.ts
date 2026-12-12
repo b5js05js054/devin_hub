@@ -36,6 +36,7 @@ interface Evaluation {
   pending: number
   pendingBytes: number
   admit(text: string): void
+  outputTruncated(): void
   finish(error?: PtcRunFailure, value?: PtcJsonValue, discard?: boolean): void
 }
 
@@ -61,7 +62,7 @@ class Kernel {
 
   constructor(
     private readonly ctx: Context, private readonly config: ResolvedConfig,
-    readonly policy: SandboxExecutionPolicy, processes: PolicyProcesses,
+    readonly policy: SandboxExecutionPolicy, processes: PolicyProcesses, private readonly stateLost?: () => void,
   ) {
     this.unregister = processes.register(policy, () => this.dispose())
   }
@@ -106,16 +107,15 @@ class Kernel {
     const onAbort = (): void => { evaluation.finish({ kind: 'abort', message: 'execution canceled; retained variables were cleared' }, undefined, true) }
     const evaluation: Evaluation = {
       id: ++this.sequence,
-      data: { code, maxOutputBytes: this.config.maxOutputBytes, namespaces: [...bindings.values()].map(binding => ({
+      data: { code, maxOutputBytes: this.config.maxOutputBytes, replScoped: this.config.replScoped, vmScript: this.config.executionMode === 'vm-script',
+        ...spec.discardCompletion === undefined ? {} : { discardCompletion: spec.discardCompletion }, namespaces: [...bindings.values()].map(binding => ({
         global: binding.global, names: Object.keys(binding.functions), ...binding.errorClass ? { errorClass: binding.errorClass } : {},
       })) },
       spec, bindings, reply: AsyncLocalStorage.bind(replyToBinding), pending: 0, pendingBytes: 0,
       admit: (text) => {
-        if (!output.admit(text, logs)) {
-          logs.push(text)
-          evaluation.finish({ kind: 'output-limit', message: 'output limit exceeded' }, undefined, true)
-        }
+        output.admit(text, logs)
       },
+      outputTruncated: () => { output.truncated = true },
       finish: (error, value, discard = false) => {
         if (this.active !== evaluation) return
         clearTimeout(timer)
@@ -150,6 +150,7 @@ class Kernel {
   private stop(): Promise<boolean> {
     if (this.stopped) return this.stopped
     this.closed = true
+    if (this.ready) this.stateLost?.()
     this.cleanupPending = true
     this.controller.abort()
     this.channel?.close()
@@ -237,8 +238,9 @@ class Kernel {
         if (typeof payload.text === 'string') evaluation.admit(payload.text)
         else this.fail('protocol', 'invalid persistent PTC log')
         return
-      case 'output-limit': evaluation.finish({ kind: 'output-limit', message: 'output limit exceeded' }, undefined, true); return
+      case 'output-limit': evaluation.outputTruncated(); return
       case 'done': {
+        if (payload.outputTruncated === true) evaluation.outputTruncated()
         if (payload.error !== undefined) {
           const error = payload.error
           if (!record(error) || typeof error.message !== 'string' || (error.kind !== 'exception' && error.kind !== 'invalid-output' && error.kind !== 'output-limit')) {
@@ -287,6 +289,8 @@ export class InMemoryExecution {
    * @returns Usage guidance appended to the run_code schema.
    */
   get executionInstructions(): string {
+    if (this.config.executionMode === 'vm-script') return 'The program contains erasable TypeScript Script statements with top-level await and a final JSON expression. Top-level return is not supported. Emit text with console.log(...). Native lexical redeclarations fail. Variables remain only when scriptPersistence is enabled for this Agent. Node APIs use await import(...). Direct filesystem access follows the existing sandbox policy; process.env starts empty. Await tools and child processes before ending the program.'
+    if (this.config.replScoped) return 'The program contains strict TypeScript scoped REPL statements with erasable syntax. Top-level declarations and await are supported. Emit output with console.log(...) or return a lossless JSON value; a final expression without return is discarded. Each call receives copies of earlier top-level bindings and may redeclare them. Functions keep captured earlier bindings; shared objects retain identity. Imports use await import(...), relative to the environment first directory. Direct files follow the launch-time sandbox policy; process.env starts empty. State belongs only to this Agent and is not durable. Restart, cancellation, timeout or process failure clears it. Recreate missing variables and check completed external actions before repeating work. Approved sandbox escalations use a separate temporary environment. Await every tool and child process; callbacks cannot call tools after their evaluation ends.'
     return 'The program contains TypeScript REPL statements; only erasable syntax is accepted, with no enum or namespaces. Type annotations are advisory. Top-level declarations and await are supported; top-level return is not supported. Emit output with console.log(...) or a final lossless JSON expression. Only printed values and that final expression become program output. Variables, functions, and imported modules remain in memory for this Agent across calls. Use await import(...) for modules. Direct filesystem access follows this execution\'s sandbox policy; process.env starts empty. Changing the session sandbox mode clears retained variables. An approved sandbox escalation runs in a separate temporary environment: it cannot access retained variables, and its declarations are discarded afterward. Restart, Agent disposal, cancellation, timeout, output overflow, or process failure clears the environment. If a variable is undefined, recreate it and reacquire its resources. State is not restored from the conversation, and failed evaluations can leave earlier mutations in memory. Redeclaring an existing let, const, or class name fails; assign to a mutable binding or use a new name. Await all tool calls; background callbacks cannot call tools after their evaluation ends. Await child-process completion before ending an evaluation; raw subprocess output belongs to whichever evaluation is active when it arrives.'
   }
   private readonly owners = new WeakMap<object, Kernel>()
@@ -299,7 +303,7 @@ export class InMemoryExecution {
    * @param config - Validated limits and selected executable.
    * @param processes - Provider-owned policy invalidation and cleanup.
    */
-  constructor(private readonly ctx: Context, private readonly config: ResolvedConfig, private readonly processes: PolicyProcesses) {
+  constructor(private readonly ctx: Context, private readonly config: ResolvedConfig, private readonly processes: PolicyProcesses, private readonly stateLost: (owner: object) => void) {
     if (this.config.launch.kind === 'embedded') throw new Error('Persistent PTC requires a node-script launch')
     ctx.effect(() => async () => {
       this.disposed = true
@@ -330,17 +334,28 @@ export class InMemoryExecution {
    */
   async run(spec: PtcRunSpec): Promise<PtcRunResult> {
     if (this.disposed) throw new Error('persistent PTC: run after disposal')
-    if (spec.sandboxPolicy === undefined || !isAbsolute(spec.cwd) || (spec.timeoutMs !== null && (!Number.isFinite(spec.timeoutMs) || spec.timeoutMs <= 0 || spec.timeoutMs > this.config.maxTimeoutMs))) throw new Error('persistent PTC: run requires resolved inputs with a sandbox policy')
+    const policy = spec.sandboxPolicy
+    if (policy === undefined || !isAbsolute(spec.cwd) || (spec.timeoutMs !== null && (!Number.isFinite(spec.timeoutMs) || spec.timeoutMs <= 0 || spec.timeoutMs > this.config.maxTimeoutMs))) throw new Error('persistent PTC: run requires resolved inputs with a sandbox policy')
     const bindings = validateBindings(spec)
+    if (this.config.executionMode === 'vm-script' && !this.config.scriptPersistence) {
+      spec = { ...spec }
+      delete spec.stateOwner
+    }
     let kernel = spec.stateOwner === undefined ? undefined : this.owners.get(spec.stateOwner)
     kernel?.assertIdle()
-    if (kernel && !kernel.closed && (kernel.policy.mode !== spec.sandboxPolicy.mode
-      || kernel.policy.workspaceRoot !== spec.sandboxPolicy.workspaceRoot
-      || kernel.policy.sessionId !== spec.sandboxPolicy.sessionId)) {
+    if (kernel && !kernel.closed && (kernel.policy.mode !== policy.mode
+      || kernel.policy.workspaceRoot !== policy.workspaceRoot
+      || kernel.policy.sessionId !== policy.sessionId)) {
       throw new Error('persistent PTC: release the retained environment before changing its sandbox policy')
     }
     let code: string
-    try { code = stripTypeScriptTypes(spec.program) } catch (error: unknown) {
+    try {
+      if (this.config.replScoped) {
+        const prefix = 'async function __dsh_program__() {\n'
+        const stripped = stripTypeScriptTypes(prefix + spec.program + '\n}')
+        code = stripped.slice(prefix.length, -2)
+      } else code = stripTypeScriptTypes(spec.program)
+    } catch (error: unknown) {
       const output = persistentOutput(this.config.maxOutputBytes)
       const outcome = output.failure([], { kind: 'exception', message: programSyntaxMessage(error, spec.program) })
       if (outcome.error?.kind === 'output-limit' && spec.stateOwner !== undefined) {
@@ -352,7 +367,8 @@ export class InMemoryExecution {
     }
     if (!kernel || kernel.closed) {
       if (kernel) this.kernels.delete(kernel)
-      kernel = new Kernel(this.ctx, this.config, { ...spec.sandboxPolicy }, this.processes)
+      const owner = spec.stateOwner
+      kernel = new Kernel(this.ctx, this.config, { ...policy }, this.processes, owner === undefined ? undefined : () => { this.stateLost(owner) })
       this.kernels.add(kernel)
       if (spec.stateOwner !== undefined) this.owners.set(spec.stateOwner, kernel)
     }

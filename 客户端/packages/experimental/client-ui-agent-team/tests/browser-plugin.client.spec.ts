@@ -4,7 +4,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { TeamAction, type TeamActionInjected } from '../src/client/TeamAction.tsx'
-import { apply, inject } from '../src/client/index.ts'
+import { registerAgentTeamUi as apply, inject } from '../src/client/mount.ts'
 import { apply as nodeApply } from '../src/index.ts'
 
 const SESSION = 'team-session' as SessionId
@@ -15,6 +15,10 @@ const PARENT = 'team-parent' as SessionId
 async function bench(options: { addressed?: boolean; grandchild?: boolean } = {}) {
   const ctx = new Context()
   const navigation: unknown[] = []
+  ctx.provide('remote', { agentTeams: { setEnabled: async (id: SessionId, enabled: boolean) => {
+    navigation.push(['mode', id, enabled])
+    return { ok: true, value: undefined }
+  } } } as never)
   let mainSessionId = options.addressed === true ? CHILD : SESSION
   ctx.provide('sessions', {
     list: { getSnapshot: () => ({ byId: options.grandchild ? { [PARENT]: { id: PARENT, origin: 'subagent', parentId: SESSION } } : {} }) },
@@ -57,13 +61,14 @@ async function bench(options: { addressed?: boolean; grandchild?: boolean } = {}
     .find(candidate => candidate.component === TeamAction)
   const actions = (): TeamActionInjected => {
     const injected = entry()!.inject!()
-    const { openTeammate, openSubagent } = injected
-    if (typeof openTeammate !== 'function' || typeof openSubagent !== 'function') {
+    const { openTeammate, openSubagent, selectMode } = injected
+    if (typeof openTeammate !== 'function' || typeof openSubagent !== 'function' || typeof selectMode !== 'function') {
       throw new Error('Team header action lacks its injected callbacks')
     }
     return {
       openTeammate: openTeammate as TeamActionInjected['openTeammate'],
       openSubagent: openSubagent as TeamActionInjected['openSubagent'],
+      selectMode: selectMode as TeamActionInjected['selectMode'],
     }
   }
   return {
@@ -78,9 +83,9 @@ async function bench(options: { addressed?: boolean; grandchild?: boolean } = {}
 }
 
 describe('ui-team browser plugin', () => {
-  it('registers one disposable header action without a Team Remote namespace', async () => {
+  it('registers one disposable header action consuming the Team Remote namespace', async () => {
     const b = await bench()
-    expect(inject).toEqual(['sessions', 'uiWorkspace', 'slots', 'locale'])
+    expect(inject).toEqual(['sessions', 'uiWorkspace', 'slots', 'locale', 'remote'])
     expect(b.entry()).toMatchObject({
       options: { id: 'agent-team', order: -20 },
       locale: 'agent-team',
@@ -89,6 +94,8 @@ describe('ui-team browser plugin', () => {
     expect(t('trigger')).toBe('Agent Team')
 
     expect(b.navigation).toEqual([])
+    await b.actions().selectMode(SESSION, true)
+    expect(b.navigation).toEqual([['mode', SESSION, true]])
 
     await b.fiber.dispose()
     expect(b.entry()).toBeUndefined()

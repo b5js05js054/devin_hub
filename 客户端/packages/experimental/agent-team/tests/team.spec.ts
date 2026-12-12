@@ -10,14 +10,13 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionLogOffset, SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SubagentService, { SUBAGENT_DESCRIPTOR_VERSION } from '@deepseek-ai/dsh-subagent'
-import { deliverSubagentPrompt, type HostPromptDeliverer } from '@deepseek-ai/dsh-subagent/internal'
 import * as SubagentFork from '@deepseek-ai/dsh-subagent-fork-in-process'
 import * as SubagentSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { mountWorkingDirectoryFixture } from '../../../subagent/subagent/tests/working-directory-fixture.ts'
 import TeamService, { TeamError, TeamId, TeamMessageId, TeamTaskId } from '../src/index.ts'
 import { TeamRuntimeLifecycle } from '../src/lifecycle.ts'
-import { teamProjectionDefinition } from '../src/projection.ts'
+import { teamProjectionDefinition, type TeamProjectionState } from '../src/projection.ts'
 import type { TeamMemberSnapshot, TeamMessageSnapshot, TeamTaskSnapshot } from '../src/index.ts'
 import { TestSessionQuery } from './test-session-query.ts'
 
@@ -38,7 +37,7 @@ function durable(agent: Agent): {
   tasks: readonly TeamTaskSnapshot[]
   pendingMessages: readonly TeamMessageSnapshot[]
 } {
-  let projected = teamProjectionDefinition.init(agent.session.header)
+  let projected: TeamProjectionState = teamProjectionDefinition.init(agent.session.header, SessionLogOffset(0))
   for (const event of agent.session.snapshotEvents()) projected = teamProjectionDefinition.apply(projected, event)
   if (projected.failure !== undefined) throw new Error(projected.failure)
   const state = projected
@@ -79,6 +78,7 @@ async function setup(
   const adapter = new MockAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
   const lead = await ctx.agentLoop.create(SessionId('lead'), { provider: 'mock', model: 'mock' })
+  await ctx.agentTeams.setEnabled(lead, true)
   return { ctx, lead, adapter, storageRoot, teamFiber }
 }
 
@@ -104,11 +104,6 @@ interface TeamServiceInternals {
 /** White-box access follows the runtime owners so coverage does not widen the service API. */
 function teamInternals(ctx: Context): TeamServiceInternals {
   return ctx.agentTeams as unknown as TeamServiceInternals
-}
-
-/** Access the existing host adapter for per-instance delivery barriers. */
-function hostDeliverer(ctx: Context): HostPromptDeliverer {
-  return ctx.subagents as unknown as HostPromptDeliverer
 }
 
 function spawn(
@@ -150,7 +145,7 @@ describe('Team identity and provisioning', () => {
     ))
     expect(() => journal.state(first.lead)).toThrow('Agent Teams projection is not registered')
     stateOfSpy.mockImplementation((session, key) => key === 'agentTeam'
-      ? { ...teamProjectionDefinition.init(session.header), failure: 'failed Team projection' }
+      ? { ...teamProjectionDefinition.init(session.header, SessionLogOffset(0)), failure: 'failed Team projection' }
       : stateOf(session, key))
     expect(() => journal.state(first.lead)).toThrow('failed Team projection')
     stateOfSpy.mockRestore()
@@ -570,7 +565,8 @@ describe('Team identity and provisioning', () => {
         .rejects.toMatchObject({ code: 'TEAM_MEMBER_NOT_FOUND' })
     }
     expect(ctx.agents.get(expert.childId)).toBeUndefined()
-    for (const wrong of [target.slice('subagent:'.length), 'review', `subagent:${fork.agent.id}`]) {
+    await expect(ctx.subagents.resolveName(lead, expert.childId, SIGNAL)).resolves.toBe(expert.childId)
+    for (const wrong of ['review', `subagent:${fork.agent.id}`]) {
       await expect(ctx.agentTeams.sendMessage(lead, { target: wrong, content: content('reject'), signal: SIGNAL }))
         .rejects.toMatchObject({ code: 'TEAM_MEMBER_NOT_FOUND' })
     }
@@ -788,7 +784,9 @@ describe('Team shared task DAG', () => {
     })
     expect(secondClaim.writeScopeWarnings).toEqual([])
     const history = await storedEvents(ctx, lead.id)
-    const replayed = history.reduce(teamProjectionDefinition.apply, teamProjectionDefinition.init(lead.session.header))
+    const replayed = history.reduce<TeamProjectionState>(
+      teamProjectionDefinition.apply, teamProjectionDefinition.init(lead.session.header, SessionLogOffset(0)),
+    )
     expect(teamProjectionDefinition.wire.view(replayed).tasks).toMatchObject([
       { id: first.id, status: 'completed', writeScopeWarnings: [] },
       { id: second.id, status: 'in_progress', writeScopeWarnings: [] },
@@ -1075,13 +1073,15 @@ describe('Team direct messages and waiting', () => {
     const entered = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
     const admitted: string[] = []
-    vi.spyOn(hostDeliverer(ctx), deliverSubagentPrompt)
-      .mockImplementation(async (_parent, _child, blocks, source) => {
+    vi.spyOn(ctx.subagents, 'sendMessage')
+      .mockImplementation(async (sender, _child, blocks) => {
         const last = blocks.at(-1)
         const text = last?.type === 'text' ? last.text : ''
         admitted.push(text)
         if (text === 'first') { entered.resolve(undefined); await release.promise }
-        const input = createUserMessage({ content: blocks, source })
+        const input = createUserMessage({
+          content: blocks, source: { kind: 'agent-message', form: 'relay', senderSessionId: sender.id },
+        })
         target.steer(input)
         return input.id
       })
@@ -1102,7 +1102,7 @@ describe('Team direct messages and waiting', () => {
     const { ctx, lead } = await setup(['hang'])
     const target = await waitRunning(ctx, (await spawn(ctx, lead, 'target')).member.id)
     const failure = new Error('delivery unavailable')
-    const delivery = vi.spyOn(hostDeliverer(ctx), deliverSubagentPrompt).mockRejectedValueOnce(failure)
+    const delivery = vi.spyOn(ctx.subagents, 'sendMessage').mockRejectedValueOnce(failure)
     const waiting = ctx.agentTeams.waitForChange(lead, 10_000, SIGNAL)
     let changed = false
     void waiting.then(() => { changed = true })
@@ -1122,8 +1122,8 @@ describe('Team direct messages and waiting', () => {
     await waitNoAgent(ctx, target.member.id)
     const entered = Promise.withResolvers<undefined>()
     const cancellation = new Error('caller cancelled')
-    const delivery = vi.spyOn(hostDeliverer(ctx), deliverSubagentPrompt)
-      .mockImplementation(async (_parent, _id, _content, _source, signal) => {
+    const delivery = vi.spyOn(ctx.subagents, 'sendMessage')
+      .mockImplementation(async (_sender, _id, _content, { signal }) => {
         entered.resolve(undefined)
         return await new Promise<never>((_resolve, reject) => {
           signal.addEventListener('abort', () => {
@@ -1212,6 +1212,7 @@ describe('Team direct messages and waiting', () => {
     const fiber = await ctx.plugin(TeamService)
     const service = ctx.agentTeams
     const lead = await ctx.agentLoop.create(SessionId('wait-lead'), {})
+    await service.setEnabled(lead, true)
 
     await expect(service.waitForChange(lead, 9_999, SIGNAL))
       .rejects.toMatchObject({ code: 'TEAM_INVALID_TIMEOUT' })
@@ -1404,8 +1405,8 @@ describe('Team direct messages and waiting', () => {
     const entered = Promise.withResolvers<undefined>()
     const aborted = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
-    vi.spyOn(hostDeliverer(ctx), deliverSubagentPrompt)
-      .mockImplementation(async (_parent, _childId, _content, _source, signal) => {
+    vi.spyOn(ctx.subagents, 'sendMessage')
+      .mockImplementation(async (_sender, _childId, _content, { signal }) => {
         entered.resolve(undefined)
         return await new Promise<never>((_resolve, reject) => {
           signal.addEventListener('abort', () => {

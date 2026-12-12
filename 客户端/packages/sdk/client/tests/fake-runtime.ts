@@ -305,6 +305,7 @@ reader.on('line', (line) => {
       respond({ cwd })
       return
     }
+    case 'session/query':
     case 'session/prompt': {
       const sessionId = sessionIdOf(frame.params)
       const messageId = `fake-user-${seq}`
@@ -330,7 +331,7 @@ reader.on('line', (line) => {
       }
       if (env.FAKE_EXIT_DURING_PROMPT !== undefined) {
         const partial = env.FAKE_TEXT ?? 'partial before exit'
-        respond({ messageId })
+        respond({ ...frame.method === 'session/query' ? { kind: 'prompt' } : {}, messageId })
         event(sessionId, 'assistant/message', {
           turn: 0,
           step: 0,
@@ -354,7 +355,7 @@ reader.on('line', (line) => {
       runTurn(sessionId)
       notify('session.status', { sessionId, status: 'idle' })
       settledSessions.add(sessionId)
-      respond({ messageId })
+      respond({ ...frame.method === 'session/query' ? { kind: 'prompt' } : {}, messageId })
       return
     }
     case 'session/wait':

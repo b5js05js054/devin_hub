@@ -1,15 +1,16 @@
 /** DeepSeek Files API upload reuse, invalidation, and quota recovery. @module dsh-llm-deepseek/file-store */
 
+import { setTimeout as delay } from 'node:timers/promises'
+import { DEFAULT_FILES_API_TIMEOUT_MS, DEFAULT_FILE_UPLOAD_CONCURRENCY, DEFAULT_FILE_UPLOAD_MAX_RETRIES, DEFAULT_FILE_UPLOAD_RETRY_DELAY_MS, MAX_IMAGE_BYTES } from './defaults.ts'
 import type { RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { DeepSeekFilesClient, isFilesQuotaError } from './files-api.ts'
+import { DeepSeekFilesClient, DeepSeekFilesError, isFilesQuotaError } from './files-api.ts'
 import type { DeepSeekFileId } from './file-id.ts'
 import { messagesApiRoot } from './messages-api.ts'
 import { deepSeekFileScope, DeepSeekUploadIndex } from './upload-index.ts'
 import type { DeepSeekUploadRecord } from './upload-index.ts'
 
-/** Shared Files-store limit for each request image, including file-id references. */
-export const MAX_IMAGE_BYTES = 32 * 1024 * 1024
+export { MAX_IMAGE_BYTES } from './defaults.ts'
 const OWNED_FILE_PREFIX = 'dsh-'
 
 /** Resolved file-store policy from the plugin configuration. */
@@ -17,6 +18,30 @@ export interface DeepSeekFilePolicy {
   expiresAfterSeconds: number
   refreshMarginSeconds: number
   quotaCleanupBatch: number
+  /** Simultaneous resolutions per request; omission uses three. */
+  uploadConcurrency?: number
+  /** Per-image resolution budget including retry delays; omission uses one minute. */
+  uploadTimeoutMs?: number
+  /** Additional attempts shared by throttling and quota recovery; omission uses two. */
+  uploadMaxRetries?: number
+  /** Minimum delay after throttling; omission uses 500 ms. */
+  uploadRetryDelayMs?: number
+}
+
+/** Complete upload policy resolved at the Files operation entry. */
+export type ResolvedDeepSeekFilePolicy = Required<DeepSeekFilePolicy>
+
+/** Resolve defaults for callers predating upload controls.
+ * @param policy - validated expiry and optional upload controls.
+ * @returns complete operation-local policy.
+ */
+export function resolveFilePolicy(policy: DeepSeekFilePolicy): ResolvedDeepSeekFilePolicy {
+  return { ...policy,
+    uploadConcurrency: policy.uploadConcurrency ?? DEFAULT_FILE_UPLOAD_CONCURRENCY,
+    uploadTimeoutMs: policy.uploadTimeoutMs ?? DEFAULT_FILES_API_TIMEOUT_MS,
+    uploadMaxRetries: policy.uploadMaxRetries ?? DEFAULT_FILE_UPLOAD_MAX_RETRIES,
+    uploadRetryDelayMs: policy.uploadRetryDelayMs ?? DEFAULT_FILE_UPLOAD_RETRY_DELAY_MS,
+  }
 }
 
 /** Connection facts needed by file operations. */
@@ -123,6 +148,7 @@ export class DeepSeekFileStore {
   private readonly now: () => number
   private readonly fetchImpl: typeof fetch | undefined
   private readonly inflight = new Map<string, SharedUpload>()
+  private readonly quotaRecoveries = new Map<DeepSeekUploadRecord['scope'], Promise<number>>()
 
   /**
    * @param options - testable index, clock, and transport boundaries.
@@ -191,6 +217,9 @@ export class DeepSeekFileStore {
     policy: DeepSeekFilePolicy,
     signal: AbortSignal,
   ): Promise<DeepSeekFileReference> {
+    const resolved = resolveFilePolicy(policy)
+    const retryUntil = this.now() + resolved.uploadTimeoutMs
+    signal.throwIfAborted()
     if (version.bytes > MAX_IMAGE_BYTES) {
       throw new LlmError('DeepSeek image exceeds the 32 MiB per-image limit.', 'INVALID_REQUEST')
     }
@@ -198,10 +227,12 @@ export class DeepSeekFileStore {
     const now = this.now()
     const marginMs = policy.refreshMarginSeconds * 1_000
     const cached = await this.index.get(scope, version.variantId, now, marginMs)
+    signal.throwIfAborted()
     if (cached !== undefined) return { record: cached, uploaded: false }
 
     const client = this.client(connection)
     const upload = async (): Promise<DeepSeekUploadRecord> => {
+      signal.throwIfAborted()
       const remote = await client.upload({
         data: version.data,
         mediaType: version.mediaType,
@@ -224,23 +255,57 @@ export class DeepSeekFileStore {
     }
 
     let candidate: DeepSeekUploadRecord
-    try {
-      candidate = await upload()
-    } catch (error: unknown) {
-      if (!isFilesQuotaError(error)) throw error
-      const deleted = await this.reclaimOldestOwned(connection, policy.quotaCleanupBatch, signal)
-      if (deleted === 0) throw error
-      candidate = await upload()
+    let reclaimed = false
+    for (let attempt = 0; ; attempt++) {
+      try {
+        candidate = await upload()
+        break
+      } catch (error: unknown) {
+        signal.throwIfAborted()
+        if (attempt >= resolved.uploadMaxRetries) throw error
+        if (isFilesQuotaError(error)) {
+          if (reclaimed || !await this.reserveQuotaSlot(scope, connection, policy.quotaCleanupBatch, signal)) throw error
+          reclaimed = true
+        } else {
+          if (!(error instanceof DeepSeekFilesError) || error.code !== 'RATE_LIMIT') throw error
+          const wait = Math.max(error.failure.providerRetryAfterMs ?? 0, resolved.uploadRetryDelayMs)
+          if (wait >= retryUntil - this.now()) throw error
+          await delay(wait, undefined, { signal })
+        }
+      }
     }
+    signal.throwIfAborted()
     const committed = await this.index.commit(candidate, this.now(), marginMs)
     if (!committed.accepted) {
       try {
         await client.delete(candidate.fileId, signal)
-      } catch {
+      } catch (_duplicateDeleteFailed) {
         // The winning mapping is durable. A failed duplicate cleanup affects quota only and is retried by recovery.
       }
     }
     return { record: committed.record, uploaded: committed.accepted }
+  }
+
+  /** Overlapping quota failures claim separate deleted slots from one cleanup. */
+  private async reserveQuotaSlot(scope: DeepSeekUploadRecord['scope'], connection: DeepSeekFileConnection, count: number, signal: AbortSignal): Promise<boolean> {
+    const previous = this.quotaRecoveries.get(scope)
+    const next = Promise.withResolvers<number>()
+    this.quotaRecoveries.set(scope, next.promise)
+    let available = 0
+    try {
+      available = previous === undefined ? 0 : await previous
+      signal.throwIfAborted()
+      if (available > 0) {
+        available--
+        return true
+      }
+      const deleted = await this.reclaimOldestOwned(connection, count, signal)
+      available = Math.max(0, deleted - 1)
+      return deleted > 0
+    } finally {
+      next.resolve(available)
+      if (this.quotaRecoveries.get(scope) === next.promise) this.quotaRecoveries.delete(scope)
+    }
   }
 
   /**

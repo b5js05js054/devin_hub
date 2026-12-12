@@ -30,7 +30,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
  */
 export function apply(ctx: Context, config: Config['office']): void {
   const id = '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/office'
-  const extensions = ['doc', 'docx', 'ppt', 'pptx']
+  const extensions = ['doc', 'docx', 'ppt', 'pptx', 'xlsx']
   ctx.effect(() => ctx.locale.register('sidebarOffice', { zh, en }))
   const t = ctx.locale.bind('sidebarOffice')
   const unavailable: ReadOfficeDocument = (_file, signal) => {
@@ -46,16 +46,24 @@ export function apply(ctx: Context, config: Config['office']): void {
   const store = createOfficeStore()
   ctx.effect(() => ctx.slots.inject('sidebar.right.tab.document.action', () => ctx.slots.register({
     name: 'sidebar.right.tab.document.action', key: id, locale: 'sidebarOffice', store,
+    children: { 'sidebar.right.tab.document.office.native.action': {
+      kind: 'single', scope: 'session', inject: { hooks: { tabInfo: documentTabInfoFactory } },
+    } },
   }, OfficeFontAction)))
   const retainTab = retainDocumentTabs(ctx)
   const documentT = ctx.locale.bind('sidebarDocumentPreview')
   const face = officeFace(
-    (file, signal) => read(file, signal),
+    (file, signal) => /\.xlsx$/i.test(file.path)
+      ? ctx.remote.workspaceFiles.readBytes(file.sessionId, file.path, {}, signal) : read(file, signal),
     failure => 'code' in failure ? failureLine(documentT, failure) : documentT('error.unavailable', { message: failure.message }),
   )
   ctx.effect(() => ctx.slots.inject('sidebar.right.tab.document', () => ctx.slots.register({
     name: 'sidebar.right.tab.document', key: id, locale: 'sidebarOffice', store,
-    children: { 'sidebar.right.tab.document.office.pdf': {
+    children: { 'sidebar.right.tab.document.office.native': {
+      kind: 'single', scope: 'session', inject: { hooks: { tabInfo: documentTabInfoFactory } },
+    }, 'sidebar.right.tab.document.office.spreadsheet': {
+      kind: 'keyed', scope: 'session', inject: { hooks: { tabInfo: documentTabInfoFactory } },
+    }, 'sidebar.right.tab.document.office.pdf': {
       kind: 'keyed', scope: 'session', inject: { hooks: { tabInfo: documentTabInfoFactory } },
     } },
     inject: (sessionId, actions): OfficeBodyInjected => ({

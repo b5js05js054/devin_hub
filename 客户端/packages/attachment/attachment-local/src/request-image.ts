@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Sharp } from 'sharp'
-import { AttachmentError, ImageVariantId } from '@deepseek-ai/dsh-attachment'
+import { AttachmentError, ImageVariantId, longEdgeDimensions, requestImageDimensions } from '@deepseek-ai/dsh-attachment'
 import type {
   ImageMediaType,
   ImageAttachmentRef,
@@ -23,7 +23,24 @@ import { detectImage, encodedAlphaIsCompatible, probeImage } from './image.ts'
 import { requireSharp } from './sharp.ts'
 
 /** Transform version included in every cache and upload-index identity. */
-export const REQUEST_IMAGE_TRANSFORM_VERSION = 'request-image-v6'
+export const REQUEST_IMAGE_TRANSFORM_VERSION = 'request-image-v7'
+
+/** Deterministic controls for reducing request images above their hard byte limit. */
+export interface RequestImageResizePolicy {
+  /** Minimum long-edge divisor after an oversized encoding; finite and greater than one. */
+  minShrinkFactor: number
+  /** Fraction of the hard byte limit used for the next size estimate; in (0, 1]. */
+  byteHeadroom: number
+}
+
+const LEGACY_RESIZE_POLICY: Readonly<RequestImageResizePolicy> = { minShrinkFactor: 1.1, byteHeadroom: 0.95 }
+
+interface ResolvedRequestTarget {
+  width: number
+  height: number
+  maxImageBytes: number
+  imageTargetBytes: number
+}
 
 interface EncodedRequestImage {
   data: Uint8Array
@@ -47,19 +64,35 @@ function checkedInteger(value: number, name: string): number {
   return value
 }
 
-function validateTarget(target: ImageRequestTarget): void {
+function resolveTarget(target: ImageRequestTarget): ResolvedRequestTarget {
   checkedInteger(target.width, 'Image request width')
   checkedInteger(target.height, 'Image request height')
-  checkedInteger(target.maxBytes, 'Image request maxBytes')
+  if (target.maxBytes !== undefined) checkedInteger(target.maxBytes, 'Image request maxBytes')
+  if (target.maxImageBytes !== undefined) checkedInteger(target.maxImageBytes, 'Image request maxImageBytes')
+  if (target.maxWidth !== undefined) checkedInteger(target.maxWidth, 'Image request maxWidth')
+  if (target.maxHeight !== undefined) checkedInteger(target.maxHeight, 'Image request maxHeight')
+  const imageTargetBytes = target.imageTargetBytes ?? target.maxBytes ?? target.maxImageBytes
+  if (imageTargetBytes === undefined) {
+    throw new AttachmentError('Image request requires a soft byte target or maxImageBytes.', 'INVALID_ATTACHMENT_REF')
+  }
+  checkedInteger(imageTargetBytes, 'Image request imageTargetBytes')
+  const maxImageBytes = target.maxImageBytes ?? Infinity
+  if (imageTargetBytes > maxImageBytes) {
+    throw new AttachmentError('Image request imageTargetBytes must not exceed maxImageBytes.', 'INVALID_ATTACHMENT_REF')
+  }
+  return { width: Math.min(target.width, target.maxWidth ?? Infinity),
+    height: Math.min(target.height, target.maxHeight ?? Infinity), maxImageBytes, imageTargetBytes }
 }
 
-function descriptor(attachment: ImageAttachmentRef, target: ImageRequestTarget): string {
+function descriptor(attachment: ImageAttachmentRef, target: ResolvedRequestTarget, policy: RequestImageResizePolicy): string {
   return JSON.stringify({
     transformVersion: REQUEST_IMAGE_TRANSFORM_VERSION,
     attachmentId: attachment.attachmentId,
     targetWidth: target.width,
     targetHeight: target.height,
-    encodedByteBudget: target.maxBytes,
+    maxImageBytes: target.maxImageBytes,
+    imageTargetBytes: target.imageTargetBytes,
+    resize: policy,
     encoding: {
       webpQualities: IMAGE_ENCODING_QUALITIES,
       webpEffort: WEBP_ENCODING_EFFORT,
@@ -73,18 +106,20 @@ function descriptor(attachment: ImageAttachmentRef, target: ImageRequestTarget):
 /**
  * Complete deterministic identity for one attachment and route-chosen request target.
  * @param attachment - provider-independent durable normalized attachment reference.
- * @param target - route-chosen dimensions and byte target.
+ * @param target - route-chosen dimensions and hard/soft byte policies.
+ * @param policy - size-reduction controls; omission uses the compatible helper defaults.
  * @returns branded digest over every request transform input.
  */
 export function requestImageVariantId(
   attachment: ImageAttachmentRef,
   target: ImageRequestTarget,
+  policy: RequestImageResizePolicy = LEGACY_RESIZE_POLICY,
 ): ReturnType<typeof ImageVariantId> {
-  return ImageVariantId(`sha256:${digest(descriptor(attachment, target))}`)
+  return ImageVariantId(`sha256:${digest(descriptor(attachment, resolveTarget(target), policy))}`)
 }
 
 /** Resize by the source long edge only, so the encoder derives the short edge as the route predicts. */
-function pipeline(attachment: StoredImageAttachment, target: ImageRequestTarget): Sharp {
+function pipeline(attachment: StoredImageAttachment, target: Pick<ImageRequestTarget, 'width' | 'height'>): Sharp {
   const byWidth = attachment.ref.width >= attachment.ref.height
   return sourcePipeline(attachment)
     .resize({ ...byWidth ? { width: target.width } : { height: target.height }, withoutEnlargement: true })
@@ -97,12 +132,14 @@ function sourcePipeline(attachment: StoredImageAttachment): Sharp {
 
 async function createRequestImage(
   attachment: StoredImageAttachment,
-  target: ImageRequestTarget,
+  target: ResolvedRequestTarget,
   hasAlpha: boolean,
+  policy: RequestImageResizePolicy,
+  signal?: AbortSignal,
 ): Promise<EncodedRequestImage> {
   if (target.width >= attachment.ref.width
     && target.height >= attachment.ref.height
-    && attachment.data.byteLength <= target.maxBytes) {
+    && attachment.data.byteLength <= target.imageTargetBytes) {
     return {
       data: attachment.data,
       mediaType: attachment.ref.mediaType,
@@ -110,11 +147,30 @@ async function createRequestImage(
       height: attachment.ref.height,
     }
   }
-  const encodedVersion = await encodeFirstWithinLimit(
-    encodingLadder(pipeline(attachment, target), hasAlpha),
-    target.maxBytes,
-  )
-  return isExhaustedEncoding(encodedVersion) ? encodedVersion.smallest : encodedVersion
+  const source = attachment.ref
+  let dimensions = longEdgeDimensions(source.width, source.height, source.width >= source.height ? target.width : target.height)
+  if (dimensions.width > target.width || dimensions.height > target.height) {
+    dimensions = requestImageDimensions(source.width, source.height, Infinity, target.width, target.height)
+  }
+  for (;;) {
+    signal?.throwIfAborted()
+    const encoded = await encodeFirstWithinLimit(
+      encodingLadder(pipeline(attachment, dimensions), hasAlpha), target.imageTargetBytes,
+    )
+    signal?.throwIfAborted()
+    const candidate = isExhaustedEncoding(encoded) ? encoded.smallest : encoded
+    if (candidate.data.byteLength <= target.maxImageBytes) return candidate
+    const longEdge = Math.max(candidate.width, candidate.height)
+    if (longEdge === 1) {
+      throw new AttachmentError(
+        `Image still exceeds the ${target.maxImageBytes}-byte request limit at 1x1 pixels. Increase the image byte limit.`,
+        'IMAGE_REQUEST_TOO_LARGE',
+      )
+    }
+    const divisor = Math.max(policy.minShrinkFactor, Math.sqrt(candidate.data.byteLength / (policy.byteHeadroom * target.maxImageBytes)))
+    const nextEdge = Math.max(1, Math.min(longEdge - 1, Math.floor(longEdge / divisor)))
+    dimensions = longEdgeDimensions(attachment.ref.width, attachment.ref.height, nextEdge)
+  }
 }
 
 function cachePath(root: string, hash: string): string {
@@ -123,12 +179,13 @@ function cachePath(root: string, hash: string): string {
 
 async function readCached(
   path: string,
-  target: ImageRequestTarget,
+  target: ResolvedRequestTarget,
   expectedAlpha: boolean,
   signal?: AbortSignal,
 ): Promise<VerifiedRequestImage | undefined> {
   try {
     const data = new Uint8Array(await readFile(path, { signal }))
+    if (data.byteLength > target.maxImageBytes) return undefined
     const detected = await probeImage(data)
     if (detected.depth !== 'uchar' || detected.space !== 'srgb'
       || detected.width > target.width || detected.height > target.height
@@ -172,24 +229,27 @@ async function writeCached(path: string, data: Uint8Array): Promise<void> {
  * Generate or reuse one request image below the local attachment cache root.
  * @param root - absolute attachment cache root; variants use its `request-images` child.
  * @param attachment - verified normalized attachment bytes and reference.
- * @param target - exact route-chosen dimensions and byte target; a target above the source keeps the source size.
+ * @param target - route dimensions, optional axis caps, and hard/soft byte policies; sources are never enlarged.
  * @param signal - optional cancellation for cache I/O and image transformation.
- * @returns verified request bytes and deterministic variant identity.
+ * @param policy - size-reduction controls; omission uses the compatible helper defaults.
+ * @returns verified request bytes and deterministic variant identity; canonical attachment bytes are never overwritten.
+ * @throws an AttachmentError when the target is invalid or a hard byte limit cannot fit a 1×1 encoding.
  */
 export async function readRequestImageFile(
   root: string,
   attachment: StoredImageAttachment,
   target: ImageRequestTarget,
   signal?: AbortSignal,
+  policy: RequestImageResizePolicy = LEGACY_RESIZE_POLICY,
 ): Promise<RequestImageAttachment> {
   signal?.throwIfAborted()
-  validateTarget(target)
+  const resolved = resolveTarget(target)
   const source = await probeImage(attachment.data)
-  const variantId = requestImageVariantId(attachment.ref, target)
+  const variantId = requestImageVariantId(attachment.ref, target, policy)
   const hash = String(variantId).slice('sha256:'.length)
   const path = cachePath(root, hash)
-  const cached = await readCached(path, target, source.hasAlpha, signal)
-  const created = cached ?? await createRequestImage(attachment, target, source.hasAlpha)
+  const cached = await readCached(path, resolved, source.hasAlpha, signal)
+  const created = cached ?? await createRequestImage(attachment, resolved, source.hasAlpha, policy, signal)
   const version = cached ?? (created.data === attachment.data
     ? { ...created, hasAlpha: source.hasAlpha }
     : await verifyRequestImage(created, source.hasAlpha))

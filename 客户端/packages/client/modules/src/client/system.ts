@@ -5,6 +5,8 @@
  * state tables and the load/materialize machinery.
  */
 import { stripClientSuffix } from './manifest.ts'
+import { MainScriptRealm } from './main-realm.ts'
+import { PackageRealms } from './isolated-realms.ts'
 import { ClientEntries } from './entries.ts'
 import { removeOwnedStyles } from './entry-lifecycle.ts'
 import type {
@@ -111,6 +113,10 @@ export class ClientModuleSystem implements ClientModuleLoader {
   private readonly materializing = new Set<string>()
   private readonly graphRows = new Map<string, BootModuleRow>()
   private readonly loadBundle: (url: string) => Promise<void>
+  private readonly realms: PackageRealms
+  private readonly mainRealm: MainScriptRealm
+  readonly installRealmRegistry: PackageRealms['installRealmRegistry']
+  private disposal: Promise<void> | undefined
   /** Last import or prefetch failure per graph row, cleared by a later success or invalidation. */
   private readonly importErrors = new Map<string, Error>()
   /** Batch URLs whose transport or execution already failed; rows still missing from them go straight to their one-resource URL. */
@@ -131,9 +137,18 @@ export class ClientModuleSystem implements ClientModuleLoader {
         this.invalidate(id, rev)
       },
       prune: (roots) => { this.prune(roots) },
+      dispose: () => this.dispose(),
     })
     this.seed = new Map(Object.entries(options.staticModules))
-    this.loadBundle = options.loadBundle ?? defaultLoadBundle
+    this.mainRealm = new MainScriptRealm(options.loadBundle ?? defaultLoadBundle)
+    this.realms = new PackageRealms(this.mainRealm, { __ModuleLoader__: options.registrationTarget })
+    this.installRealmRegistry = this.realms.installRealmRegistry
+    this.loadBundle = (url) => {
+      const row = [...this.graphRows.values()].find(row => row.url === url || row.initialUrl === url
+        || url.includes(`/${row.id}/client.`) || url.startsWith(`plugins/??${row.id}/client.js&rev=`)
+        || url.startsWith(`/plugins/??${row.id}/client.js&rev=`))
+      return row === undefined ? this.mainRealm.execute({ url }) : this.realms.execute(row, url)
+    }
 
     for (const row of options.manifest.modules) {
       this.graphRows.set(row.id, row)
@@ -163,6 +178,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
   /** Register one bundle factory, rejecting a script that executes twice without invalidation. */
   private register(registration: ClientBundleRegistration): void {
     const ownerId = stripClientSuffix(registration.id)
+    this.realms.registered(ownerId)
     if (registration.chunk !== undefined && !CLIENT_CHUNK.test(registration.chunk)) {
       throw new Error(`client-modules: invalid package-local chunk ${JSON.stringify(registration.chunk)}`)
     }
@@ -461,9 +477,16 @@ export class ClientModuleSystem implements ClientModuleLoader {
     for (const id of this.graphRows.keys()) {
       if (retained.has(id)) continue
       this.graphRows.delete(id)
+      this.realms.evict(id)
       this.invalidate(id)
       removeOwnedStyles(id)
     }
+  }
+
+  /** Stop script admission and await environment-owned operations; repeated calls share completion. */
+  dispose(): Promise<void> {
+    this.disposal ??= Promise.all([this.realms.dispose(), this.mainRealm.dispose()]).then(() => {})
+    return this.disposal
   }
 
   invalidate(id: string, rev?: string): void {

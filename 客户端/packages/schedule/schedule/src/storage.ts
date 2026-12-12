@@ -1,6 +1,7 @@
 /** Durable Host-wide Schedule tasks, independently of Session activation. */
 import { z } from 'zod'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { decodeScheduleRecord } from './domain.ts'
@@ -23,6 +24,7 @@ const deliveryReceiptSchema = z.object({
   scheduledAt: instantSchema,
   deliveredAt: instantSchema,
   messageId: z.string().min(1).refine(value => value.trim() === value).transform(MessageId),
+  targetSessionId: z.string().min(1).transform(SessionId).optional(),
 }).strict()
 
 const deliveryHistorySchema = z.object({
@@ -33,11 +35,21 @@ const deliveryHistorySchema = z.object({
   message: 'Delivery history message identities must be unique within a task',
 })
 
+/** Explicit delivery target; old rows omit it and retain their Session binding. */
+export const targetSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('session'), sessionId: z.string().trim().min(1).transform(SessionId) }).strict(),
+  z.object({ kind: z.literal('new_once'), workspaceId: z.string().trim().min(1).transform(WorkspaceId) }).strict(),
+  z.object({ kind: z.literal('new'), workspaceId: z.string().trim().min(1).transform(WorkspaceId) }).strict(),
+])
+
 /** Stored task binds one schedule to its original Session; absent status decodes as active. */
 export const scheduleTaskSchema = z.object({
   sessionId: z.string().min(1).transform(SessionId),
   record: recordSchema,
   status: z.enum(['active', 'inactive']).default('active'),
+  target: targetSchema.optional(),
+  pendingTargetSessionId: z.string().min(1).transform(SessionId).optional(),
+  revision: z.number().int().nonnegative().optional(),
   lastDelivery: deliveryReceiptSchema.optional(),
   deliveryHistory: deliveryHistorySchema.optional(),
 }).strict().refine((task) => {

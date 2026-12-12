@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session messaging",
+    "description": "Send messages to ordinary sessions with acceptance receipts."
+  }
+}

@@ -4,6 +4,7 @@ import type { ProcessGroupData } from '../src/client/contract/process-groups.ts'
 import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { GlobalStandardProps, PropsRenderFactories, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import type { MarkdownDelegateFenceInfo } from '@deepseek-ai/dsh-client-ui-primitives'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useEffect, useMemo } from 'react'
@@ -37,6 +38,7 @@ import { createChatStore } from '../src/client/stores.ts'
 import { derivePresentationPolicy, type CollapseTiming } from '../src/client/presentation-policy.ts'
 import { CHAT_FLOW_INJECT, CHAT_NODE_INJECT } from '../src/client/apply.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
+import { DiffFenceLayer, MathFenceLayer } from '../src/client/fence/FenceLayers.tsx'
 import { ChatFlow } from '../src/client/chat/ChatFlow.tsx'
 import { en, zh } from '../src/client/locale.ts'
 import { AssistantNodeView } from '../src/client/chat/AssistantNodeView.tsx'
@@ -259,9 +261,7 @@ function bindKeyedSnapshotSelector<Value>(
 }
 
 declare const nodeDispatch: PropsRenderSlots<'conversation.chat.node'>['renderSlot']
-declare const flowDispatch: ChatViewSlotProps['renderSlot']
 type NodeRenderer = typeof nodeDispatch<'conversation.chat.node'>
-type FlowRenderer = typeof flowDispatch<'conversation.chat.flow'>
 type ImageRenderer = (owner: MessageImagesOwnerProps) => React.ReactNode
 type HarnessStandardProps = ChatViewSlotProps & PropsRenderFactories
 
@@ -450,12 +450,24 @@ function makeHarness(
     if (name !== 'conversation.chat.user.content') throw new Error(`Unexpected Chat Factory: ${name}`)
     return renderUserContent(owner as UserContentInput, renderImages, props.t)
   }
-  const renderSlot: FlowRenderer = (key, owner, opts) => {
+  let asideRenderer: (() => React.ReactNode) | undefined
+  let fenceRenderer: ((owner: MarkdownDelegateFenceInfo) => React.ReactNode) | undefined
+  const renderSlot = (key: string, owner: object, opts?: { hookContext?: unknown; children?: React.ReactNode }) => {
+    if (key === 'conversation.chat.aside') return asideRenderer?.() ?? null
+    if (key === 'conversation.chat.markdown.fence') {
+      const fence = owner as MarkdownDelegateFenceInfo
+      if (fenceRenderer !== undefined) return fenceRenderer(fence)
+      const layerProps = { ...props, ...fence, children: opts?.children }
+      if (fence.lang === 'math') return <MathFenceLayer {...layerProps} />
+      if (fence.lang === 'diff' || fence.lang === 'patch') return <DiffFenceLayer {...layerProps} />
+      return opts?.children ?? null
+    }
     if (key !== 'conversation.chat.flow') throw new Error(`Undeclared ChatView child: ${key}`)
     if ('renderSlot' in owner || 'useStore' in owner || 'actions' in owner) {
       throw new Error('Flow owner data must not replace its rendering or store authority')
     }
-    return <HarnessChatFlow standard={props} owner={owner} hookContext={opts.hookContext} renderSlot={renderFlowSlot} />
+    return <HarnessChatFlow standard={props} owner={owner as ChatFlowOwnerProps}
+      hookContext={opts?.hookContext as ChatFlowHookContext} renderSlot={renderFlowSlot} />
   }
   // SessionProvider seat arrives with the session-scope child declaration;
   // ChatView never invokes it (pass-through stub).
@@ -480,6 +492,9 @@ function makeHarness(
     ),
     useWorkspaces: emptyWorkspaces(),
     ...allowAllAccess,
+    useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+    useMediaQuery: () => false,
+    useMobile: () => false,
     useProjection: (key: string) => {
       const inbox = useTestSession(snapshot => snapshot.testInbox)
       return key === 'inbox' ? inbox : outlineValue
@@ -488,6 +503,7 @@ function makeHarness(
     inputActions: {
       captureInsertion: () => ({ start: 0, end: 0, draftRev: 0 }),
       insertText: () => false,
+      insertQuote: () => false,
       setDraft: () => {},
       persistDraft: () => {},
       addAttachments: () => true,
@@ -538,6 +554,7 @@ function makeHarness(
     set, setSession: session.set, setChat: chatSource.set, ChatView, props,
     openFile, openUserFile, loadOlder, loadThrough, openView,
     setOutline: (value: unknown) => { outlineValue = value },
+    setInheritedFolded: (value: boolean) => { conversation.set({ ...conversation.getSnapshot(), inheritedHistoryFolded: value }) },
     chatScroll, forkAt, toolOwners,
     setPerformanceUsage: (mode: 'compact' | 'detailed') => { performanceUsage.set(mode) },
     setGrouped: (value: ConversationGroupedView<ProcessGroupData> | undefined) => {
@@ -546,6 +563,8 @@ function makeHarness(
     },
     setTranscriptView: (mode: TranscriptViewMode) => { transcriptView.set(mode) },
     setCollapseTiming: (timing: CollapseTiming) => { collapseTiming.set(timing) },
+    setAsideRenderer: (renderer: NonNullable<typeof asideRenderer>) => { asideRenderer = renderer },
+    setFenceRenderer: (renderer: NonNullable<typeof fenceRenderer>) => { fenceRenderer = renderer },
     setNodeRenderer: (renderer: NodeRenderer) => { nodeSlotOverride = renderer },
     setImageRenderer: (renderer: ImageRenderer) => { imageSlotOverride = renderer },
   }
@@ -735,6 +754,57 @@ describe('Chat node rendering', () => {
 })
 
 describe('ChatView', () => {
+  it('keeps reply-only Turns visible without an empty process disclosure in every work-details mode', () => {
+    const h = makeHarness({
+      nodes: [user(1, 'question'), assistant(2, 'Progress reply', 1, 1), assistant(4, 'Final reply', 1, 2)],
+      turnEnds: new Map([[1, 5]]), turnTimings: new Map([[1, { startTime: 0, endTime: 5_000 }]]),
+    })
+    const view = render(<h.ChatView {...h.props} />)
+    for (const mode of ['compact', 'standard', 'detailed', 'verbose'] as const) {
+      act(() => { h.setTranscriptView(mode) })
+      expect(view.getByText('Progress reply').closest('[hidden]')).toBeNull()
+      expect(view.getByText('Final reply').closest('[hidden]')).toBeNull()
+      expect(turnProcessControl(view.container)?.disabled).toBe(true)
+    }
+  })
+
+  it('routes language fences through the session slot with normalized language, meta, and source', () => {
+    const h = makeHarness({ nodes: [assistant(1, 'Before\n\n```CUSTOM title=example\nauthored source\n```\n\nAfter')] })
+    h.setFenceRenderer(fence => (
+      <figure aria-label={fence.lang}><figcaption>{fence.meta}</figcaption>
+        <pre>{fence.code}</pre><output>{String(fence.streaming)}</output></figure>
+    ))
+    const view = render(<h.ChatView {...h.props} />)
+    const fence = view.getByRole('figure', { name: 'custom' })
+    expect(fence.querySelector('figcaption')?.textContent).toBe('title=example')
+    expect(fence.querySelector('pre')?.textContent).toBe('authored source')
+    expect(fence.querySelector('output')?.textContent).toBe('false')
+    expect(view.getByText('Before')).toBeTruthy()
+    expect(view.getByText('After')).toBeTruthy()
+  })
+
+  it('keeps streaming math source until the Assistant document settles', () => {
+    const markdown = '```math\nx^2\n```'
+    const h = makeHarness({ partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: markdown }] } })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.container.querySelector('pre code')?.textContent).toBe('x^2')
+    expect(view.container.querySelector('.katex-display')).toBeNull()
+    act(() => { h.setChat({ partial: null, nodes: [assistant(1, markdown)] }) })
+    expect(view.container.querySelector('.katex-display annotation')?.textContent).toBe('x^2\n')
+    expect(view.container.querySelector('pre code')).toBeNull()
+  })
+
+  it('renders session aside content outside the transcript scroll body', () => {
+    const h = makeHarness({ nodes: [assistant(1, 'Transcript reply')] })
+    h.setAsideRenderer(() => <aside aria-label="Session fixture">Session details</aside>)
+    const view = render(<h.ChatView {...h.props} />)
+    const aside = view.getByRole('complementary', { name: 'Session fixture' })
+    expect(aside.closest('[data-chat-aside]')).not.toBeNull()
+    expect(aside.closest('[data-chat-frame]')).not.toBeNull()
+    expect(aside.closest('[data-chat-flow]')).toBeNull()
+    expect(view.getByText('Transcript reply')).toBeTruthy()
+  })
+
   it('renders only referenced Nodes without deleting unreferenced Node data', () => {
     const snapshot = chatSnapshotFixture({ nodes: [user(1, 'included'), user(2, 'omitted')] })
     const h = makeHarness({}, {}, snapshot)
@@ -1300,6 +1370,24 @@ describe('ChatView', () => {
     expect(within(view.getByRole('navigation')).getAllByRole('button').map(mark => mark.getAttribute('aria-label'))).toEqual([
       '跳转到第 1 轮', '跳转到第 2 轮', '跳转到第 3 轮',
     ])
+  })
+
+  it('keeps inherited history paging and unloaded outline turns out of a folded Conversation', async () => {
+    const h = makeHarness({ nodes: [
+      userInTurn(8, 'child prompt', 3), assistant(9, 'child response', 3),
+      userInTurn(12, 'next child prompt', 4), assistant(13, 'next child response', 4),
+    ] }, { hasMore: true })
+    h.setOutline([{ turn: 1, seq: 0, prompt: 'inherited prompt', response: 'inherited answer' }])
+    h.setInheritedFolded(true)
+    const view = render(<h.ChatView {...h.props} />)
+    await view.findByRole('button', { name: '跳转到第 3 轮' })
+    expect(view.queryByRole('button', { name: '加载更早' })).toBeNull()
+    expect(view.queryByRole('button', { name: '加载并跳转到第 1 轮' })).toBeNull()
+    expect(h.loadOlder).not.toHaveBeenCalled()
+    expect(h.loadThrough).not.toHaveBeenCalled()
+    act(() => { h.setInheritedFolded(false) })
+    expect(view.getByRole('button', { name: '加载更早' })).toBeTruthy()
+    expect(view.getByRole('button', { name: '加载并跳转到第 1 轮' })).toBeTruthy()
   })
 
   it('extends the rail with unloaded outline turns, pages on click, and falls back when nothing lands', async () => {
@@ -2438,34 +2526,37 @@ describe('ChatView', () => {
     expect(toggle.getAttribute('data-turn-process-messages')).toBe('1')
     expect(toggle.getAttribute('data-turn-process-subagents')).toBe('1')
     const members = [...view.container.querySelectorAll<HTMLElement>('[data-turn-process-member]')]
-    expect(members).toHaveLength(3)
-    expect(members.map(member => member.getAttribute('hidden')))
-      .toEqual(['until-found', 'until-found', 'until-found'])
-    expect(members[0]?.textContent).toContain('inspect the repository')
-    expect(members[1]?.textContent).toContain('bash:a')
-    expect(members[2]?.textContent).toContain('subagent:b')
+    expect(members).toHaveLength(2)
+    expect(members.map(member => member.getAttribute('hidden'))).toEqual(['until-found', 'until-found'])
+    const reasoning = view.getByText('inspect the repository').closest('[data-turn-process-inline]')!
+    expect(reasoning.getAttribute('hidden')).toBe('until-found')
+    expect(members[0]?.textContent).toContain('bash:a')
+    expect(members[1]?.textContent).toContain('subagent:b')
     expect(view.getByText('final answer')).toBeTruthy()
+    expect(view.getByText('earlier reply').closest('[hidden]')).toBeNull()
 
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(members.map(member => member.getAttribute('hidden'))).toEqual([null, null, null])
+    expect(members.map(member => member.getAttribute('hidden'))).toEqual([null, null])
+    expect(reasoning.getAttribute('hidden')).toBeNull()
 
     fireEvent.click(toggle)
-    expect(members.map(member => member.getAttribute('hidden')))
-      .toEqual(['until-found', 'until-found', 'until-found'])
+    expect(members.map(member => member.getAttribute('hidden'))).toEqual(['until-found', 'until-found'])
+    expect(reasoning.getAttribute('hidden')).toBe('until-found')
     fireEvent(members[1]!, new Event('beforematch'))
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(members.map(member => member.getAttribute('hidden'))).toEqual([null, null, null])
+    expect(members.map(member => member.getAttribute('hidden'))).toEqual([null, null])
+    expect(reasoning.getAttribute('hidden')).toBeNull()
 
     act(() => { h.set({ nodes: [user(1, 'question'), first] }) })
     expect(view.getByRole('button', { name: '已完成，用时 4秒' }).getAttribute('aria-expanded')).toBe('false')
-    expect(members[0]?.getAttribute('hidden')).toBeNull()
+    expect(view.getByText('earlier reply').closest('[hidden]')).toBeNull()
     act(() => { h.set({
       nodes: [user(1, 'question'), first, toolResult(3, 'a'), toolResult(4, 'b', 'subagent'), second],
     }) })
     const renewedToggle = view.getByRole('button', { name: '已完成，用时 4秒' })
     expect(renewedToggle.getAttribute('aria-expanded')).toBe('true')
-    expect(members[0]?.getAttribute('hidden')).toBeNull()
+    expect(view.getByText('earlier reply').closest('[hidden]')).toBeNull()
   })
 
   it('omits injected Context while folding and revealing the visible Turn process', () => {
@@ -2679,7 +2770,7 @@ describe('ChatView', () => {
   })
 
   it('keeps a live Turn expanded and folds it once at turn/end', withClock(3_000, () => {
-    const process = assistant(2, 'inspect', 1, 1)
+    const process = reasoningAssistant(2, 'inspect', 1, 1)
     const h = makeHarness({
       nodes: [user(1, 'question'), process],
       partial: { turn: 1, step: 2, blocks: [{ kind: 'text', text: 'streaming answer' }] },
@@ -2714,7 +2805,7 @@ describe('ChatView', () => {
   }))
 
   it('preserves whole-Turn folding and manual expansion across work-details modes', () => {
-    const process = assistant(2, 'inspect', 1, 1)
+    const process = reasoningAssistant(2, 'inspect', 1, 1)
     const h = makeHarness({
       nodes: [user(1, 'question'), process, assistant(4, 'final answer', 1, 2)],
       turnEnds: new Map([[1, 5]]),
@@ -2792,7 +2883,7 @@ describe('ChatView', () => {
   })
 
   it('folds a completed Turn even while the reader is away from the tail', () => {
-    const first = assistant(2, 'first answer', 1, 1)
+    const first = reasoningAssistant(2, 'first answer', 1, 1)
     const h = makeHarness({
       nodes: [user(1, 'question'), first], running: true,
       turnTimings: new Map([[1, { startTime: 0 }]]),
@@ -2883,7 +2974,7 @@ describe('ChatView', () => {
     const h = makeHarness({
       nodes: [
         user(1, 'question'),
-        assistant(3, 'working', 1, 1),
+        reasoningAssistant(3, 'working', 1, 1),
         assistant(4, 'final answer', 1, 2),
       ],
       turnEnds: new Map([[1, 5]]),
@@ -3036,7 +3127,7 @@ describe('ChatView', () => {
       h.set({
         nodes: [
           user(1, 'older question'),
-          assistant(2, 'older first answer', 1, 1),
+          reasoningAssistant(2, 'older first answer', 1, 1),
           assistant(4, 'older final answer', 1, 2),
           user(9, 'visible question'),
           assistant(10, 'visible answer', 2),
@@ -3062,7 +3153,7 @@ describe('ChatView', () => {
       nodes: [
         user(1, 'question'),
         context(2, 'runtime policy', 1),
-        assistant(3, 'working', 1, 1),
+        reasoningAssistant(3, 'working', 1, 1),
         assistant(4, 'final answer', 1, 2),
       ],
       turnEnds: new Map([[1, 5]]),
@@ -3128,7 +3219,7 @@ describe('ChatView', () => {
     Object.defineProperty(host, 'scrollTop', { value: 0, writable: true, configurable: true })
     document.body.appendChild(host)
     try {
-      const first = assistant(2, 'first answer', 1, 1)
+      const first = reasoningAssistant(2, 'first answer', 1, 1)
       const h = makeHarness({
         nodes: [user(1, 'question'), first, assistant(4, 'new answer', 1, 2)],
         turnEnds: new Map([[1, 5]]),
@@ -3450,10 +3541,17 @@ describe('ChatView', () => {
     expect(view.getByText('After the fences.')).toBeTruthy()
     expect(view.container.querySelector('.katex-display annotation')?.textContent).toContain('\\sqrt{4}')
     expect(view.container.querySelector('.katex-error')?.textContent).toContain('\\frac{')
-    const expected = ['const answer = 42', '-old diff line\n+new diff line', '-old patch line\n+new patch line']
     await waitFor(() => {
-      expect([...view.container.querySelectorAll('pre.shiki code')].map(code => code.textContent)).toEqual(expected)
+      expect([...view.container.querySelectorAll('pre.shiki code')].map(code => code.textContent)).toEqual(['const answer = 42'])
     })
+    const codeBlocks = [...view.container.querySelectorAll('pre code')]
+    expect(codeBlocks.map(code => code.textContent)).toEqual([
+      'const answer = 42', '-old diff line\n+new diff line', '-old patch line\n+new patch line',
+    ])
+    expect(codeBlocks.slice(1).map(code => [...code.querySelectorAll(':scope > .line')].map(row => row.textContent))).toEqual([
+      ['-old diff line', '+new diff line'],
+      ['-old patch line', '+new patch line'],
+    ])
   })
 
   it('streaming partial frames update the tail without replacing a sibling Tool row', () => {

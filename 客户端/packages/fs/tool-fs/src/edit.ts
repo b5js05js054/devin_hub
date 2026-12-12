@@ -13,7 +13,7 @@ import type { FsEditStep } from '@deepseek-ai/dsh-fs'
 import { computeHunkDiffs, diffsFromMeta } from './diff.ts'
 import { remediateFsError } from './error.ts'
 import { mutationResult } from './mutation-result.ts'
-import { sessionResolveOptions } from './session-cwd.ts'
+import { sessionFiles } from './session-cwd.ts'
 import type { FsSandboxController } from './sandbox.ts'
 
 /** One follow-up replacement of a batch, as the model supplies it. */
@@ -54,7 +54,13 @@ interface EditToolArgs {
  * @param args - the schema-validated raw tool arguments.
  * @returns the camelCased input with `replace_all` defaulted to false and the follow-up steps in order.
  */
-export function parseEditArgs(args: { file_path: string; old_string: string; new_string: string; replace_all?: boolean; more_edits?: MoreEdit[] }): EditInput {
+export function parseEditArgs(args: {
+  file_path: string
+  old_string: string
+  new_string: string
+  replace_all?: boolean
+  more_edits?: MoreEdit[]
+}): EditInput {
   if (args.file_path.trim().length === 0) throw new Error('file_path must be a non-empty string')
   const steps = [args, ...args.more_edits ?? []]
   steps.forEach((step, index) => {
@@ -67,7 +73,9 @@ export function parseEditArgs(args: { file_path: string; old_string: string; new
     oldString: args.old_string,
     newString: args.new_string,
     replaceAll: args.replace_all ?? false,
-    then: (args.more_edits ?? []).map(step => ({ oldString: step.old_string, newString: step.new_string, replaceAll: step.replace_all ?? false })),
+    then: (args.more_edits ?? []).map(step => ({
+      oldString: step.old_string, newString: step.new_string, replaceAll: step.replace_all ?? false,
+    })),
   }
 }
 
@@ -180,8 +188,10 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
       const input = parseEditArgs(args)
       // Resolve the per-call sandbox policy (approved mode > session override
       // > backend default, plus the session cwd root) BEFORE anything executes.
-      const sandboxPolicy = await sandbox.resolvePolicy('edit', args, exec)
-      const target = await ctx.fs.resolve(input.filePath, await sessionResolveOptions(ctx, exec))
+      const files = await sessionFiles(ctx, exec)
+      const { fs } = files
+      const sandboxPolicy = await sandbox.resolvePolicy('edit', args, exec, files)
+      const target = await fs.resolve(input.filePath, files.resolveOptions)
       // Single-slot decision: the policy plugin returns { version: vObserved } or
       // throws FS_NOT_OBSERVED; the bare default is undefined (unconditional edit).
       // No stat — the bare default never manufactures a version basis. The intent
@@ -191,9 +201,10 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
       let outcome
       try {
         const intent = await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
-        outcome = await ctx.fs.editText(
+        outcome = await fs.editText(
           target,
-          { oldString: input.oldString, newString: input.newString, replaceAll: input.replaceAll, ...input.then.length > 0 ? { then: input.then } : {} },
+          { oldString: input.oldString, newString: input.newString, replaceAll: input.replaceAll,
+            ...input.then.length > 0 ? { then: input.then } : {} },
           intent,
           exec.signal,
           sandboxPolicy,
@@ -204,7 +215,7 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
         // stable model-facing diagnostic; anything else passes through.
         throw remediateFsError(sandbox.mapError(error, sandboxPolicy), target.displayPath)
       }
-      return mutationResult(ctx, target, outcome, exec)
+      return mutationResult(ctx, fs, target, outcome, exec)
     },
     // Pure display: a diff card of the literal replacement (old_string → new_string), derived
     // from the call args. `oldText: old_string || null` matches claude-agent-acp's Edit arm;

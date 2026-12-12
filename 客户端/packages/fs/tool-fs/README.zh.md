@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-相对路径使用 Session 的当前工作目录。切换目录会影响后续读取和修改，但不会改变沙箱权限根目录。成功结果返回 `fs.processPath` 提供的规范化绝对路径，根调用结果元数据保留该操作发生时的路径，用于回放和导航。
+与现有文件系统和工作目录服务一起挂载 `dsh-execution-world`。每次调用通过 `executionWorlds` 解析捕获的文件系统与目录；没有显式选择时，相对路径仍使用 Session 当前工作目录。嵌套调用继承根执行的选择，provider 失败绝不回退到 Host 文件。每次读取、修改、观察与规范化 `fs.processPath` 结果均使用同一文件系统。切换目录不改变沙箱权限根目录；选中的受限 provider 接收捕获的常驻策略，升级权限仍受组合已公布的字段及已有审批流程限制。
 
 在 `ctx.fs` 后端之后挂载工具，并在需要先读后写/编辑行为时挂载策略插件。模型随后获得带行号的读取、原子的写入与编辑，以及——挂载附件存储时——图像读取；每个结果都有上限，失败携带稳定错误码与恢复指令。
 
@@ -36,6 +36,7 @@ kind: "package-reference"
 ```yaml
 - name: '@deepseek-ai/dsh-fs-local'
 - name: '@deepseek-ai/dsh-fs-observation-policy'
+- name: '@deepseek-ai/dsh-execution-world'
 - name: '@deepseek-ai/dsh-tool-fs'
 ```
 
@@ -70,7 +71,8 @@ kind: "package-reference"
 | `read` | `true` | 注册 `read`、其指导文本及 `notebook_read` |
 | `readImage` | `true` | 附件存储挂载时注册 `read_image` |
 | `write` | `true` | 注册 `write` 及其指导文本 |
-| `edit` | `true` | 注册 `edit` 及其指导文本，同时注册 `notebook_edit` |
+| `edit` | `true` | 启用选定的文本编辑器、其指导文本以及 `notebook_edit` |
+| `editTool` | `edit` | 只选一套文本编辑器：`edit` 或 `apply_patch` |
 | `readLimit` | `2000` | `read` 的默认及最大行数，或 `notebook_read` 的默认及最大单元格数 |
 | `readMaxLineLength` | `2000` | 每行文本，或笔记本每个源码与输出文本总量保留的字符数 |
 | `readMaxBytes` | `51200` | 所选文本行的字节上限，或笔记本规范值/渲染/元数据完整结果的上限 |
@@ -85,6 +87,16 @@ kind: "package-reference"
 `read`、`notebook_read` 与 `read_image` 的路径授权完全由 `ctx.fs` 负责；显式拒绝 `read` 也会拒绝 `notebook_read`。媒体类型声明和文件签名只决定 `read_image` 是否接受该后端返回的字节。
 
 挂载策略插件后，`write`、`edit` 与 `notebook_edit` 从 `fs/*` 意图槽位取得防护，因此未读目标或陈旧观察会以 `FS_NOT_OBSERVED` 或 `FS_STALE_VERSION` 及恢复指令失败。使用施加沙箱限制的后端（`fs-sandbox`）时，这三个工具还会公开 `sandbox_permissions` 与 `justification`；被拒绝的变更返回 `[sandbox: file access denied under <mode> mode]` 标记与同轮次升级提示，获批的重试可以在该次调用中加盖严格更宽的模式。理由字段提示模型使用用户当前提问的语言。
+
+### Codex 补丁编辑
+
+设置 `editTool: apply_patch`，以 `apply_patch` 代替字面量 `edit`；默认仍为 `edit`，不会为现有 Agent 自动同时暴露两套编辑器。`edit: false` 关闭两者，`notebook_edit` 仍跟随 `edit` 开关。显式拒绝 `edit` 或 `write` 的作用域也拒绝补丁执行。
+
+补丁用 `*** Begin Patch` / `*** End Patch` 包围，支持 `Add File`、`Update File`、`Delete File` 以及更新后的 `Move to`。语法与 LF 匹配由 [fs-patch](../fs-patch/README.zh.md) 定义。相对路径使用调用时的会话工作目录；现有文件仍须通过观测策略，内部预检读取不会授权修改。删除复用 `fs/edit-intent`，新增和移动目标使用 `fs/write-intent`；每个已提交效果之后才发布观测。
+
+全补丁先模拟检查语法、版本、缺失文件与 hunk 匹配；预检拒绝不修改任何文件。提交按操作顺序执行，首个失败后停止且不回滚。返回值逐项区分 `completed`、`failed`、`unknown` 与 `skipped`，保留错误码、补丁/hunk 行号及已知文件变化；`meta.stopped` 与停止摘要不会把部分写入说成整批成功。首项在无副作用时失败，仍返回结构化工具错误。结果未知时必须重新读取受影响文件再决定是否重试。
+
+本地提供方保留主导行尾样式与 UTF-8 BOM；移动先发布目标再删除源文件，源删除失败会明确报告目标已写入、源仍保留。删除或移动的源拼写为符号链接时拒绝，避免把已解析的链接目标当作用户要删除的链接。沙箱逐项在提供方执行器内强制检查，移动的两端在写入前均检查，不依赖工具 schema 隐藏。
 
 ### 失败与恢复
 
@@ -192,6 +204,9 @@ Read a file before editing it (the default fs-observation-policy requires it), u
 #### Token 影响
 
 该工具视图中的每个请求都支付固定 schema 成本。
+
+选择补丁编辑时，其指导替换字面量编辑段落，`input` schema 替换字面量编辑 schema。成功渲染 `Success. Updated the following files:` 及 A/M/D 路径；停止提交渲染 `Patch stopped after <completed> of <total> operations.`，随后列出完成、失败、未知与跳过的操作。规范值为原生和 PTC 调用方保留已知文件变化，而模型文本保持紧凑摘要。切换编辑器从首个变化的指导/schema token 开始改变请求前缀；已提交结果追加到保留历史。
+
 
 #### KV Cache 影响
 

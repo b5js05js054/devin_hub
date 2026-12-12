@@ -35,6 +35,10 @@ kind: "package-reference"
 
 通过 `ctx.fs`，你可以把任意路径解析为稳定的目标身份、完整读取或分片流式读取文本文件、按显式上限读取原始字节、列出一层目录、原子地创建或替换文件，并原子地应用字面量文本编辑。两个变更操作上的版本防护都是可选的：省略它即无条件创建或覆盖，提供它则在文件自上次观察以来发生变化时失败。读取、列出与变更操作的失败使用携带稳定错误码（如 `FS_NOT_FOUND`、`FS_STALE_VERSION`、`FS_AMBIGUOUS_EDIT`）的类型化 `FsError`，调用方依据错误码分支，绝不解析消息文本。
 
+`patchText` 原子应用解析后的 hunk，并通过 `FsPatchError` 报告未匹配 hunk 的位置和模式，不返回部分文本。`deleteFile` 带可选版本防护移除单个普通文件。`moveFile` 修改并发布目标后再移除源文件；`sourceDeleted: false` 保留已知的目标写入与源删除失败。不支持这些操作的提供方以 `FS_IO_ERROR` 明确拒绝，不回退到无防护的读写组合。
+
+`writeBytes(target, content, expected?, signal?, sandboxPolicy?)` 发布精确二进制字节，使用与 `writeText` 相同的可选写入意图和取消机制，只返回操作类型及结果版本。它在异步工作前捕获输入字节，不解码文本、不转换 BOM 或行尾；不支持的提供方以 `FS_IO_ERROR` 拒绝。
+
 `watch(target, changed, signal)` 报告单个文件或目录直接子项的失效通知。观察就绪后，它返回调用方必须等待完成的异步关闭函数。signal 取消初始化；不支持监听的提供方直接拒绝，不使用轮询。
 
 -----
@@ -112,7 +116,7 @@ kind: "package-reference"
 这些限制说明该约定何时不合适，或何时需要特别的运维注意。它们是当前包约束，不是通用文件系统对比或任务积压。
 
 - **变更操作约定只支持文本**：文本读取和两个变更操作都以 `FS_NOT_TEXT` 拒绝二进制/非 UTF-8 内容；`readBytes` 与 `readByteRange` 是原始字节原语，二进制安全的变更操作仍延期。
-- **没有删除、重命名或复制**：`listDir` 只列出一层，递归、glob、分页与搜索不在范围内（见[目录列出笔记](../../../.agents/notes/archived/architecture/2026-07-03-filesystem-directory-listing-seam.md)）。
+- **补丁和移除支持取决于提供方**：本地与沙箱提供方实现 patch/delete/move；其他提供方保留明确的不支持错误。不提供通用复制。`listDir` 只列出一层，递归、glob、分页与搜索不在范围内（见[目录列出笔记](../../../.agents/notes/archived/architecture/2026-07-03-filesystem-directory-listing-seam.md)）。
 - **没有 I/O deadline**：该 seam 不启动超时；取消只是每个原语上尽力而为的可选 `AbortSignal`（见[fs 能力族立场](../README.zh.md)）。
 - **先解析后操作使远程后端每次工具调用需要两次往返**：折叠或缓存解析由这种后端自行决定。
 

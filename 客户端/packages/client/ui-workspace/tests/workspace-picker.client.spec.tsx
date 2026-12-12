@@ -103,6 +103,9 @@ function mount(
       usePanelInfo={usePanelInfo} useResource={useResource}
       useWorkspaces={hook(workspaceState(nextItems))}
       {...allowAllAccess}
+      useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+      useMediaQuery={() => false}
+      useMobile={() => false}
       onPick={onPick}
       onClose={onClose}
       createWorkspace={createWorkspace}
@@ -226,6 +229,9 @@ describe('WorkspacePicker', () => {
         useSessionRetainInfo={() => undefined}
         usePanelInfo={usePanelInfo} useResource={useResource}
         {...allowAllAccess}
+        useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+        useMediaQuery={() => false}
+        useMobile={() => false}
         onPick={vi.fn()} onClose={vi.fn()} createWorkspace={vi.fn()}
         useDirectoryFlow={occupancySource().useDirectoryFlow} renderSlot={renderSlot} t={t}
       />,
@@ -245,6 +251,9 @@ describe('WorkspacePicker', () => {
         useSessionRetainInfo={() => undefined}
         usePanelInfo={usePanelInfo} useResource={useResource}
         {...allowAllAccess}
+        useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+        useMediaQuery={() => false}
+        useMobile={() => false}
         onPick={vi.fn()} onClose={vi.fn()} createWorkspace={vi.fn()}
         useDirectoryFlow={occupancySource().useDirectoryFlow} renderSlot={renderSlot} t={t}
       />,

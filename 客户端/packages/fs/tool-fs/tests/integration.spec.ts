@@ -5,7 +5,10 @@
  * messages.
  */
 
-import { mountAgentLoopTestDependencies, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import Worlds from '@deepseek-ai/dsh-execution-world'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -14,7 +17,8 @@ import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session/types'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
@@ -32,7 +36,27 @@ let dir: string
 let ctx: Context
 let fiber: Awaited<ReturnType<Context['plugin']>>
 // The consumer fixture supplies the configured temporary workspace.
-const session = { header: { get cwd() { return dir } } }
+let session: Session
+
+function integrationSession(cwd: string): Session {
+  const id = SessionId('file-integration')
+  return Session.create(id, undefined, { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd, isSeeded: false })
+}
+
+async function mountWorlds(): Promise<void> {
+  await ctx.plugin(SessionProjections)
+  await ctx.plugin(WorkingDirectory, { defaultDirectory: dir })
+  await ctx.plugin(Worlds)
+}
+
+/** Count only the file under test, not the directory owner's independent validation. */
+function fileStatSpy(path: string) {
+  const stat = ctx.fs.stat.bind(ctx.fs)
+  const calls = vi.fn(stat)
+  const spy = vi.spyOn(ctx.fs, 'stat').mockImplementation((target, ...args) =>
+    target.displayPath === path ? calls(target, ...args) : stat(target, ...args))
+  return Object.assign(calls, { mockRestore: () => spy.mockRestore() })
+}
 
 let callCounter = 0
 function call(name: string, args: unknown) {
@@ -41,7 +65,7 @@ function call(name: string, args: unknown) {
     callId: ToolCallId(`call-${++callCounter}`),
     name,
     arguments: args,
-    agent: { session } as never,
+    agent: { ctx, session } as never,
   })
 }
 
@@ -65,10 +89,11 @@ describe('default deployment (with dsh-fs-observation-policy)', () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'dsh-tool-fs-'))
     ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
+    session = integrationSession(dir)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(LocalFileSystem, { cwd: dir })
+    await mountWorlds()
     await ctx.plugin(FsPolicy)
     fiber = await ctx.plugin(ToolFs)
   })
@@ -320,7 +345,7 @@ describe('default deployment (with dsh-fs-observation-policy)', () => {
   describe('stat budget', () => {
     it('read stats once; write and edit never stat in the tool (the gate stats zero too)', async () => {
       await writeFile(join(dir, 'a.txt'), 'hello world')
-      const statSpy = vi.spyOn(ctx.fs, 'stat')
+      const statSpy = fileStatSpy(join(dir, 'a.txt'))
 
       // read: exactly one stat (type + size routing + observed version).
       await call('read', { file_path: 'a.txt' })
@@ -342,7 +367,7 @@ describe('default deployment (with dsh-fs-observation-policy)', () => {
     })
 
     it('a missing read still stats once and its recovery write stats zero times', async () => {
-      const statSpy = vi.spyOn(ctx.fs, 'stat')
+      const statSpy = fileStatSpy(join(dir, 'missing.txt'))
       const missing = await call('read', { file_path: 'missing.txt' })
       expect(missing.isError).toBe(true)
       expect(missing.error).toMatchObject({ info: { code: 'FS_NOT_FOUND' } })
@@ -364,10 +389,11 @@ describe('bare provider (no dsh-fs-observation-policy)', () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'dsh-tool-fs-bare-'))
     ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
+    session = integrationSession(dir)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(LocalFileSystem, { cwd: dir })
+    await mountWorlds()
     fiber = await ctx.plugin(ToolFs)
   })
 
@@ -416,7 +442,7 @@ describe('bare provider (no dsh-fs-observation-policy)', () => {
 
   it('neither write nor edit stats in the tool on the bare path', async () => {
     await writeFile(join(dir, 'a.txt'), 'hello world')
-    const statSpy = vi.spyOn(ctx.fs, 'stat')
+    const statSpy = fileStatSpy(join(dir, 'a.txt'))
     expect((await call('write', { file_path: 'a.txt', content: 'x y' })).isError).toBe(false)
     expect((await call('edit', { file_path: 'a.txt', old_string: 'y', new_string: 'z' })).isError).toBe(false)
     expect(statSpy).not.toHaveBeenCalled()
@@ -433,10 +459,11 @@ describe('per-session cwd', () => {
     dir = await mkdtemp(join(tmpdir(), 'dsh-tool-fs-cfg-'))
     sessionDir = await mkdtemp(join(tmpdir(), 'dsh-tool-fs-session-'))
     ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
+    session = integrationSession(dir)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(LocalFileSystem, { cwd: dir }) // config.cwd = dir, NOT sessionDir
+    await ctx.plugin(LocalFileSystem, { cwd: dir })
+    await mountWorlds() // config.cwd = dir, NOT sessionDir
     await ctx.plugin(FsPolicy)
     fiber = await ctx.plugin(ToolFs)
   })
@@ -448,11 +475,11 @@ describe('per-session cwd', () => {
       callId: ToolCallId(`call-${++callCounter}`),
       name,
       arguments: args,
-      agent: { session: sessionObj } as never,
+      agent: { ctx, session: sessionObj } as never,
     })
 
   it('writes a relative path into the SESSION cwd, not config.cwd', async () => {
-    const result = await callIn({ header: { cwd: sessionDir } }, 'write', { file_path: 'note.txt', content: 'hi' })
+    const result = await callIn(integrationSession(sessionDir), 'write', { file_path: 'note.txt', content: 'hi' })
     expect(result.isError).toBe(false)
     // Verify the WORLD: the file is in the session dir, and NOT in config.cwd.
     expect(await readFile(join(sessionDir, 'note.txt'), 'utf8')).toBe('hi')
@@ -462,7 +489,7 @@ describe('per-session cwd', () => {
   it('read + edit both resolve against the session cwd (end-to-end)', async () => {
     // ONE session object across both calls — observed-state keys by owner
     // identity, so read must record under the same owner the edit reads.
-    const session = { header: { cwd: sessionDir } }
+    const session = integrationSession(sessionDir)
     await writeFile(join(sessionDir, 'code.txt'), 'alpha')
     expect((await callIn(session, 'read', { file_path: 'code.txt' })).isError).toBe(false)
     const edited = await callIn(session, 'edit', { file_path: 'code.txt', old_string: 'alpha', new_string: 'beta' })
@@ -479,19 +506,19 @@ describe('signal, concurrency, and the fs/observed contract', () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'dsh-tool-fs-'))
     ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
+    session = integrationSession(dir)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(LocalFileSystem, { cwd: dir })
+    await mountWorlds()
     await ctx.plugin(FsPolicy)
     fiber = await ctx.plugin(ToolFs)
   })
 
-  const session = { header: { get cwd() { return dir } } }
   const callSig = (signal: AbortSignal, name: string, args: unknown) =>
-    ctx.tools.execute({ callId: ToolCallId(`c-${++callCounter}`), name, arguments: args, agent: { session } as never, signal })
+    ctx.tools.execute({ callId: ToolCallId(`c-${++callCounter}`), name, arguments: args, agent: { ctx, session } as never, signal })
   const callOwned = (name: string, args: unknown) =>
-    ctx.tools.execute({ signal: testToolSignal, callId: ToolCallId(`c-${++callCounter}`), name, arguments: args, agent: { session } as never })
+    ctx.tools.execute({ signal: testToolSignal, callId: ToolCallId(`c-${++callCounter}`), name, arguments: args, agent: { ctx, session } as never })
 
   it('a pre-aborted registry call skips read/write/edit with ABORTED_BEFORE_DISPATCH', async () => {
     await writeFile(join(dir, 'a.txt'), 'hello')
@@ -600,6 +627,7 @@ describe('current working directory', () => {
       await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
       await ctx.plugin(AgentLoop, { agents: [] })
       await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: dir })
+      await ctx.plugin(Worlds)
       fiber = await ctx.plugin(ToolFs)
       const handle = await ctx.agents.create({
         sessionId: SessionId('current-directory-files'), meta: { cwd: dir },
@@ -682,17 +710,22 @@ describe('notebook reader Loader composition', () => {
       '- name: cordis:tools',
       '- name: cordis:filesystem',
       `  config: { cwd: ${JSON.stringify(dir)} }`,
+      '- name: cordis:projections',
+      '- name: cordis:workingDirectory',
+      `  config: { defaultDirectory: ${JSON.stringify(dir)} }`,
+      '- name: cordis:worlds',
       '- name: cordis:observations',
       '- name: cordis:fileTools',
       '',
     ].join('\n'))
     ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
+    session = integrationSession(dir)
     ctx.baseUrl = pathToFileURL(dir).href + '/'
     await ctx.plugin(Loader)
     Object.assign(ctx.loader.builtins, {
       include: Include, systemPrompt: SystemPrompt, tools: ToolRuntime,
       filesystem: LocalFileSystem, observations: FsPolicy, fileTools: ToolFs,
+      projections: SessionProjections, workingDirectory: WorkingDirectory, worlds: Worlds,
     })
     const entryId = await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
     await ctx.loader.await()

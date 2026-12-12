@@ -14,7 +14,7 @@ import type { SessionSearchResultItem } from '../sessions/manager.ts'
 import type { SessionBinding, SessionListState } from '../sessions/service.ts'
 import type { SessionFace } from './session.ts'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import type { SessionReferenceSource } from '../index.ts'
+import type { SessionReferenceSource, SessionRetainFacet } from '../index.ts'
 import type { SessionReadingRequest, SessionReadingState } from '../../types.ts'
 
 export type { AgentContext } from '../scope.ts'
@@ -33,9 +33,11 @@ export interface SessionReference extends Disposable {
   release(): void
 }
 
-/** Consumer identity and optional cancellation of one acquisition waiter. */
+/** Consumer identity, retained computations, and optional cancellation of one acquisition waiter. */
 export interface SessionRetainOptions {
   readonly source: SessionReferenceSource
+  /** Owner-declared computations; absent keys are not retained. The set is fixed until release. */
+  readonly facets?: Readonly<Partial<Record<SessionRetainFacet, true>>> | undefined
   readonly signal?: AbortSignal | undefined
 }
 
@@ -44,6 +46,8 @@ export interface SessionRetainInfo {
   readonly referenceCount: number
   /** Positive source counts only; a source without references is absent. */
   readonly retainedBy: Readonly<Partial<Record<SessionReferenceSource, number>>>
+  /** Positive reference counts per computation; absent when no facet is retained. */
+  readonly retainedFacets?: Readonly<Partial<Record<SessionRetainFacet, number>>>
 }
 
 /** Owner reading state from the current control stream generation. */

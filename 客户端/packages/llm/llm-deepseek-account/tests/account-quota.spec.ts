@@ -1,3 +1,4 @@
+import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 /** Account-route quota classification stays separate from API-key and third-party quota. */
 import { Context } from '@deepseek-ai/cordis'
 import { BlockAssembler, LlmRuntime } from '@deepseek-ai/dsh-llm'
@@ -33,6 +34,7 @@ async function routeFor(token: string | undefined, provider: 'deepseek-account' 
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
+  await ctx.plugin(DeepSeekAuth)
   ctx.provide('deepseekAccount', {
     resolveToken: async (_baseURL: string): Promise<string | undefined> => token,
     rejectToken: async (_token: string): Promise<void> => {},
@@ -70,6 +72,7 @@ it('still expires the stored credential on an account-route 401', async () => {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
+  await ctx.plugin(DeepSeekAuth)
   const rejectToken = vi.fn(async (_token: string): Promise<void> => {})
   ctx.provide('deepseekAccount', {
     resolveToken: async (_baseURL: string): Promise<string | undefined> => 'account-token',

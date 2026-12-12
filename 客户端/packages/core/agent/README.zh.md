@@ -42,6 +42,12 @@ await handle.dispose()   // stops the loop, unregisters, removes the session, un
 
 `AgentOptions` 提供初始提供方／模型路由、可选的由适配器定义的 `reasoningEffort`，以及可选的正数 `maxTokens` 输出上限。循环会校验确切模型的推理（reasoning）支持、解析适配器默认值、把生效值记录在请求头中，并将它们应用到每个对话请求。可选的 `setup(agentCtx, agent)` 回调会在 agent 发布之前组合其作用域世界：`agentCtx` 拥有注册，显式的未发布 Agent 则提供其 Session；Context 不含反向 Agent 属性。作用域工具、提示词段与监听器在任何创建公告之前就已存在。Setup 只做组合：创建完成后才能驱动 agent。
 
+### 为后续步骤选择模型
+
+`agent.model.current()` 依次读取已记录的待生效选择、最近请求使用的选择，以及初始 `AgentOptions`。`agent.model.select({ provider, model, reasoningEffort? })` 追加仅用于日志的 `model/selection`；与已记录选择相同的值不会新增事件。恢复时，即使关闭前还没有请求使用该选择，也会读取待生效值。省略推理强度时跟随所选适配器的默认值，而不会固定先前请求解析出的默认值。选择记录的是意图，不代表请求已成功：准备请求或压缩失败不会撤销该记录。
+
+驱动器在提示词组装前捕获一份独立选择，并通过 `AssembleContext.modelSelection` 与 `agent/pre-step` 传递；之后的选择用于后续步骤。迁移期间，自定义驱动器的 `Agent.model` 仍为可选，既有消费方仍可使用 `ModelSelectionRef`、`installModelSelection(ctx, ref)` 和 `agent/current-model`。
+
 ### 驱动 agent 的对话
 
 句柄的方法把带标识的 user 角色消息路由进 agent 的收件箱。`followup()` 排队一条普通的下一个轮次提示词并唤醒驱动器；`steer()` 提交下一步输入并唤醒它；`inject()` 添加面向模型的上下文但不唤醒驱动器，因此它落在下一个被接纳的步骤中。`cancel(cause)` 中止当前活动，并在未设置 `keepInbox` 时清除待处理工作；`whenIdle()` 会在整个 agent 达到完全停稳后完成。
@@ -96,10 +102,10 @@ await handle.agent.whenIdle()
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：`AgentRegistry`、工厂槽位、发起方作用域、`CreateAgentOptions`/`ResumeAgentOptions` |
 | [`src/runtime-types.ts`](src/runtime-types.ts) | `Agent`、结构化 `Inbox`、`AgentStatus` 与 `agent/*` 事件声明 |
-| [`src/types.ts`](src/types.ts) | `AgentOptions`、取消原因与收件箱投影词汇 |
+| [`src/types.ts`](src/types.ts) | `AgentOptions`、持久模型选择与收件箱投影类型 |
+| [`src/model-selection.ts`](src/model-selection.ts) | `AgentModel`、选择投影、旧选择监听器与切换提示 |
 | [`src/dispatch.ts`](src/dispatch.ts) | `agentEvents` 融合分发器与 `assembleContextFor(agent)` |
 | [`src/consumed-work.ts`](src/consumed-work.ts) | `foldConsumedWork(events)`：日志消费掉的工作最终怎样了 |
-| [`src/model-selection.ts`](src/model-selection.ts) | `installModelSelection`：把一个选择耦合到组装与路由 |
 | [`src/archive-admission.ts`](src/archive-admission.ts) | Workspace 注册表归档准入中的 `turn` 族：运行中的回合及其用户原因取消 |
 
 ### 注册表与生命周期
@@ -158,7 +164,7 @@ await handle.agent.whenIdle()
 
 #### Token 影响
 
-每次提供方／模型切换会增加一条简短且保留在历史中的 user 角色提示。其他带作用域贡献只影响该 agent，并在 dispose 时消失。
+选择事件不增加模型 token。每次提供方／模型切换会增加一条简短且保留在历史中的 user 角色提示。其他带作用域贡献只影响该 agent，并在 dispose 时消失。
 
 #### KV Cache 影响
 

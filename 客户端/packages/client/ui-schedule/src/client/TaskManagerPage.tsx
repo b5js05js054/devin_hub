@@ -2,11 +2,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
-  Button, IconClockOutlineRegular, IconCloseOutlineRegular, IconPlusOutlineRegular, IconSearchOutlineRegular, Input,
+  Button, Modal, IconClockOutlineRegular, IconCloseOutlineRegular, IconPlusOutlineRegular, IconSearchOutlineRegular, Input,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ScheduleCatalogEntry, ScheduleId } from '@deepseek-ai/dsh-schedule/client'
+import { ManualTaskForm, type ManualTaskInjected } from './ManualTaskForm.tsx'
 import type { CatalogSnapshot } from './catalog-source.ts'
 import { CatalogFeedback } from './CatalogFeedback.tsx'
 import { TaskDetail, useTaskDetail, type TaskDetailInjected } from './TaskDetail.tsx'
@@ -16,12 +17,11 @@ import type { FrequencyZone } from './schedule-format.ts'
 import css from './TaskManagerPage.module.css'
 
 /** Injected catalog and task actions for the management page. */
-export interface TaskManagerInjected extends TaskDetailInjected {
+export interface TaskManagerInjected extends TaskDetailInjected, ManualTaskInjected {
   /** Host task catalog with its query and deletion state. */
   readonly hooks: { readonly catalog: HostObservable<CatalogSnapshot<ScheduleCatalogEntry>> }
   /**
-   * Start a new Session, where a reminder is created by asking the model to
-   * schedule it. The page deliberately has no creation form of its own.
+   * Start the existing model-assisted Session flow; retained for callers that omit manual creation.
    */
   readonly onNewTask: () => void
 }
@@ -42,6 +42,10 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
   const { useCatalog, onNewTask, onRetry, t } = props
   const catalog = useCatalog(snapshot => snapshot)
   const { records, status } = catalog
+  const [creating, setCreating] = useState(false)
+  const workspaceSnapshot = props.useWorkspaces(snapshot => snapshot)
+  const sessionSnapshot = props.useSessions(snapshot => snapshot)
+  const newTask = (): void => { if (props.onCreate === undefined) onNewTask(); else setCreating(true) }
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [selectedId, setSelectedId] = useState<ScheduleId | null>(null)
@@ -117,7 +121,7 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
             <div className={css.pageHeading}>
               <h1 ref={headingRef} tabIndex={-1}>{t('title')}</h1>
               <div className={css.creationActions}>
-                <Button variant="primary" size="sm" className={css.newButton} icon={<IconPlusOutlineRegular size={13} />} onClick={onNewTask}>{t('new.action')}</Button>
+                <Button variant="primary" size="sm" className={css.newButton} icon={<IconPlusOutlineRegular size={13} />} onClick={newTask}>{t('new.action')}</Button>
               </div>
             </div>
             <div className={css.filters}>
@@ -153,7 +157,7 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
               {status === 'ready' && rows.length === 0 && <div className={css.empty} role="status">
                 <IconClockOutlineRegular size={24} className={css.emptyGlyph} />
                 <h2>{t(emptyTitle)}</h2>
-                <Button variant="outline" className={css.emptyAction} onClick={onNewTask}>
+                <Button variant="outline" className={css.emptyAction} onClick={newTask}>
                   {t('empty.action')}
                 </Button>
               </div>}
@@ -201,6 +205,12 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
           </div>
         </div>
       </div>
+      {props.onCreate !== undefined && <Modal open={creating} onClose={() => { setCreating(false) }} title={t('manual.title')} closeLabel={t('detail.close')}>
+        <ManualTaskForm t={t} onCreate={props.onCreate} onClose={() => { setCreating(false) }}
+          workspaces={workspaceSnapshot.items.map(item => ({ id: item.workspaceId, title: item.title }))}
+          sessions={sessionSnapshot.ids.filter(id => !workspaceSnapshot.archivedSessionIds.includes(id))
+            .map(id => ({ id, title: sessionSnapshot.byId[id]?.displayTitle ?? id }))} />
+      </Modal>}
       {selected !== undefined && <TaskDetail
         {...detail.props}
         task={selected}

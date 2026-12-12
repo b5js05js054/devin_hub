@@ -42,6 +42,10 @@ getUnnotifiedBonuses 返回平台尚未记录为已展示的赠金及其所属�
 
 账号模型请求以 `ACCOUNT_SIGN_IN_REQUIRED` 失败时，发出 `deepseek-account/model-sign-in-required`，Client 接收该实时事件以提示登录。其他请求错误不触发此事件。
 
+`getNotifications` 返回服务器尚未消费的通知及 `nextPollAfterSeconds`，不读取账号资料。`getNotificationContent` 读取本地化内容（包括已消费的通知），不报告交互。`reportNotificationEvent` 发送明确的 `displayed`、`cta_clicked` 或 `dismissed` 事件；true 只表示请求已接受，不表示服务器已消费通知。提供方不会自动轮询、报告或重试事件。退登或授权变化时读取返回 null、报告返回 false；其他失败会抛出。通知值仅含纯文本、支持的动作、可为 null 的展示截止时间及可选 JSON 业务数据，不含 Host 凭证。
+
+每个 `DeepSeekAccount` 提供方都必须实现这三个方法；自定义提供方采用此服务定义时需补齐实现。既有账号操作的名称与行为保持不变。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 

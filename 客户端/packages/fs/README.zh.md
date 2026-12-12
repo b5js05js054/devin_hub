@@ -22,10 +22,11 @@ kind: "package-group"
 <a id="packages"></a>
 ## 包
 
-七个包承担文件系统角色；子系统参考文档完整收录各项约定与错误分类体系。
+八个包承担文件系统角色；子系统参考文档完整收录各项约定与错误分类体系。
 
 | 包 | 职责 | ctx 键 |
 |---|---|---|
+| [`fs-patch/`](fs-patch/README.zh.md) | 纯 Codex 风格补丁解析与 LF 文本更新；不执行 I/O | 无 |
 | [`fs/`](fs/README.zh.md) | `ctx.fs` 服务约定：执行世界路径、有界文本 I/O，以及带可选版本防护的原子变更 | `ctx.fs` |
 | [`fs-local/`](fs-local/README.zh.md) | 宿主文件系统后端：读取、写入并编辑本机上的真实文件 | 注册到 `ctx.fs` |
 | [`fs-sandbox/`](fs-sandbox/README.zh.md) | 沙箱强制后端：按每次调用的沙箱模式约束写入与编辑，读取直接通过 | 注册到 `ctx.fs` |

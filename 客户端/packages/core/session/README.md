@@ -37,6 +37,12 @@ ctx.sessions.get(sessionId)      // the live session
 ctx.sessions.list()              // every live session, in creation order
 ```
 
+### Construct from separate data
+
+`Session.fromData(data, { mode: 'create' | 'restore' }, projections?)` keeps the same `Session` class as `Session.create()` and `Session.fromRestore()`. It builds an unpublished Session without entering the store, opening storage, or creating an Agent. The caller exclusively hands event mutation to that Session, flushes the data before publication, and closes the data after its lifecycle finishes. `session.readonlyView()` returns the data's cached read-only view; legacy constructors provide a forwarding view. `readEvents(from?, to?)` captures an immutable half-open range without I/O.
+
+The existing `SessionStore`, `create`, `prepare`, `enter`, and `announce` paths retain their identity and lifecycle ordering. Data-backed appends commit to data before publishing `session/event`; a data rejection leaves the Session log unchanged.
+
 ### Append and derive
 
 `session.append(type, data, opts?)` commits one typed event — it snapshots and freezes the payload, validates it as lossless JSON, and notifies observers. `session.deriveMessages()` projects the log into the `Message[]` the model sees, incrementally and cached:

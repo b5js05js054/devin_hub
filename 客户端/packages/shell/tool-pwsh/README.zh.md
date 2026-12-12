@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-新命令从 Session 的当前工作目录启动。相对 `workdir` 从该目录解析；单次调用的覆盖值与后台任务不会改变该目录。
+与本工具一起挂载 `dsh-execution-world`。每次调用通过 `executionWorlds` 解析捕获的文件系统、可选 shell、目录及常驻沙箱策略。没有显式环境选择时，命令仍使用 Session 当前工作目录。相对 `workdir` 通过该世界的文件系统解析，不使用 Host 平台路径规则。嵌套调用继承根执行的选择；选中世界没有 shell 时直接失败，不使用 Host 执行器。后台启动函数保留同一捕获 shell，单次目录覆盖不改变 Session 或权限根目录。
 
 在 agent 需要运行 PowerShell 命令的任何组合中加载本插件——通常是 `ctx.shell` 由 PowerShell 执行器支撑的 Windows 组合。一旦挂载执行器提供方与 `dsh-shell-env` 注册表，它就注册 `pwsh` 工具。
 

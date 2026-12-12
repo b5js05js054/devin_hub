@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/host/authentication-desktop/README.md
+/:
+  en: 00d5a69cf98975e6
+  zh: 72b579956a2ad2ea
+/deepseek-ai-dsh-host-authentication-desktop:
+  en: 9f56b15c58dca9eb
+  zh: 77dd9cacf037d6ac
+/deepseek-ai-dsh-host-authentication-desktop/use-this-package:
+  en: babd9ef7803cac38
+  zh: 8bf8b67309808f7b
+/deepseek-ai-dsh-host-authentication-desktop/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-host-authentication-desktop/model-experience/host-request-admission:
+  en: b44738e5c679053d
+  zh: c6ec7b58160dd99a
+/deepseek-ai-dsh-host-authentication-desktop/model-experience/host-request-admission/what-the-model-sees:
+  en: 4079179882d5c94c
+  zh: 253578819d800b03
+/deepseek-ai-dsh-host-authentication-desktop/model-experience/host-request-admission/token-effect:
+  en: bab39d2f82fc428b
+  zh: b0bb8617788b6787
+/deepseek-ai-dsh-host-authentication-desktop/model-experience/host-request-admission/kv-cache-effect:
+  en: 4f0eadf94828e66e
+  zh: 97d3eb3e79199354
+/deepseek-ai-dsh-host-authentication-desktop/known-limitations-and-deferred-work:
+  en: 72dd2fca36e65db8
+  zh: b4122194e8e259fa

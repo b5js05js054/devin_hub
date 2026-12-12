@@ -1,0 +1,4 @@
+.form { display: grid; gap: 12px; padding: 20px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); }
+.form label { display: grid; gap: 6px; }
+.form textarea { min-height: 100px; resize: vertical; color: inherit; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-main); border-radius: 8px; padding: 8px; }
+.destination, .actions { display: flex; flex-wrap: wrap; gap: 8px; }

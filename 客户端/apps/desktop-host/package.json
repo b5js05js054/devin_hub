@@ -14,7 +14,7 @@
     "koffi": "3.1.1",
     "typescript": "6.0.3",
     "typescript-language-server": "5.3.0",
-    "@deepseek-ai/libreoffice-kit": "^0.1.5",
+    "@deepseek-ai/libreoffice-kit": "0.2.4",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh": "workspace:*",
     "@deepseek-ai/dsh-agent": "workspace:*",

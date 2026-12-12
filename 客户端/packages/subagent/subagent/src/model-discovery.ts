@@ -64,7 +64,9 @@ export class SubagentModelDiscovery extends Service {
         if (scopes === undefined) this.registrations.set(realm, scopes = new Map())
         scopes.set(scope, entry)
         try {
-          unregister = tools.register(createListSubagentModels(registration, policy))
+          unregister = tools.register(createListSubagentModels(registration, policy), {
+            available: () => policy.routes.length > 0,
+          })
         } catch (error) {
           scopes.delete(scope)
           if (scopes.size === 0) this.registrations.delete(realm)

@@ -84,6 +84,12 @@ export interface SessionReferenceSourceMap {
   gateway: unknown
 }
 
+/** Owner-declared computations kept by a Client Session reference. */
+export interface SessionRetainFacetMap {}
+
+/** Declaration-merge-extensible facets retained for one reference's lifetime. */
+export type SessionRetainFacet = Extract<keyof SessionRetainFacetMap, string>
+
 /** Declaration-merge-extensible labels carried by independent Client references. */
 export type SessionReferenceSource = Extract<keyof SessionReferenceSourceMap, string>
 

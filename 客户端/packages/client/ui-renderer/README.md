@@ -53,6 +53,8 @@ The plugin activates after `slots`, `sessions`, and `layout`; it installs `creat
 
 `createSlotRenderer` connects the slot registry to React: ordinary entry lists and Factory definitions become reactive sources, and each outlet or occurrence renders through the installed renderer. Business plugins pass bare observable sources through typed `hooks`; the renderer binds them at the render position via the uSES adapter. A Factory Store factory stays lazy until an occurrence first materializes; its exclusive handle rejects persistence, render-time records stay weak, and an idempotent effect strongly retains only mounted occurrences while preserving identity across effect replay. Factory errors use the ordinary supervision channel without abdicating the shared definition: the definition and its fallback local Components report against the definition, caller-selected local Components report against the caller registration, and each boundary resets with its own scope incarnation.
 
+A `hoc` outlet nests matching layer-cell winners by `order`, outermost first. Exact-key layers replace wildcard layers with the same id; unrelated keys do not change the mounted instances. Each layer receives its current inner content as `children`. A failed layer instance reports through ordinary supervision without retiring the shared registration, displays its current children, and does not retry until that instance unmounts. Sibling occurrences keep the same layer active.
+
 ### Identity
 
 React, React DOM, Cordis, ui-slots, and ui-primitives retain one browser identity through the web shell's static module table; this package arrives as a dynamic client bundle.

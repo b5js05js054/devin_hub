@@ -126,6 +126,8 @@ const pwshCoverageExclusions = spawnSync(resolvePwshPath(), ['-NoLogo', '-NoProf
     ]
 
 const testIncludes = [
+  'vendor/*/tests/**/*.spec.{ts,tsx}',
+  'vendor/im/*/tests/**/*.spec.{ts,tsx}',
   'packages/*/*/tests/**/*.spec.{ts,tsx}',
   'apps/*/tests/**/*.spec.{ts,tsx}',
   'scripts/**/*.spec.ts',
@@ -171,8 +173,34 @@ const processBoundTests = [
   'packages/workflow/workflow-ptc/tests/workflow-ptc.spec.ts',
 ]
 
-// JavaScript plugins import their Desktop host peers outside the TS paths resolver.
+const checkedHostFixtureTests = [
+  'packages/client/remote-connection/tests/loader.client.spec.tsx',
+  'packages/client/remote-connection/tests/generated-loopback.client.spec.tsx',
+]
+
+// These browser controls run an in-process Host, whose file URLs must not receive browser asset transforms.
+const hostClientCompositionTests = [
+  'packages/client/ui-creation-recommendations/tests/creation-card-loader.client.spec.tsx',
+  'packages/client/ui-plugin-recommendations/tests/recommendation-card-loader.client.spec.tsx',
+  'packages/client/ui-action-cards/tests/gateway-loader.client.spec.tsx',
+  'packages/experimental/client-ui-environment/tests/header-loader.client.spec.tsx',
+  'packages/experimental/client-ui-forge/tests/forge-loader.client.spec.tsx',
+  'packages/experimental/client-ui-forge/tests/forge-permissions.client.spec.tsx',
+]
+
+// JavaScript fixtures retain source module identities outside the TS paths resolver.
 const testAliases = [
+  { find: /^@deepseek-ai\/cordis-plugin-include$/, replacement: fileURLToPath(new URL('./vendor/include/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/cordis-plugin-loader$/, replacement: fileURLToPath(new URL('./vendor/loader/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/dsh-credentials-local$/, replacement: fileURLToPath(new URL('./packages/credentials/credentials-local/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/dsh-host-webserver$/, replacement: fileURLToPath(new URL('./packages/host/webserver/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/dsh-client-connection$/, replacement: fileURLToPath(new URL('./packages/client/connection/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/dsh-typert-registry$/, replacement: fileURLToPath(new URL('./packages/typert/registry/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/dsh-typert-loader$/, replacement: fileURLToPath(new URL('./packages/typert/loader/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/dsh-api-gateway$/, replacement: fileURLToPath(new URL('./packages/api/gateway/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/dsh-api-remote-access$/, replacement: fileURLToPath(new URL('./packages/api/remote-access/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/dsh-launch-environment$/, replacement: fileURLToPath(new URL('./packages/util/launch-environment/src/index.ts', import.meta.url)) },
+  { find: /^@deepseek-ai\/dsh-client-remote-connection$/, replacement: fileURLToPath(new URL('./packages/client/remote-connection/src/index.ts', import.meta.url)) },
   { find: /^@deepseek-ai\/cordis$/, replacement: fileURLToPath(new URL('./vendor/cordis/src/index.ts', import.meta.url)) },
   { find: /^@deepseek-ai\/dsh-tools$/, replacement: fileURLToPath(new URL('./packages/core/tools/src/index.ts', import.meta.url)) },
   { find: /^@deepseek-ai\/dsh-typert-protocol$/, replacement: fileURLToPath(new URL('./packages/typert/protocol/src/index.ts', import.meta.url)) },
@@ -198,6 +226,20 @@ export default defineConfig({
         plugins: [pathsPlugin(), standardDecoratorPlugin()],
         resolve: { alias: testAliases },
         test: {
+          name: 'checked-host-fixtures',
+          execArgv: vitestExecArgv,
+          pool: 'forks',
+          ...laneTestBudget,
+          globalSetup: ['./scripts/test-host-setup.ts'],
+          setupFiles: ['./scripts/test-proxy-environment.ts', './scripts/test-dom-environment.ts'],
+          include: checkedHostFixtureTests,
+          exclude: [...platformUnsupportedTests, ...coverageExemptExcludes],
+        },
+      },
+      {
+        plugins: [pathsPlugin(), standardDecoratorPlugin()],
+        resolve: { alias: testAliases },
+        test: {
           name: 'thread-safe',
           execArgv: vitestExecArgv,
           // Node 24 has aborted in its CJS lexer (v8::ToLocalChecked Empty
@@ -210,8 +252,24 @@ export default defineConfig({
           exclude: [
             ...platformUnsupportedTests,
             ...processBoundTests,
+            ...hostClientCompositionTests,
+            ...checkedHostFixtureTests,
             ...coverageExemptExcludes,
           ],
+        },
+      },
+      {
+        plugins: [pathsPlugin(), standardDecoratorPlugin()],
+        resolve: { alias: testAliases },
+        test: {
+          name: 'host-client-composition',
+          execArgv: vitestExecArgv,
+          pool: 'forks',
+          ...laneTestBudget,
+          environment: './packages/client/ui-creation-recommendations/tests/host-jsdom-environment.ts',
+          setupFiles: ['./scripts/test-proxy-environment.ts', './scripts/test-dom-environment.ts'],
+          include: hostClientCompositionTests,
+          exclude: [...platformUnsupportedTests, ...coverageExemptExcludes],
         },
       },
       {
@@ -392,15 +450,15 @@ export default defineConfig({
       // Per-file so a well-covered big file can't subsidize a bare one.
       // Every v8 ignore comment must carry a reason — see the testing policy
       // (docs/testing.md).
-      thresholds: coveragePartitionMode
-        ? undefined
-        : {
-            perFile: true,
-            statements: 100,
-            branches: 100,
-            functions: 100,
-            lines: 100,
-          },
+      ...(coveragePartitionMode ? {} : {
+        thresholds: {
+          perFile: true,
+          statements: 100,
+          branches: 100,
+          functions: 100,
+          lines: 100,
+        },
+      }),
       reporter: coveragePartitionMode
         ? []
         : process.env.CI

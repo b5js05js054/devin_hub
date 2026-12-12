@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import { applyReadTool, READ_LIMIT, STREAM_MIN_SIZE } from './read.ts'
 import { applyWriteTool } from './write.ts'
 import { applyEditTool } from './edit.ts'
+import { applyApplyPatchTool } from './apply-patch.ts'
 import { applyNotebookEditTool } from './notebook-edit.ts'
 import { applyNotebookReadTool } from './notebook-read.ts'
 import { applyReadImageTool } from './read-image.ts'
@@ -22,7 +23,7 @@ import { FsSandboxController } from './sandbox.ts'
 export const name = 'tool-fs'
 
 /** Services required by the filesystem tool suite. */
-export const inject = ['tools', 'fs', 'systemPrompt', 'workingDirectory']
+export const inject = ['tools', 'fs', 'systemPrompt', 'workingDirectory', 'executionWorlds']
 
 /** Plugin config (all optional — `Config` supplies the defaults). */
 export interface Config {
@@ -32,8 +33,10 @@ export interface Config {
   readImage?: boolean
   /** Register `write` and its guidance. Defaults to true. */
   write?: boolean
-  /** Register `edit`, its guidance, and `notebook_edit`. Defaults to true. */
+  /** Enable the selected text editor and `notebook_edit`. Defaults to true. */
   edit?: boolean
+  /** Select exactly one text editor when edit is enabled. Defaults to `edit`; existing compositions stay unchanged. */
+  editTool?: 'edit' | 'apply_patch'
   /** Default and maximum lines for `read`, or cells for `notebook_read`. */
   readLimit?: number
   /** Maximum characters per text line, or per notebook source and aggregate stored-output text. */
@@ -49,6 +52,7 @@ export const Config: z<Config> = z.object({
   readImage: z.boolean().default(true),
   write: z.boolean().default(true),
   edit: z.boolean().default(true),
+  editTool: z.union([z.const('edit'), z.const('apply_patch')]).default('edit'),
   readLimit: z.number().default(READ_LIMIT),
   readMaxLineLength: z.number().default(READ_MAX_LINE_LENGTH),
   readMaxBytes: z.number().default(READ_MAX_BYTES),
@@ -98,7 +102,8 @@ export function apply(ctx: Context, config: Config): void {
     const sandbox = new FsSandboxController(ctx)
     if (resolved.write) applyWriteTool(ctx, sandbox)
     if (resolved.edit) {
-      applyEditTool(ctx, sandbox)
+      if (resolved.editTool === 'apply_patch') applyApplyPatchTool(ctx, sandbox)
+      else applyEditTool(ctx, sandbox)
       applyNotebookEditTool(ctx, sandbox)
     }
   }

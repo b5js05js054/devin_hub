@@ -128,6 +128,9 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     usePanelInfo, useResource,
     useWorkspaces: hook(workspaceState([])),
     ...allowAllAccess,
+    useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+    useMediaQuery: () => false,
+    useMobile: () => false,
     useStore: bindSnapshotSelector(store),
     actions: store.actions,
     startSession: vi.fn(),
@@ -231,7 +234,7 @@ describe('WorkspaceBrowser', () => {
     expect(insights.readMatch).not.toHaveBeenCalled()
   })
 
-  it.each(['anchor', 'target', 'global'] as const)('dismisses a message preview when its %s read grant is revoked', async scope => {
+  it.each(['anchor', 'target', 'global'] as const)('dismisses a message preview when its %s read grant is revoked', async (scope) => {
     const source = sid('source')
     const target = sid('target')
     const seq = SessionSeq(12)
@@ -276,7 +279,7 @@ describe('WorkspaceBrowser', () => {
     fireEvent.click(screen.getByRole('button', { name: t('search.rebuild') }))
     await screen.findByText(t('search.rebuilt'))
     expect(b.insights.rebuildSearchIndex).toHaveBeenCalledExactlyOnceWith(main, expect.any(AbortSignal))
-    await waitFor(() => expect(b.props.searchSessions).toHaveBeenCalledTimes(2))
+    await waitFor(() => { expect(b.props.searchSessions).toHaveBeenCalledTimes(2) })
   })
 
   it.each(['workspace', 'flat', 'ungrouped'] as const)('keeps %s recency independent of arrival order and saved manual positions', (mode) => {

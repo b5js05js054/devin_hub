@@ -1,0 +1,21 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
+  },
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../core/agent" },
+    { "path": "../ui-action-cards/tsconfig.host.json" },
+    { "path": "../../boot/plugin-manager" },
+    { "path": "../../boot/app-boot" },
+    { "path": "../../subagent/subagent" }
+  ],
+  "include": [
+    "src/*.ts",
+    "src/host/**/*.ts"
+  ]
+}

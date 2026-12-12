@@ -6,6 +6,8 @@ export const NS = 'agent-team'
 /** Simplified Chinese dictionary and key source. */
 export const zh = {
   trigger: '智能体团队',
+  mode: '团队模式',
+  modeFailure: '无法更改团队模式：{message}',
   loading: '正在加载团队…',
   unavailable: 'Team 暂不可用',
   failure: '团队持久记录无效：{message}',
@@ -50,6 +52,8 @@ export type TeamKey = keyof typeof zh
 /** English dictionary checked against the Chinese key set. */
 export const en = {
   trigger: 'Agent Team',
+  mode: 'Team mode',
+  modeFailure: 'Could not change Team mode: {message}',
   loading: 'Loading Team…',
   unavailable: 'Team is unavailable',
   failure: 'Invalid persisted Team record: {message}',

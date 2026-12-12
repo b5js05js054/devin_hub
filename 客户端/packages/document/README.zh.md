@@ -26,7 +26,9 @@ kind: "package-group"
 
 | 包 | 职责 | ctx 键 |
 |---|---|---|
-| [office-to-pdf](office-to-pdf/README.zh.md) | 将已授权 Office 字节转换为完整 PDF，并提供有界队列和缓存 | `ctx.officeToPdf` |
+| [office-kit](office-kit/README.zh.md) | 共享渲染、转换、重算、准入、缓存和临时输出 | `ctx.officeKit` |
+| [tool-document](tool-document/README.zh.md) | 由技能启用的文档工具，使用现有文件系统授权和通用展示 | — |
+| [office-to-pdf](office-to-pdf/README.zh.md) | 兼容预览 Remote API，挂载 Office kit 时委派到该服务 | `ctx.officeToPdf` |
 
 -----
 

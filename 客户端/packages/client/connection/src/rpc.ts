@@ -1,6 +1,7 @@
 /** Generic unary RPC contracts shared by the Host and Client Connection halves. */
 
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { AuthenticationPurpose } from '@deepseek-ai/dsh-host-authentication/types'
 import type { PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol'
 
 /** Correlation id minted by a caller and echoed by the Connection response. */
@@ -98,6 +99,8 @@ export type RpcMessage = ClientRequest | ServerResponse
 export interface ConnectionTrustRequest {
   /** Request headers supplied by either the Fetch or node:http representation. */
   readonly headers: Headers | Readonly<Record<string, string | readonly string[] | undefined>>
+  readonly signal?: AbortSignal
+  readonly socket?: { readonly destroyed: boolean }
 }
 
 /** HTTP status returned before dispatch, or undefined when the request may proceed. */
@@ -117,13 +120,19 @@ export interface ConnectionIndexResponse {
 
 /** Outcome of admitting one request: the Peer it speaks for, or the status refusing it. */
 export type PeerAdmission =
-  | { readonly peer: PeerScope }
+  | {
+    readonly peer: PeerScope
+    /** Credential use for browser projection; omission retains browser-purpose compatibility. */
+    readonly purpose?: AuthenticationPurpose
+  }
   | { readonly rejection: 401 | 403 }
 
 /** Socket admission claims API ownership until its carrier calls release, including failed upgrades. */
 export type ConnectionAdmission =
   | {
     readonly peer: PeerScope
+    /** Credential use for browser projection; omission retains browser-purpose compatibility. */
+    readonly purpose?: AuthenticationPurpose
     /** Remove and dispose an API Peer; browser releases leave the shared browser Peer intact. */
     readonly release: () => Promise<void>
   }
@@ -204,6 +213,14 @@ export interface HostConnectionRpc {
 
 /** Host `ctx.connection` members consumed by transport-independent adapters. */
 export interface HostConnectionHandle {
+  /** Scoped credential verification; it never bypasses the carrier Host/Origin fence. */
+  readonly authentication: import('@deepseek-ai/dsh-host-authentication/types').AuthenticationRegistry
+  /**
+   * Apply Host/Origin checks without authenticating the request.
+   * @param request - carrier headers.
+   * @returns whether anonymous routes may process the request.
+   */
+  isTrusted(request: ConnectionTrustRequest): boolean
   /** Generic RPC channel registry. */
   readonly rpc: HostConnectionRpc
   /** Exact Fetch routes for streaming or browser-native responses. */

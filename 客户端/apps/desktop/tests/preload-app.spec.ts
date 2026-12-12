@@ -9,6 +9,7 @@ const electron = vi.hoisted(() => ({
   contextBridge: { exposeInMainWorld: vi.fn() },
   ipcRenderer: { invoke: vi.fn(), on: vi.fn(), off: vi.fn(), send: vi.fn() },
   webUtils: { getPathForFile: vi.fn() },
+  sharedTexture: { subtle: { finishTransferSharedTexture: vi.fn() } },
 }))
 vi.mock('electron', () => electron)
 vi.mock('../src/preload-platform.ts', () => ({ markDocumentPlatform: vi.fn(), syncWindowFullscreen: vi.fn() }))
@@ -18,6 +19,94 @@ vi.mock('../src/preload-mandatory-overlay.ts', () => ({ installMandatoryUpdateOv
 
 beforeEach(() => { vi.stubGlobal('process', { ...process, isMainFrame: true }) })
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.resetModules() })
+
+it('offers only channel status and primitive selection without renderer-supplied unlock authority', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as
+    { updates: { channels?: { status(): Promise<unknown>; select(channel: string): Promise<unknown> } } }
+  expect(api.updates.channels).toBeDefined()
+  const channels = api.updates.channels!
+  await channels.status()
+  await Reflect.apply(channels.select, channels, ['nightly', true, 'https://renderer.invalid/package.exe'])
+  expect(electron.ipcRenderer.invoke.mock.calls).toEqual([
+    ['dsh-desktop:updates-channel-status'], ['dsh-desktop:updates-channel-select', 'nightly'],
+  ])
+  expect(channels).not.toHaveProperty('unlock')
+  expect(channels).not.toHaveProperty('install')
+})
+
+const textureTransfer = {
+  transfer: 'electron-transfer', syncToken: 'sync', pixelFormat: 'rgba', timestamp: 0,
+  codedSize: { width: 4, height: 4 }, visibleRect: { x: 0, y: 0, width: 4, height: 4 },
+}
+
+function textureHandler(): (event: unknown, value: unknown) => void {
+  return electron.ipcRenderer.on.mock.calls.find(([channel]) => channel === 'dsh-desktop:shared-texture')![1] as
+    (event: unknown, value: unknown) => void
+}
+
+it('refuses a texture before importing it when the product document has no consumer', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const handler = electron.ipcRenderer.on.mock.calls.find(([channel]) => channel === 'dsh-desktop:shared-texture')?.[1]
+  expect(handler).toBeTypeOf('function')
+  textureHandler()({}, { id: 7, transfer: textureTransfer, metadata: '{}' })
+  expect(electron.sharedTexture.subtle.finishTransferSharedTexture).not.toHaveBeenCalled()
+  expect(electron.ipcRenderer.send).toHaveBeenCalledWith('dsh-desktop:shared-texture-imported', 7, { error: 'Shared textures have no consumer' })
+  expect(electron.ipcRenderer.send.mock.calls.some(([channel]) => channel === 'dsh-desktop:shared-texture-released')).toBe(false)
+})
+
+it('keeps a delivered texture leased after unsubscribe and reports release only after GPU completion', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as {
+    textures?: { onFrame(listener: (lease: { frame: { close(): void }; metadata: unknown; release(): void }) => void): () => void }
+  }
+  expect(api.textures).toBeDefined()
+  let gpuComplete!: () => void
+  const frame = { close: vi.fn() }
+  const imported = {
+    getVideoFrame: () => frame, getFrameCreationSyncToken: () => ({ syncToken: 'created' }),
+    release: vi.fn((callback?: () => void) => { if (callback !== undefined) gpuComplete = callback }),
+  }
+  electron.sharedTexture.subtle.finishTransferSharedTexture.mockReturnValue(imported)
+  const received: Array<{ frame: { close(): void }; metadata: unknown; release(): void }> = []
+  const dispose = api.textures!.onFrame(lease => { received.push(lease) })
+  textureHandler()({}, { id: 8, transfer: textureTransfer, metadata: '{"view":"preview"}' })
+  expect(received).toHaveLength(1)
+  expect(received[0]!.metadata).toEqual({ view: 'preview' })
+  dispose()
+  expect(frame.close).not.toHaveBeenCalled()
+  expect(imported.release).not.toHaveBeenCalled()
+  received[0]!.release()
+  received[0]!.release()
+  expect(frame.close).toHaveBeenCalledOnce()
+  expect(imported.release).toHaveBeenCalledOnce()
+  expect(electron.ipcRenderer.send.mock.calls.some(([channel]) => channel === 'dsh-desktop:shared-texture-released')).toBe(false)
+  gpuComplete()
+  expect(electron.ipcRenderer.send).toHaveBeenCalledWith('dsh-desktop:shared-texture-released', 8)
+})
+
+it('invalidates a texture after lost import synchronization without returning producer write credit', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as {
+    textures?: { onFrame(listener: (lease: object) => void): () => void }
+  }
+  expect(api.textures).toBeDefined()
+  const listener = vi.fn()
+  api.textures!.onFrame(listener)
+  const imported = { getFrameCreationSyncToken: () => { throw new Error('GPU synchronization lost') }, release: vi.fn() }
+  electron.sharedTexture.subtle.finishTransferSharedTexture.mockReturnValue(imported)
+  textureHandler()({}, { id: 9, transfer: textureTransfer, metadata: '{}' })
+  expect(listener).not.toHaveBeenCalled()
+  expect(imported.release).toHaveBeenCalledOnce()
+  expect(electron.ipcRenderer.send).toHaveBeenCalledWith('dsh-desktop:shared-texture-imported', 9, {
+    error: 'GPU synchronization lost', invalidated: true,
+  })
+  expect(electron.ipcRenderer.send.mock.calls.some(([channel]) => channel === 'dsh-desktop:shared-texture-released')).toBe(false)
+})
 
 it('reads only native login API-key presence through the onboarding bridge', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))
@@ -62,6 +151,31 @@ it.each(['dsh-app://shell/plugin-manager.html', 'dsh-app://other/index.html', 'h
   await import('../src/preload-app.ts')
   expect(electron.contextBridge.exposeInMainWorld).toHaveBeenCalledWith('dshDesktop', { protocolVersion: 1 })
   expect(electron.ipcRenderer.on.mock.calls.some(([channel]) => channel === DESKTOP_IPC.browserOpenRequested)).toBe(false)
+})
+
+it('exports original bytes only through constrained file-action and drag IPC', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  expect(api.fileActions).toBeDefined()
+  expect(api.fileDrag).toBeDefined()
+  const request = { bytes: new Uint8Array([0, 255, 2]), name: 'original.png', mediaType: 'image/png', mode: 'saveAs' as const }
+  electron.ipcRenderer.invoke.mockResolvedValueOnce({ status: 'cancelled' })
+  await expect(api.fileActions.save(request)).resolves.toEqual({ status: 'cancelled' })
+  expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('dsh-desktop:file-save', request)
+  await api.fileActions.reveal('C:/saved/original.png')
+  expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('dsh-desktop:file-reveal', 'C:/saved/original.png')
+  const source = { kind: 'bytes' as const, bytes: request.bytes, name: request.name, mediaType: request.mediaType }
+  electron.ipcRenderer.invoke.mockResolvedValueOnce('opaque-drag')
+  const handle = await api.fileDrag.prepare(source, 'request' as Parameters<typeof api.fileDrag.prepare>[1])
+  expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('dsh-desktop:file-drag-prepare', source, 'request')
+  await api.fileDrag.start(handle)
+  expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('dsh-desktop:file-drag-start', 'opaque-drag')
+  electron.ipcRenderer.invoke.mockResolvedValue(undefined)
+  api.fileDrag.release(handle)
+  expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('dsh-desktop:file-drag-release', 'opaque-drag')
+  api.fileDrag.cancel('request' as Parameters<typeof api.fileDrag.cancel>[0])
+  expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith('dsh-desktop:file-drag-cancel', 'request')
 })
 
 it('picks a prompt file through a path-free application IPC call', async () => {

@@ -13,12 +13,17 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
+import { SessionSeq } from '@deepseek-ai/dsh-session'
 import {
   JsonRpcLineTransport,
   JsonRpcResponseError,
   type InitializeParams,
   type InitializeResult,
   type SessionPromptParams,
+  type SessionResumeParams,
+  type SdkUserQuestionRequest,
+  type SessionQueryResult,
+  type CommandExecution,
   type SdkPromptContentBlock,
 } from '@deepseek-ai/dsh-sdk-protocol'
 import { disposeRuntimeProcess } from './dispose.ts'
@@ -196,6 +201,7 @@ export class HarnessClient {
   private spawnError: Error | undefined
   private streamsSettled: Promise<void> = Promise.resolve()
   private closeTask: Promise<void> | undefined
+  private readonly userQuestions = new Map<string, AbortController>()
 
   /** @param options - dsh profile, patch, home, process, environment, and timeout options. */
   constructor(options?: HarnessClientOptions)
@@ -232,6 +238,12 @@ export class HarnessClient {
     let stderrBuffer = ''
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (chunk: string) => {
+      try {
+        if (this.options.onStderr === undefined) process.stderr.write(chunk)
+        else this.options.onStderr(chunk)
+      } catch (error) {
+        process.stderr.write(`SDK stderr observer failed: ${errorMessage(error)}\n`)
+      }
       stderrBuffer += chunk
       const newline = stderrBuffer.lastIndexOf('\n')
       if (newline >= 0) {
@@ -263,7 +275,41 @@ export class HarnessClient {
       this.transport?.close()
     })
     const transport = new JsonRpcLineTransport(child.stdout, child.stdin)
-    transport.onNotification((method, params) => { this.dispatchNotification({ method, params }) })
+    transport.onRequest(async (method, params) => {
+      if (method !== 'user-question/ask') {
+        throw new SdkProtocolError(`unknown runtime request: ${method}`)
+      }
+      const handler = this.options.onUserQuestion
+      if (handler === undefined) throw new SdkProtocolError('user-question/ask requires an onUserQuestion callback')
+      if (!isUserQuestionRequest(params)) {
+        throw new SdkProtocolError('user-question/ask requires requestId, sessionId, and questions')
+      }
+      const requestId = params.requestId
+      if (this.userQuestions.has(requestId)) throw new SdkProtocolError('duplicate user-question requestId')
+      const controller = new AbortController()
+      this.userQuestions.set(requestId, controller)
+      const cancelled = Promise.withResolvers<never>()
+      const onAbort = (): void => { cancelled.reject(controller.signal.reason) }
+      controller.signal.addEventListener('abort', onAbort, { once: true })
+      try {
+        return await Promise.race([
+          Promise.resolve().then(() => {
+            controller.signal.throwIfAborted()
+            return handler(params, { signal: controller.signal })
+          }),
+          cancelled.promise,
+        ])
+      } finally {
+        controller.signal.removeEventListener('abort', onAbort)
+        this.userQuestions.delete(requestId)
+      }
+    })
+    transport.onNotification((method, params) => {
+      if (method === 'user-question.cancelled' && typeof params.requestId === 'string') {
+        this.userQuestions.get(params.requestId)?.abort(new Error('SDK runtime cancelled the user question'))
+      }
+      this.dispatchNotification({ method, params })
+    })
     transport.start()
     this.transport = transport
   }
@@ -274,7 +320,11 @@ export class HarnessClient {
    * @returns the runtime's wire identity.
    */
   async initialize(params: InitializeParams): Promise<InitializeResult> {
-    const result = await this.request('initialize', { ...params }, this.runtime.initializeTimeoutMs)
+    this.start()
+    const result = await this.request('initialize', {
+      ...params,
+      ...this.options.onUserQuestion === undefined ? {} : { capabilities: { ...params.capabilities, userQuestions: true } },
+    }, this.runtime.initializeTimeoutMs)
     if (!isRecord(result) || !isRecord(result.serverInfo)
       || typeof result.serverInfo.name !== 'string' || typeof result.serverInfo.version !== 'string') {
       throw new SdkProtocolError(`initialize returned no server identity: ${JSON.stringify(result)}`)
@@ -300,10 +350,11 @@ export class HarnessClient {
   /**
    * Restore persisted history without sending a prompt; failures propagate without creating a session.
    * @param sessionId - persisted identity in this runtime's configured persistence store.
+   * @param options - optional configured permission preset applied before execution.
    * @returns after the session is ready for prompts.
    */
-  async resumeSession(sessionId: string): Promise<void> {
-    await this.request('session/resume', { sessionId })
+  async resumeSession(sessionId: string, options: Omit<SessionResumeParams, 'sessionId'> = {}): Promise<void> {
+    await this.request('session/resume', { ...options, sessionId })
   }
 
   /**
@@ -428,6 +479,7 @@ export class HarnessClient {
   }
 
   private async performClose(): Promise<void> {
+    this.abortUserQuestions(new TransportClosedError('DeepSeek Harness runtime client is closing'))
     const child = this.child
     if (child === undefined) return
     try {
@@ -474,7 +526,12 @@ export class HarnessClient {
     return false
   }
 
+  private abortUserQuestions(error: Error): void {
+    for (const controller of this.userQuestions.values()) controller.abort(error)
+  }
+
   private failSubscriptions(error: Error): void {
+    this.abortUserQuestions(error)
     for (const subscription of this.subscriptions.values()) subscription.fail(error)
   }
 
@@ -518,6 +575,55 @@ export function createProcessHarnessClient(options: RuntimeProcessOptions): Harn
  */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Route high-level input through the initialized runtime; never retry a failed command as a prompt.
+ * @param client - runtime owner.
+ * @param sessionId - receiving Session.
+ * @param contentBlocks - ordered text and attachment input.
+ * @returns a validated prompt receipt or native command execution.
+ */
+export async function queryInput(
+  client: HarnessClient, sessionId: string, contentBlocks: SdkPromptContentBlock[],
+): Promise<SessionQueryResult> {
+  const value = await client.request('session/query', { sessionId, contentBlocks })
+  if (isRecord(value)) {
+    if (value.kind === 'prompt' && typeof value.messageId === 'string' && value.messageId.length > 0) {
+      return { kind: 'prompt', messageId: value.messageId }
+    }
+    if (value.kind === 'command') return { kind: 'command', execution: commandExecution(value.execution) }
+  }
+  throw new SdkProtocolError(`session/query returned an invalid routing result: ${JSON.stringify(value)}`)
+}
+
+/** Decode the native handler result returned by session/query. */
+function commandExecution(value: unknown): CommandExecution {
+  if (isRecord(value) && typeof value.commandId === 'string' && value.commandId.length > 0 && isRecord(value.result)) {
+    const commandId = value.commandId as CommandExecution['commandId']
+    const { kind, text, sourceEventSeq } = value.result
+    if (kind === 'success' && (text === undefined || typeof text === 'string')
+      && (sourceEventSeq === undefined || (typeof sourceEventSeq === 'number'
+        && Number.isSafeInteger(sourceEventSeq) && sourceEventSeq >= 0))) {
+      return { commandId, result: {
+        kind,
+        ...text === undefined ? {} : { text },
+        ...sourceEventSeq === undefined ? {} : { sourceEventSeq: SessionSeq(sourceEventSeq) },
+      } }
+    }
+    if (kind === 'error' && typeof text === 'string' && text.trim().length > 0) {
+      return { commandId, result: { kind, text } }
+    }
+  }
+  throw new SdkProtocolError(`session/query returned an invalid command result: ${JSON.stringify(value)}`)
+}
+
+/** Check the question envelope before handing runtime input to application code. */
+function isUserQuestionRequest(value: unknown): value is SdkUserQuestionRequest {
+  return isRecord(value) && typeof value.requestId === 'string' && value.requestId.length > 0
+    && typeof value.sessionId === 'string' && Array.isArray(value.questions)
+    && value.questions.length > 0 && value.questions.every((question: unknown) => isRecord(question)
+      && typeof question.id === 'string' && typeof question.question === 'string')
 }
 
 /** The message of a thrown value (the transport only throws `Error`s; `String` covers the rest). */

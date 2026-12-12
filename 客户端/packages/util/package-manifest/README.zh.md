@@ -9,7 +9,7 @@ kind: "package-library"
 
 ## 概述
 
-使用 `DshPackageManifest` 描述包元数据、`DshManifest` 描述 `dsh` 下的公共字段，以及 `DshClientManifest` 等成员类型描述单个领域。各读取方负责 JSON 解析、校验和默认值解析。
+使用 `DshPackageManifest` 描述包含 `dependencies`、`optionalDependencies` 和 `peerDependencies` 的包元数据，使用 `DshManifest` 描述 `dsh` 下的公共字段，以及 `DshClientManifest` 等成员类型描述单个领域。各读取方负责 JSON 解析、校验和默认值解析。
 
 ## 目录
 
@@ -49,6 +49,7 @@ const manifest: DshPackageManifest = {
 
 | 字段 | 含义 |
 |---|---|
+| `dsh.bundle.listedByDefault` | `false` 在 profile 选择或声明该包之前隐藏安装随附组合包；省略或 `true` 保持列出。此字段不启用组合包。 |
 | `dsh.manifestVersion` | manifest（元数据清单）格式标识；声明的格式为 `1`，独立于 npm 包版本和 Session 格式版本。 |
 | `engines.dsh` | 作者声明的兼容 DSH 版本，使用 SemVer 范围，也可填写精确的预发布版本。此字段与 `engines.node`、`engines.npm` 并列；engines 对象可省略 `dsh`。 |
 

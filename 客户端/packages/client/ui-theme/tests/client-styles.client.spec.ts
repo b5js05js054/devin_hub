@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 /** Dynamic ui-theme entry owns the global styles in dependency order. */
 import { Context } from '@deepseek-ai/cordis'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { installThemeStyles } from '../src/client/styles.ts'
 
@@ -29,6 +31,9 @@ describe('ui-theme client styles', () => {
       `${PLUGIN_ID}/gradient-shadow-text.css`,
       `${PLUGIN_ID}/shiki.css`,
     ])
+    const palette = readFileSync(resolve('packages/client/ui-theme/src/styles/design-platform.css'), 'utf8')
+    expect(palette).toContain('--dsw-alias-qr-background: var(--dsw-static-neutral-00)')
+    expect(palette).toContain('--dsw-alias-qr-foreground: var(--dsw-static-neutral-1000)')
     await fiber.dispose()
     expect(document.head.querySelectorAll(`style[data-plugin="${PLUGIN_ID}"]`)).toHaveLength(0)
   })

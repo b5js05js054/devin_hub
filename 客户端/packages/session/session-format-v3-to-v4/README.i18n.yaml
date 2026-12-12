@@ -48,11 +48,11 @@
   en: 7c2a1375c98e9b9f
   zh: 39a57a82df56a2d4
 /deepseek-ai-dsh-session-format-v3-to-v4/native-v4-admission/header-messages-and-surface-metadata:
-  en: 610f35b8c44538a2
-  zh: 17e5c07f09783106
+  en: 1fc9eba9da64dcdc
+  zh: f73a517c01cabf1d
 /deepseek-ai-dsh-session-format-v3-to-v4/native-v4-admission/lifecycle-and-reference-relationships:
-  en: bae15764867cf91c
-  zh: 09a56ed1a8c9622a
+  en: 427679d43261aeb9
+  zh: 0c35ae6400e733ac
 /deepseek-ai-dsh-session-format-v3-to-v4/native-v4-admission/developer-changes-and-deferred-schemas:
   en: 471f0e087806057a
   zh: 76b2ee1f58118d71
@@ -60,8 +60,8 @@
   en: db82b002989ac151
   zh: da80b797bf321c3f
 /deepseek-ai-dsh-session-format-v3-to-v4/native-v4-admission/validation-entry-points-and-recovery:
-  en: 1d6db95cf7a82846
-  zh: 837c690fe87f47db
+  en: 40b845b62f7d2d52
+  zh: aca1502c4cfea4f0
 /deepseek-ai-dsh-session-format-v3-to-v4/understand-the-implementation:
   en: bd4d2271b5844ca1
   zh: b5d00e78d6085a25

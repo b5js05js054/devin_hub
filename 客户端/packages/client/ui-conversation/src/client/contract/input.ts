@@ -293,6 +293,8 @@ export interface SessionInputResolver {
 
 /** Initial text for a target Session; attachments remain under their existing owner. */
 export interface DraftInitializationOptions {
+  /** Existing content is preserved unless append is explicitly requested or clearPreviousDraft is true. */
+  readonly whenDraftExists?: 'append'
   readonly prompt?: string
   readonly clearPreviousDraft?: boolean
 }
@@ -307,6 +309,13 @@ export type DraftInitializationResult = 'applied' | 'preserved' | 'blocked'
  * paste/…) stay InputBar-private and never ride this face.
  */
 export interface InputActions {
+  /**
+   * Insert a literal quote after the retained selection, preserving existing text and attachments.
+   * @param text - nonblank original excerpt; blank content is refused.
+   * @param summary - optional display text; omission displays the original excerpt.
+   * @returns false after disposal or outside the plain input phase; never submits the draft.
+   */
+  insertQuote(text: string, summary?: import('./draft-editor.ts').QuoteSummary): boolean
   /** @returns a revision-guarded copy of the current editor selection. */
   captureInsertion(): TokenSpan
   /**

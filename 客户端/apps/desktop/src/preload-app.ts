@@ -9,11 +9,29 @@ import { syncNativeTheme } from './preload-theme.ts'
 import { syncWindowsAppearance } from './preload-windows.ts'
 import { installMandatoryUpdateOverlay } from './preload-mandatory-overlay.ts'
 import { createDesktopBrowserBridge } from './preload-browser.ts'
+import { createDesktopTextures } from './shared-texture/preload.ts'
 
 function createProductApi(): DshDesktopProductApi {
   return {
     protocolVersion: 1,
     browser: createDesktopBrowserBridge(),
+    textures: createDesktopTextures(ipcRenderer),
+    fileActions: {
+      save: request => ipcRenderer.invoke(DESKTOP_IPC.fileSave, request),
+      reveal: path => ipcRenderer.invoke(DESKTOP_IPC.fileReveal, path),
+    },
+    fileDrag: {
+      prepare: (source, requestId) => ipcRenderer.invoke(DESKTOP_IPC.fileDragPrepare, source, requestId),
+      start: handle => ipcRenderer.invoke(DESKTOP_IPC.fileDragStart, handle),
+      cancel: (requestId) => {
+        void ipcRenderer.invoke(DESKTOP_IPC.fileDragCancel, requestId)
+          .catch((error: unknown) => { console.error('Unable to cancel file preparation', error) })
+      },
+      release: (handle) => {
+        void ipcRenderer.invoke(DESKTOP_IPC.fileDragRelease, handle)
+          .catch((error: unknown) => { console.error('Unable to release file preparation', error) })
+      },
+    },
     promptFiles: {
       pick: () => (ipcRenderer.invoke(DESKTOP_IPC.promptFilesPick) as Promise<DesktopPromptFileResult>)
         .catch(() => ({ kind: 'error', code: 'unavailable' })),
@@ -51,6 +69,10 @@ function createProductApi(): DshDesktopProductApi {
       },
     },
     updates: {
+      channels: {
+        status: () => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelStatus),
+        select: channel => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelSelect, channel),
+      },
       status: () => ipcRenderer.invoke(DESKTOP_IPC.updatesStatus) as Promise<DesktopUpdatePresentation>,
       open: () => ipcRenderer.invoke(DESKTOP_IPC.updatesOpen) as Promise<void>,
       subscribe(listener) {

@@ -1,0 +1,5 @@
+- name: cordis:slots
+- name: cordis:external
+- name: cordis:menus
+- name: cordis:actions
+- name: cordis:drag

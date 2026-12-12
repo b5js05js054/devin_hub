@@ -33,6 +33,8 @@ account 命名空间提供 getState、getProfile / getBalance、getUnnotifiedBon
 
 控制器向账号服务转发操作，不维护独立的账号状态。
 
+`account.getNotifications(client)`、`account.getNotificationContent(id, client)` 和 `account.reportNotificationEvent(id, event, client)` 通过普通的已鉴权 Remote 调用暴露[账号通知操作](../../credentials/deepseek-account/README.zh.md#use-this-package)。只有提供方负责校验通知 HTTP 响应或决定移除授权。控制器不会启动轮询或事件报告，凭证仍仅限 Host。
+
 <a id="further-exploration"></a>
 ## 深入探索
 

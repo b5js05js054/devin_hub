@@ -27,6 +27,8 @@ kind: "package-reference"
 
 随包提供的 Web 组合挂载此传输，以交付插件动态变更。开发时，bundle watcher 还会提供代码重建。停用此传输会停止向已打开的页面交付图更新。
 
+挂载 Connection 时，`/plugins/events` 会在打开流之前应用其 Host／Origin 与凭据检查。每条流接收针对自身已认证 Peer 投影的图：只有浏览器 owner 能收到公开 volatile 配置当前生效的值，API 用途请求与所有非 owner 都接收安全的 schema 默认值。API 操作方保留普通 owner RPC 权限；此限制只影响配置下发。Client Modules 会排除秘密字段与未声明字段。初次已认证 index 通过请求级 index 注入使用相同投影；无请求的 worker 启动 payload 保持默认值。
+
 ### 启动重载链路
 
 运行 `pnpm run dev:web`，它会同时启动宿主与重建 watcher（`--no-serve` 则只把 watcher 接到别处启动的宿主上，使用共享 Client tsdown 预设的任何 watch 进程亦然）；重建后的插件随后会被自动逐个替换进运行中的浏览器。该预设会在所有包内 chunk 写完后标记 `lib/client.js`，因此仅 chunk 发生重建也会推进包 revision，无需 Host 扫描 chunk。
@@ -70,6 +72,8 @@ Host 半侧监听每个包带完成标记的入口产物，并提供 `/plugins/e
 fiber 的激活 epoch 会串联其服务提供方的 uid，因此替换提供方 fiber 会通过 Cordis 自身级联重载所有依赖方，无需 HMR（热模块替换）侧维护任何簿记信息。本插件本身也是一个图 entry，因此 `rebuilt` 帧可能点名它；进行中的重载在旧 bundle 的闭包中继续运行，新 bundle 的 apply 会打开全新通道。
 
 ### 失败策略
+
+每次发送图帧或重建帧之前，Host 都会重新验证原始请求，并要求仍是同一个有效 Peer。Peer 被撤销时会立即收到安全默认图，随后流结束；后续发送时发现凭据过期也采用同一处理。响应正常关闭时会移除其 Peer 生命周期监听器。不同流之间不共享 principal 或 owner 图。
 
 下载失败时，正在运行的插件保持活动。旧 fiber 被卸载后，导入或激活失败不会恢复先前的 bundle。失败会显示为当前页面的同步错误。「设置 → 插件 → 插件列表」会针对最新图重试，即使其 revision 未变化；后续重建也会重试受影响的插件。无关且已成功运行的插件保持活动。
 
@@ -115,6 +119,7 @@ fiber 的激活 epoch 会串联其服务提供方的 uid，因此替换提供方
 
 - **重载有意保持粗粒度**——全新 fiber 与全新组件；被重载插件内的 React 状态会丢失，而数据层（连接 fiber、运行时 fiber、Session 对象）不受影响。react-refresh 级状态保留与重新执行 bundle 冲突，因此有意排除。
 - **失败时不回滚**——旧 fiber 被卸载后，替换失败不会恢复先前的 bundle。
+- **生效配置依赖本传输**——停用或卸载 Host HMR 插件后，初次 index 的配置保持安全默认值，owner 也不例外。无请求的启动收集与未挂载 Connection 的组合也保持默认值；它们绝不继承最近一次已认证 owner。没有 Peer 生命周期信号的凭据变更在下一帧发送时发现，而不是另起过期轮询。
 - **仅负责 Web 传输**——Electron 的安装和后端重启流程不使用此 SSE 路径。条目对账本身不依赖传输。
 
 <a id="dev-note"></a>

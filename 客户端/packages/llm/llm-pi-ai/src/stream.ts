@@ -9,11 +9,11 @@
  */
 
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, contextOverflowCode, EMPTY_RESPONSE_CODE, isQuotaExceededError, LlmError, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
-import type { FinishReason, GenerateOptions, StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, contextOverflowCode, EMPTY_RESPONSE_CODE, isQuotaExceededError, LlmError, ProviderRequestId, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
+import type { FinishReason, GenerateOptions, LlmFailure, StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { parseJsonWithRepair, parseStreamingJson } from '@earendil-works/pi-ai/utils/json-parse'
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
-import type { AssistantMessage, AssistantMessageEvent, ToolCall, Usage as PiUsage } from '@earendil-works/pi-ai'
+import type { AssistantMessage, AssistantMessageEvent, ProviderResponse, ToolCall, Usage as PiUsage } from '@earendil-works/pi-ai'
 import { toPiReplayState } from './replay.ts'
 
 /**
@@ -40,7 +40,13 @@ export function mapUsage(usage: PiUsage): TokenUsage {
 // wrapper a bare `terminated`, so we are left pattern-matching terse words here.
 // If pi-ai ever forwards the original Error (or a fetch/dispatcher hook that lets
 // us capture the cause ourselves), classify on `code`/`cause` instead of text.
-function classifyPiAiError(message: string): string {
+function classifyPiAiError(message: string, status?: number): string {
+  if (status === 401) return 'AUTH'
+  if (status === 403) return 'PERMISSION_DENIED'
+  if (status === 402) return QUOTA_EXCEEDED_CODE
+  if (status === 429) return isQuotaExceededError(message) ? QUOTA_EXCEEDED_CODE : 'RATE_LIMIT'
+  if (status === 400 || status === 413) return 'INVALID_REQUEST'
+  if (status !== undefined && status >= 500) return 'SERVER'
   // Go's net/http2 reports a reset stream as `stream error: stream ID <n>; <code>`, and Go-based
   // gateways relay that text verbatim. The ID is an arbitrary number, so this runs before the
   // status patterns below can read it as an HTTP status.
@@ -73,11 +79,25 @@ function classifyPiAiError(message: string): string {
   return 'PI_AI_ERROR'
 }
 
+/** Retain only HTTP failure facts, not credentials or unrelated response headers. */
+function responseFailureFacts(response: ProviderResponse | undefined): Pick<LlmFailure, 'status' | 'requestId' | 'providerRetryAfterMs'> {
+  if (response === undefined) return {}
+  const headers = new Headers(response.headers)
+  const retry = headers.get('retry-after')
+  const wait = retry === null ? NaN : /^\d+(?:\.\d+)?$/u.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()
+  const id = headers.get('request-id') ?? headers.get('x-request-id') ?? headers.get('x-deepseek-request-id')
+  return { status: response.status,
+    ...id ? { requestId: ProviderRequestId(id) } : {},
+    ...Number.isFinite(wait) && wait > 0 ? { providerRetryAfterMs: wait } : {},
+  }
+}
+
 /**
  * Map a terminal pi-ai event to the harness finish reason.
  * @param message - the assistant message carried by the `done` or `error` event.
  * @param contextWindow - resolved catalog capacity for usage-based overflow detection.
  * @param purpose - an explicit turn-limit error during compaction retains its dedicated code.
+ * @param response - last observed HTTP response; omission leaves status and headers unknown.
  * @returns the mapped harness reason. Other context errors, `stop` usage above
  *   `contextWindow`, and zero-output `length` usage that fills the window map
  *   to `CONTEXT_WINDOW_EXCEEDED`; a `stop` with no content blocks maps to an
@@ -85,16 +105,19 @@ function classifyPiAiError(message: string): string {
  *   to non-retryable `PI_AI_ERROR` failures. HTTP 401 maps to `AUTH`; HTTP 403
  *   maps to `PERMISSION_DENIED`, preserving the provider's refusal message.
  */
-export function mapStopReason(message: AssistantMessage, contextWindow?: number, purpose?: GenerateOptions['purpose']): FinishReason {
+export function mapStopReason(message: AssistantMessage, contextWindow?: number, purpose?: GenerateOptions['purpose'], response?: ProviderResponse): FinishReason {
+  const facts = responseFailureFacts(response)
+  const refused = response?.status === 401 || response?.status === 403
   const overflow = message.stopReason === 'error' && message.errorMessage !== undefined
     ? contextOverflowCode(message.errorMessage, purpose)
     : undefined
-  if (overflow !== undefined || isContextOverflow(message, contextWindow)) {
+  if (!refused && (overflow !== undefined || isContextOverflow(message, contextWindow))) {
     return {
       kind: 'error',
       failure: {
         message: message.errorMessage ?? `pi-ai detected context overflow for model "${message.model}"`,
         code: overflow ?? CONTEXT_WINDOW_EXCEEDED_CODE,
+        ...facts,
       },
     }
   }
@@ -129,7 +152,7 @@ export function mapStopReason(message: AssistantMessage, contextWindow?: number,
     }
     case 'error': {
       const text = message.errorMessage ?? 'pi-ai stream error'
-      return { kind: 'error', failure: { message: text, code: classifyPiAiError(text) } }
+      return { kind: 'error', failure: { message: text, code: classifyPiAiError(text, response?.status), ...facts } }
     }
   }
 }
@@ -165,6 +188,7 @@ function serializeArguments(parsed: ToolCall['arguments'], streamed: string): st
  *   in-band terminal error an aborted finish.
  * @param requestedModel - request model identity recorded for durable replay.
  * @param purpose - auxiliary request kind for classifying terminal errors.
+ * @param response - reads the last observed HTTP response at settlement; omission leaves response facts unknown.
  * @returns the harness chunks, ending with `usage` then `finish`; throws
  *   `LlmError` (`STREAM_CLOSED`) if the source ends without a terminal event.
  */
@@ -174,6 +198,7 @@ export async function* toStreamChunks(
   callerSignal?: AbortSignal,
   requestedModel?: string,
   purpose?: GenerateOptions['purpose'],
+  response?: () => ProviderResponse | undefined,
 ): AsyncGenerator<StreamChunk> {
   // pi-ai contentIndex ↔ our block index map 1:1 (both count blocks from 0
   // in stream order), but we track ids per index for tool calls.
@@ -242,7 +267,7 @@ export async function* toStreamChunks(
         yield { type: 'usage', usage: mapUsage(event.message.usage) }
         yield {
           type: 'finish',
-          reason: mapStopReason(event.message, contextWindow, purpose),
+          reason: mapStopReason(event.message, contextWindow, purpose, response?.()),
           replayState: toPiReplayState(event.message, requestedModel),
         }
         return
@@ -254,7 +279,7 @@ export async function* toStreamChunks(
           type: 'finish',
           reason: mapStopReason(
             callerSignal?.aborted ? { ...event.error, stopReason: 'aborted' } : event.error,
-            contextWindow, purpose,
+            contextWindow, purpose, response?.(),
           ),
         }
         return

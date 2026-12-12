@@ -1,0 +1,7 @@
+.action {
+  align-self: center;
+  max-width: 100%;
+  border: 0;
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-elevation-panel);
+}

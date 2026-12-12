@@ -31,6 +31,8 @@ import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Service } from '@deepseek-ai/cordis'
+import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
+import { SyncedConfigPublisher } from './config-sync.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
 import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
@@ -46,6 +48,13 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** The web plugin table (provided by the client-modules node half). */
     clientModules: ClientModuleRegistry
+  }
+}
+
+declare module '@deepseek-ai/cordis-plugin-loader' {
+  interface EntryOptions {
+    /** Explicit per-package script-global isolation; omitted or null keeps main-page execution. */
+    __unstable_enable_client_isolation?: 'script' | null
   }
 }
 
@@ -87,6 +96,7 @@ interface ClientPackageSource extends ResolvedPkgMeta {
   baseUrl: string
   /** Stable cache and contribution key for this source. */
   sourceKey: string
+  isolation?: 'script'
 }
 
 /** Recovery instruction shared by grouped startup and steady-state bundle diagnostics. */
@@ -622,6 +632,7 @@ export class ClientModuleRegistry extends Service {
   private previousBatchResponses = new Map<string, LazyResponse>()
   private flushQueued = false
   private composed: WebBootGraph
+  private readonly synced: SyncedConfigPublisher
 
   /**
    * Build the service: subscribe, seed, and run the activation flush.
@@ -634,6 +645,10 @@ export class ClientModuleRegistry extends Service {
     // The client build fixes this read into the built Host artifact.
     const commit = process.env.DSH_CLIENT_COMMIT_HASH
     this.release = commit === undefined ? { version } : { version, commit }
+    this.synced = new SyncedConfigPublisher(ctx, () => {
+      this.composed = this.compose()
+      this.notifyGraphChanged()
+    })
     // Subscribe before seeding so a fiber arriving mid-activation lands in the
     // same dirty set (Set idempotence makes the overlap harmless). An entry-less
     // fiber is a child plugin or a manual mount — never a loader row; O(1) drop.
@@ -678,6 +693,17 @@ export class ClientModuleRegistry extends Service {
    */
   graph(): WebBootGraph {
     return this.composed
+  }
+
+  /**
+   * Project a graph for one authenticated caller; only the owner receives effective public volatile values.
+   * @param principal - Authenticated peer identity; absence and every non-owner kind receive schema defaults.
+   * @returns Public graph for non-owners, or an owner-specific graph with its own revision.
+   */
+  graphForPrincipal(principal: Principal | undefined): WebBootGraph {
+    if (principal?.kind !== 'owner') return this.composed
+    const entries = this.synced.ownerEntries(this.composed.entries)
+    return { ...this.composed, entries, rev: shortHash(JSON.stringify({ entries, batches: this.composed.batches })) }
   }
 
   /**
@@ -734,7 +760,7 @@ export class ClientModuleRegistry extends Service {
     if (rev === record.entry.rev) return rev
     const bundle = readFileSync(record.meta.clientPath)
     record.baseline = baseline
-    record.entry = graphRow(id, rev, record.meta)
+    record.entry = { ...graphRow(id, rev, record.meta), ...(record.entry.isolation === undefined ? {} : { isolation: record.entry.isolation }) }
     record.bundle = bundle
     this.composed = this.compose()
     for (const notify of this.rebuildListeners) {
@@ -772,13 +798,13 @@ export class ClientModuleRegistry extends Service {
   }
 
   private compose(): WebBootGraph {
-    const entries = orderByModuleGraph([...this.table.values()].map(record => record.entry))
+    const entries = this.synced.apply(orderByModuleGraph([...this.table.values()].map(record => record.entry)), this.table)
     const bootstrap = PARSER_PRELOAD_IDS
       .map(id => this.table.get(id))
       .filter((record): record is WebPluginRecord => record !== undefined)
     const bootstrapIds = new Set(bootstrap.map(record => record.entry.id))
     const application = entries
-      .filter(entry => !bootstrapIds.has(entry.id))
+      .filter(entry => !bootstrapIds.has(entry.id) && entry.isolation !== 'script')
       .map(entry => this.table.get(entry.id))
       .filter((record): record is WebPluginRecord => record !== undefined)
     const artifacts: BatchArtifact[] = []
@@ -1036,7 +1062,15 @@ export class ClientModuleRegistry extends Service {
     }
     const resolved = this.resolveMeta(loaderName, baseUrl)
     if (resolved === null) return undefined
-    return { ...resolved, loaderName, baseUrl, sourceKey: this.sourceKey(loaderName, baseUrl) }
+    const isolation = entry.options.__unstable_enable_client_isolation
+    if (isolation !== undefined && isolation !== null && isolation !== 'script') {
+      throw new Error(`client-modules: ${resolved.packageName} script isolation mode must be script`)
+    }
+    if (isolation === 'script' && resolved.meta.immediately) {
+      throw new Error(`client-modules: ${resolved.packageName} cannot isolate scripts of a stage-one row`)
+    }
+    return { ...resolved, loaderName, baseUrl, sourceKey: this.sourceKey(loaderName, baseUrl),
+      ...(isolation === 'script' ? { isolation } : {}) }
   }
 
   private reconcilePackage(packageName: string): boolean {
@@ -1054,12 +1088,18 @@ export class ClientModuleRegistry extends Service {
     }
     const source = sources[0]
     if (source === undefined) return this.table.delete(packageName)
-    if (this.table.get(packageName)?.sourceKey === source.sourceKey) return false
+    const current = this.table.get(packageName)
+    if (current?.sourceKey === source.sourceKey) {
+      if (current.entry.isolation === source.isolation) return false
+      current.entry = { ...graphRow(packageName, current.entry.rev, source.meta),
+        ...(source.isolation === undefined ? {} : { isolation: source.isolation }) }
+      return true
+    }
     // Startup and HMR share revisions so unchanged artifacts survive a server restart.
     const snapshot = this.initialBundleSnapshot(packageName, source.meta.clientPath)
     const rev = artifactRevision(snapshot.baseline)
     this.table.set(packageName, {
-      entry: graphRow(packageName, rev, source.meta),
+      entry: { ...graphRow(packageName, rev, source.meta), ...(source.isolation === undefined ? {} : { isolation: source.isolation }) },
       loaderName: source.loaderName,
       sourceKey: source.sourceKey,
       meta: source.meta,

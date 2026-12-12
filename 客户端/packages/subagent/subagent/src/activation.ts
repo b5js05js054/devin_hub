@@ -128,7 +128,7 @@ export function requireLocalActivation(activation: Activation): LocalActivation 
 }
 
 /**
- * Retain local failures whose turn ending could not be committed.
+ * Retain failed activations even when claimed input is returned to their inbox.
  * @param activation - exact local Agent and epoch receiving the scoped observers.
  * @param wake - notify its settlement watcher when failure changes readiness.
  */
@@ -141,6 +141,7 @@ export function observeLocalFailure(activation: LocalActivation, wake: () => voi
   })
   child.ctx.on('session/event', (session, event) => {
     if (session === child.session && event.type === 'turn/end'
+      && event.data.reason.kind !== 'error'
       && activation.failureAt !== undefined && event.seq >= activation.failureAt) {
       activation.failureAt = undefined
     }

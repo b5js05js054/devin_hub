@@ -10,13 +10,14 @@ Desktop product events use the optional [product analytics service](../product-a
 
 ## Summary
 
-Use this package to render a browser chat from recorded Session conversations, including historical images, localized actions, and restored scroll position. Work-details modes control reasoning previews and process visibility without hiding final answers; Verbose keeps completed-turn process rows visible. Local transcript and steering submissions appear immediately, remain in their original surface, and disappear atomically when authoritative Session records arrive, while queued submissions stay outside Chat. The package does not assemble or modify model requests.
+Use this package to render a browser chat from recorded Session conversations, including historical images, localized actions, and restored scroll position. Work-details modes control reasoning previews and process visibility without hiding Assistant replies; Verbose keeps completed-turn process rows visible. Local transcript and steering submissions appear immediately, remain in their original surface, and disappear atomically when authoritative Session records arrive, while queued submissions stay outside Chat. The package does not assemble or modify model requests.
 
 File-mention providers receive the viewed Session ID with the closing-turn owner, so links into inherited history can address the fork itself.
 
 ## Table of Contents
 
 - [Reference previews](#reference-previews)
+- [Markdown fences](#markdown-fences)
 - [Hidden Chat rows](#system-prompt-row)
 - [Command and failure rows](#command-and-failure-rows)
 - [Turn token usage](#turn-token-usage)
@@ -46,6 +47,13 @@ The session-scoped `conversation.chat.user.content` Factory renders only the use
 Standalone Markdown images show contained previews and open the shared image lightbox; local paths resolve against the viewed workspace after settlement. Image file links keep their sidebar activation and show a thumbnail after hover dwell or keyboard focus. Escape dismisses the thumbnail. Failed images retain a localized status and their description; no duplicate-image filtering is applied.
 
 Settings → General → Open chat links in selects the destination for ordinary clicks on Chat HTTP(S) links: In-App Sidebar (default) opens a new right-Sidebar Browser tab, while Default Browser opens an external tab. The setting follows Keyboard shortcuts and is shown only while the Sidebar Browser is available. If the Sidebar Browser is not registered, both choices use the external browser; modified clicks retain native behavior. The `ui-chat.linkOpening` preference persists on the Host for authenticated browsers and stays process-local when settings cannot persist writes. Sent file references and skills confirmed by the message’s logged invocation also open in the right Sidebar. File paths use the viewed Session; skill names resolve through its current input-trigger source. Both use the prose file-link dotted underline on hover or focus. Sessions, directories, and command labels remain non-navigating references.
+
+<a id="markdown-fences"></a>
+## Markdown fences
+
+Chat delegates each language-tagged fence to the Session-scoped `conversation.chat.markdown.fence` Hoc slot with normalized `lang`, original `code`, `meta`, and document `streaming` state. The innermost content is the ordinary localized code block, including for unknown languages. Built-in `math` renders display TeX only after settlement; while streaming it keeps the source. Built-in `diff` and `patch` render unified-diff rows without changing copied source. Malformed TeX retains its local KaTeX error display.
+
+A contribution uses `slots.inject` for the declaration lifetime, a language `key` (or `*`), and its own `id`; it can wrap `children` or replace that fence. A crashed layer falls back to its inner content only for that fence, reports once, and remains bypassed until that mounted layer is removed. Healthy sibling fences and surrounding Markdown remain available. Unloading the contribution restores the inner content; remounting it retries the failed layer. Chat unload removes its declarations and built-in contributions.
 
 <a id="system-prompt-row"></a>
 ## Hidden Chat rows
@@ -88,11 +96,13 @@ The completed-turn action footer follows the recorded Turn end. Its action row s
 <a id="turn-process-folding"></a>
 ## Turn Process Folding
 
+Chat renders one localized divider at the latest loaded inherited `session/end-seed` marker. The [Conversation binding](../ui-conversation/README.md#conversation-assembly), not Chat, selects the folded window shared by every target. While that binding reports withheld inherited rows, Chat hides Load earlier, requests no older pages, and excludes the whole-log outline from its turn rail. A child whose inherited marker is outside the loaded window retains ordinary history navigation.
+
 During uninterrupted following, local transcript and steering echoes remain mounted through Inbox acceptance and claim until the durable message arrives, without triggering tail following twice. Pending steering follows Inbox order across clients, using matching local echoes in place. Admitted local steering also suppresses matching stale Inbox rows until the claim projection arrives; steering without a locally tracked submission continues to follow the Inbox projection. After reconnect, Host-owned rows replace receipt-confirmed local echoes; a claim awaiting admission may briefly have no bubble.
 
 When Chat ends with an open Turn control and that Turn has no visible input, the first local transcript echo precedes the control. Other echoes remain at the flow tail. The control and echoes share one keyed list, so arrival of the control preserves the echo's mounted identity. Durable inputs replace their matching echoes in the same render.
 
-Work-details modes control process-group display and reasoning previews. Compact, Standard, and Detailed fold eligible completed Turns without hiding the final answer; Verbose retains the duration/status header without a collapse action and shows historical process rows directly. The [business-rule reference](src/client/conversation-nodes/README.md#display-modes) contains the mode table, title behavior, whole-Turn eligibility, clocks, and disclosure resets.
+Work-details modes control process-group display and reasoning previews. Compact, Standard, and Detailed fold eligible completed Turns while keeping every Assistant reply visible; Verbose retains the duration/status header without a collapse action and shows historical process rows directly. The [business-rule reference](src/client/conversation-nodes/README.md#display-modes) contains the mode table, title behavior, whole-Turn eligibility, clocks, and disclosure resets.
 
 The Settings row below Work details offers an [independent collapse-timing preference](src/client/conversation-nodes/README.md#collapse-timing), saved through the same Host profile configuration.
 
@@ -100,6 +110,8 @@ The Settings row below Work details offers an [independent collapse-timing prefe
 
 <a id="grouped-rendering"></a>
 ## Grouped rendering
+
+`ChatView` owns the session-scoped `conversation.chat.aside` list Slot beside the transcript. Each occurrence renders it outside the clipped transcript in a zero-height layer; a shared Conversation scrollport keeps that layer sticky. The layer publishes `--dsh-chat-aside-gutter`, including the Conversation end reserve. Occupants own their layout, localized copy, and interactive pointer targets.
 
 Chat registers its process Group Definition through `uiConversation.groups`. React renders the mixed `node`/`group` root sequence through stable Group and Node seats; group headers subscribe to data separately from member arrays. Settled group titles remain independent of the live-detail preference; only running titles update when that preference changes. [Process-group business rules](src/client/conversation-nodes/README.md#process-grouping) define segmentation and activity summaries.
 

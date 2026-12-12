@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Context } from '@deepseek-ai/cordis'
 import { ACCOUNT_QUOTA_EXCEEDED_CODE, APP_IDENTITY, LlmError, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
+import type {} from '@deepseek-ai/dsh-deepseek-auth'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { catalogModelInfo, registerDeepSeekProvider, resolveAdapterOptions } from '@deepseek-ai/dsh-llm-deepseek'
@@ -17,7 +18,7 @@ import type { AccountCatalog, CatalogRefusal } from './resolve-catalog.ts'
 
 export { Config } from './config.ts'
 export const name = 'llm-deepseek-account'
-export const inject = ['llm']
+export const inject = ['llm', 'deepseekAuth']
 
 const PROVIDER = 'deepseek-account'
 /** Header carrying the account token on Messages, Files, and model-listing requests. */
@@ -51,12 +52,17 @@ export function apply(ctx: Context, config: Config): void {
   const settings = () => resolveAccountOptions(plainAccountOptions(config), environment)
   settings()
   const supported = resolveAdapterOptions({}).models
-  const account = () => ctx.get('deepseekAccount')
+  ctx.effect(() => ctx.deepseekAuth.connect('account', PROVIDER, () => ({ baseURL: settings().protocol.baseURL })))
+  const accountAuthorization = (url: string) => ctx.deepseekAuth.authorize({
+    consumer: name, accepts: ['account'], billing: 'account', destination: { url },
+    connections: { account: { baseURL: url } },
+  })
   const resolveAuth = async (connection: ResolvedDeepSeekOptions): Promise<DeepSeekRequestAuth> => {
-    const token = await account()?.resolveToken(connection.baseURL)
-    if (token === undefined) throw new LlmError('Sign in to DeepSeek to use the account provider. The request destination must allow account authentication.', 'ACCOUNT_SIGN_IN_REQUIRED')
+    const authorization = await accountAuthorization(connection.baseURL)
+    if (authorization === undefined) throw new LlmError('Sign in to DeepSeek to use the account provider. The request destination must allow account authentication.', 'ACCOUNT_SIGN_IN_REQUIRED')
     return {
-      headers: { [TOKEN_HEADER]: token },
+      headers: authorization.headers,
+      ...(authorization.revoked === undefined ? {} : { revoked: authorization.revoked }),
       onRequestError: async (error) => {
         if (!(error instanceof LlmError)) return error
         if (error.code === QUOTA_EXCEEDED_CODE) {
@@ -64,15 +70,14 @@ export function apply(ctx: Context, config: Config): void {
         }
         if (error.failure.status !== 401) return error
         const rejected = new LlmError(error.message, 'ACCOUNT_TOKEN_INVALID', { ...error.failure, cause: error })
-        try { await account()?.rejectToken(token) }
-        catch (_credentialRemovalFailed) { /* Storage failure cannot replace the inference failure. */ }
+        await authorization.reject?.()
         return rejected
       },
     }
   }
   const catalog = new AccountModelCatalog({
     settings: () => settings().catalog,
-    token: async url => account()?.resolveToken(url),
+    token: async url => (await accountAuthorization(url))?.headers[TOKEN_HEADER],
     load: (url, token, signal) => requestModelListing(url, { [TOKEN_HEADER]: token }, signal),
     now: () => Date.now(),
     info: (message) => { console.info(LOG_TAG, message) },

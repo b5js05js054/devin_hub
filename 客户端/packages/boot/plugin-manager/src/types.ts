@@ -6,6 +6,20 @@ import type { PluginInventoryEntry } from '@deepseek-ai/dsh-host-plugin-inventor
 export type { PluginEntryId } from '@deepseek-ai/dsh-host-plugin-inventory/types'
 import type { PluginEntryId } from '@deepseek-ai/dsh-host-plugin-inventory/types'
 
+/** Long description of a listed bundle, with package-relative document identity. */
+export type BundleDetail =
+  | { readonly status: 'none' }
+  | { readonly status: 'found'; readonly origin: 'locale' | 'readme'; readonly path: string; readonly markdown: string }
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    /** The profile has no addressable local bundle with this name. */
+    'plugin-manager/unknown-bundle': { readonly name: string }
+    /** A declared detail could not be read; absence is returned separately. */
+    'plugin-manager/detail-unavailable': { readonly reason: 'invalid' | 'too-large' | 'denied' }
+  }
+}
+
 /** Reasons a profile control cannot modify its target. */
 export type ReadOnlyReason = 'management-required' | 'unaddressable'
 

@@ -15,13 +15,14 @@ import type { SessionFace } from '../contract/session.ts'
 import type {
   AgentContext, ISessions, SessionReading, SessionReadingSnapshot, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
 } from '../contract/sessions.ts'
-import type { SessionReferenceSource } from '../index.ts'
+import type { SessionReferenceSource, SessionRetainFacet } from '../index.ts'
 import { createScope, scopeIdentityOf, scopeOf as scopeTagOf } from '../scope.ts'
 import { SessionManager } from './manager.ts'
 import type { SessionRemotes } from './remotes.ts'
 import type { SessionListPhase, SessionSearchResultItem, SessionProjectionSnapshot } from './manager.ts'
 import type { Session } from './session.ts'
 import type { SessionListEntry } from './lineage.ts'
+import { EMPTY_RETAIN_INFO, retainedFacetKeys, shiftRetention } from './retention.ts'
 
 /** Session list row projected from the host list RPC plus live stream increments. */
 export interface SessionSummary {
@@ -33,7 +34,7 @@ export interface SessionSummary {
   cwd?: string
   parentId?: SessionId
   /** Coarse durable origin for navigation filtering; not a continuation capability. */
-  origin?: 'subagent'
+  origin?: 'subagent' | 'side'
   /** Format classification supplied by the Host list, when available. */
   formatStatus?: SessionListEntry['formatStatus']
   /** Host running state for `ids` members; a display fallback for other rows. */
@@ -142,14 +143,6 @@ function increasedForkTitle(title: string): string {
   }
   return `${title} (1)`
 }
-
-/** Source labels are dictionary keys, including names also present on Object.prototype. */
-function freezeRetainedBy(counts: Partial<Record<SessionReferenceSource, number>>): SessionRetainInfo['retainedBy'] {
-  Object.setPrototypeOf(counts, null)
-  return Object.freeze(counts)
-}
-
-const EMPTY_RETAIN_INFO: SessionRetainInfo = Object.freeze({ referenceCount: 0, retainedBy: freezeRetainedBy({}) })
 
 interface ScopeRecord {
   fiber: Fiber
@@ -297,11 +290,11 @@ export class ClientSessions implements ISessions {
   }
 
   retain(target: SessionTarget, options: SessionRetainOptions): SessionReference {
-    const { source, signal } = options
+    const { source, signal, facets } = options
     signal?.throwIfAborted()
     if (this.closed) throw new Error('Session Controller is disposed')
     const id = this.manager.resolveTarget(target)
-    const reference = this.retainScope(id, source)
+    const reference = this.retainScope(id, source, retainedFacetKeys(facets))
     try {
       reference.attachOpening(this.manager.get(id).open(), signal)
       return reference
@@ -575,23 +568,21 @@ export class ClientSessions implements ISessions {
     return this.scopes.get(id)?.binding
   }
 
-  private retainScope(id: SessionId, source: SessionReferenceSource): ClientSessionReference {
+  private retainScope(
+    id: SessionId, source: SessionReferenceSource,
+    facets: readonly SessionRetainFacet[] = [],
+  ): ClientSessionReference {
     const record = this.scopes.get(id) ?? this.materializeScope(id)
-    const previous = record.retention
-    record.retention = Object.freeze({
-      referenceCount: previous.referenceCount + 1,
-      retainedBy: freezeRetainedBy({ ...previous.retainedBy, [source]: (previous.retainedBy[source] ?? 0) + 1 }),
-    })
+    record.retention = shiftRetention(record.retention, source, facets, 1)
+    record.session.setHistoryRetained(record.retention.retainedFacets !== undefined)
     const reference = new ClientSessionReference(id, record, () => {
       if (!record.live) return
-      const count = record.retention.referenceCount - 1
-      const { [source]: sourceCount = 0, ...otherSources } = record.retention.retainedBy
-      const retainedBy = sourceCount > 1 ? { ...otherSources, [source]: sourceCount - 1 } : otherSources
-      record.retention = count === 0
-        ? EMPTY_RETAIN_INFO
-        : Object.freeze({ referenceCount: count, retainedBy: freezeRetainedBy(retainedBy) })
-      if (count === 0) this.retireScope(id, record)
-      else this.publishRetention(id)
+      record.retention = shiftRetention(record.retention, source, facets, -1)
+      if (record.retention.referenceCount === 0) this.retireScope(id, record)
+      else {
+        this.publishRetention(id)
+        if (this.scopes.get(id) === record) record.session.setHistoryRetained(record.retention.retainedFacets !== undefined)
+      }
     })
     if (this.list.getSnapshot().byId[id] === undefined && this.manager.subagentAddress(id) !== undefined) {
       this.projectList()

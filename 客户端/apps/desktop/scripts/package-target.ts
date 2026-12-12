@@ -479,7 +479,12 @@ export async function packageTarget(
         { cwd: APP_ROOT, env: electronBuilderEnv, timeoutMs: 60_000 })
     })
   }
-  await execute(['run', 'build:official'], buildEnv, REPOSITORY_ROOT)
+  // Local Windows installers use the official production build without the repository-wide
+  // test and script checks that run in the complete release build.
+  const buildArgs = target.name === 'win-x64' && invocation.unsigned
+    ? ['run', 'build:official', '--scope', 'artifacts']
+    : ['run', 'build:official']
+  await execute(buildArgs, buildEnv, REPOSITORY_ROOT)
   await execute(['run', 'release:pack', '--family', 'dsh', '--out', buildPaths.packedDsh, ...packArguments], buildEnv, REPOSITORY_ROOT)
   await execute([
     '--dir',

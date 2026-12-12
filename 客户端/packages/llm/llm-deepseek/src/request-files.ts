@@ -1,6 +1,7 @@
 /** Shared Files resolution, bounded stale-id recovery, and normalized-image diagnostics. */
 
-import type { RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
+import { resolveFilePolicy } from './file-store.ts'
+import type { AttachmentId, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { deadline } from '@deepseek-ai/dsh-timeout'
 import type { DeepSeekFileStore, DeepSeekFileConnection, DeepSeekFilePolicy } from './file-store.ts'
 import type { DeepSeekFileId } from './file-id.ts'
@@ -106,6 +107,45 @@ export class RequestFiles {
 
   /** Reset occurrence tracking before serializing the next HTTP attempt. */
   beginAttempt(): void { this.used = [] }
+
+  /** Resolve distinct images with bounded workers; any failure cancels sibling waits.
+   * @param versions - retained images keyed by attachment identity.
+   * @returns resolved Files ids, without publishing partial results.
+   */
+  async resolveAll(versions: ReadonlyMap<AttachmentId, RequestImageAttachment>): Promise<Map<AttachmentId, DeepSeekFileId>> {
+    const ids = new Map<AttachmentId, DeepSeekFileId>()
+    const pending = versions.entries()
+    const batch = new AbortController()
+    const signal = AbortSignal.any([this.signal, batch.signal])
+    const policy = resolveFilePolicy({ ...this.policy, uploadTimeoutMs: this.timeoutMs })
+    const worker = async (): Promise<void> => {
+      for (const [id, version] of pending) {
+        if (signal.aborted) return
+        using limit = deadline(signal, this.timeoutMs, 'DEEPSEEK_FILES_API_TIMEOUT')
+        try {
+          const result = await this.files.ensureUploaded(version, this.connection, policy, limit.signal)
+          ids.set(id, result.record.fileId)
+        } catch (error) {
+          batch.abort(new FileResolutionFailure(error))
+          return
+        }
+        this.activity()
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(versions.size, policy.uploadConcurrency) }, worker))
+    this.signal.throwIfAborted()
+    batch.signal.throwIfAborted()
+    return ids
+  }
+
+  /** Record each occurrence in wire order after all images resolve.
+   * @param version - deterministic request image.
+   * @param fileId - resolved Files id.
+   * @param location - occurrence for provider diagnostics.
+   */
+  record(version: RequestImageAttachment, fileId: DeepSeekFileId, location: ImageWireLocation): void {
+    this.used.push({ version, fileId, location })
+  }
 
   /**
    * Resolve a retained image under its own upload deadline.

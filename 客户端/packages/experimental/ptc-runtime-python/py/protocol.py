@@ -42,15 +42,19 @@ class Namespace(_NamespaceRequired, total=False):
     errorClass: ErrorClass
 
 
-class BootMessage(TypedDict):
-    """Host → child, first frame on fd 3. Carries every cap and the namespaces."""
-
+class _BootMessageRequired(TypedDict):
     type: Literal["boot"]
     cpuSeconds: int
     addressSpaceBytes: int
     maxLogBytes: int
     maxValueBytes: int
     namespaces: "list[Namespace]"
+
+
+class BootMessage(_BootMessageRequired, total=False):
+    """Host → child: caps, namespaces, and optional completion discard selection."""
+
+    discardCompletion: bool
 
 
 class RunMessage(TypedDict):

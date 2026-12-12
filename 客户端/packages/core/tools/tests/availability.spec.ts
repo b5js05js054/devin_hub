@@ -45,6 +45,30 @@ class CapabilityRuntime extends PtcRuntime {
 }
 
 describe('ToolRuntime availability projection', () => {
+  it('gates declarations and execution per Agent without making unavailable tools discoverable', async () => {
+    const ctx = await mount({ discovery: true })
+    const first = await mint(ctx, 'selected-first')
+    const second = await mint(ctx, 'unselected-second')
+    const selected = new WeakSet<object>()
+    ctx.tools.register(tool('dynamic'), { available: scope => scope !== undefined && selected.has(scope) })
+    expect(ctx.tools.get('dynamic', first.agent)).toBeUndefined()
+    expect(ctx.tools.schemas(first.agent).some(value => value.name === 'dynamic')).toBe(false)
+    expect(ctx.tools.availability(first.agent).discoverable).toEqual([])
+    expect(ctx.tools.isAdmitted('dynamic', first.agent)).toBe(true)
+    const call = (agent: Agent) => ctx.tools.execute({ agent, signal, name: 'dynamic', arguments: {}, callId: ToolCallId('gated') })
+    expect((await call(first.agent)).isError).toBe(true)
+    selected.add(first.agent)
+    expect(ctx.tools.get('dynamic', first.agent)?.name).toBe('dynamic')
+    expect((await call(first.agent)).isError).toBe(false)
+    expect((await call(second.agent)).isError).toBe(true)
+    const lift = first.scope.ctx.tools.restrict({ deny: ['dynamic'] })
+    expect(ctx.tools.isAdmitted('dynamic', first.agent)).toBe(false)
+    expect((await call(first.agent)).isError).toBe(true)
+    lift()
+    selected.delete(first.agent)
+    expect((await call(first.agent)).isError).toBe(true)
+  })
+
   it.each([
     { language: 'typescript', direct: ['run_code'], nested: ['nested', 'tool_discovery'], status: 'available' },
     { language: 'unrenderable', direct: [], nested: [], status: 'unsupported-language' },

@@ -1,0 +1,6 @@
+{
+  "name": "@deepseek-ai/f52-config-fixture",
+  "type": "module",
+  "exports": { ".": "./plugin.ts", "./client": "./client.js" },
+  "dsh": { "client": { "platform": "web" } }
+}

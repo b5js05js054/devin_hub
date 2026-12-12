@@ -73,6 +73,8 @@ import { discoverModels } from './discovery.ts'
 import type { StoredModelDiscoveryProfile } from './discovery.ts'
 import { registerPiAiFlows } from './login.ts'
 import { providerDefaultsOf } from './provider-data.ts'
+import { PiAiProviderRegistry, routesInEffect } from './registry.ts'
+import type { PiAiRowRoutes } from './registry.ts'
 
 export { PiAiAdapter } from './adapter.ts'
 export type { PiAiAdapterOptions } from './adapter.ts'
@@ -87,8 +89,10 @@ export type {
   PiAiReasoningEfforts,
   PiAiThinkingFormat,
   ResolvedPiAiProviderProfile,
+  ProviderRowConfig,
 } from './config.ts'
 export { recordKeyFor } from './auth.ts'
+export type { PiAiProviderRegistration, PiAiProviders } from './registry.ts'
 export { supportedProtocols } from './provider.ts'
 
 export const name = 'llm-pi-ai'
@@ -128,6 +132,7 @@ function registrationFacts(profiles: ReadonlyMap<string, ResolvedPiAiProviderPro
 function directoryEntries(
   profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>,
   settingsNs: string,
+  rows: ReadonlyMap<string, string>,
 ): LlmConfigurableProvider[] {
   const entries = new Map<string, LlmConfigurableProvider>()
   const declare = (provider: string, displayName: string, error?: string): void => {
@@ -135,8 +140,7 @@ function directoryEntries(
     entries.set(provider, {
       provider,
       displayName,
-      settingsNs,
-      settingsPath: ['providers', provider],
+      ...rows.has(provider) ? { settingsNs: rows.get(provider) as string, settingsPath: [] } : { settingsNs, settingsPath: ['providers', provider] },
       // Membership of the installed catalog, not of the settings document:
       // narrowing a shipped provider's models stores a profile too, and that
       // route is still one pi-ai knows.
@@ -165,7 +169,7 @@ export function apply(ctx: Context, config: Config): void {
    * stored configuration remains visible after an installed catalog changes.
    * Scalar configuration errors still reject resolution.
    */
-  const profiles = (): ReadonlyMap<string, ResolvedPiAiProviderProfile> => {
+  const own = (): ReadonlyMap<string, ResolvedPiAiProviderProfile> => {
     const raw = config.providers.get()
     if (raw === lastRaw && memoized !== undefined) return memoized
     const next = resolveProfiles(structuredClone(raw) as import('./config.ts').Options['providers'], 'deferred')
@@ -173,7 +177,15 @@ export function apply(ctx: Context, config: Config): void {
     memoized = next
     return next
   }
-  profiles()
+  own()
+  let rows: PiAiRowRoutes = { before: new Map(), after: new Map() }
+  let laid: { own: ReturnType<typeof own>; rows: PiAiRowRoutes; routes: ReturnType<typeof routesInEffect> } | undefined
+  const routes = (): ReturnType<typeof routesInEffect> => {
+    const dict = own()
+    if (laid?.own !== dict || laid.rows !== rows) laid = { own: dict, rows, routes: routesInEffect(dict, rows) }
+    return laid.routes
+  }
+  const profiles = (): ReadonlyMap<string, ResolvedPiAiProviderProfile> => routes().profiles
   ctx.on('internal/config', function (this: import('@deepseek-ai/cordis').Fiber, _raw, next) {
     const raw: unknown = next()
     if (this !== ctx.fiber) return raw
@@ -244,7 +256,7 @@ export function apply(ctx: Context, config: Config): void {
   let directory: DirectoryRegistrationHandle | undefined
   let directoryFacts: unknown
   const ensureDirectory = (): void => {
-    const entries = directoryEntries(profiles(), settingsNs)
+    const entries = directoryEntries(profiles(), settingsNs, routes().rows)
     if (deepEqualJson(entries, directoryFacts)) return
     // Atomic replace, never dispose-then-register: a route another adapter
     // family already declares (a profile keyed `deepseek-official`) would
@@ -317,6 +329,19 @@ export function apply(ctx: Context, config: Config): void {
     catch (error) {
       ctx.logger.error('llm-pi-ai: configuration conflicts with an existing provider route')
       ctx.logger.error(error)
+    }
+  })
+  new PiAiProviderRegistry(ctx, (next) => {
+    const previous = rows
+    rows = next
+    try {
+      ensureRegistrationFacts()
+      ensureDirectory()
+    } catch (error) {
+      rows = previous
+      ensureRegistrationFacts()
+      ensureDirectory()
+      throw error
     }
   })
 }

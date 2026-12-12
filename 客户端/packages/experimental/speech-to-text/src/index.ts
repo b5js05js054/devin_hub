@@ -7,7 +7,10 @@ import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { SpeechPreparationOptions, SpeechProvider, SpeechProviderId, SpeechProviderInfo, SpeechSnapshot, SpeechSelectionPatch, SpeechRequest, SpeechSpec, Transcript } from './types.ts'
 
+import { SpeechTranscriptionError } from './failure.ts'
+
 export type * from './types.ts'
+export { SpeechTranscriptionError } from './failure.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -20,6 +23,8 @@ declare module '@deepseek-ai/cordis' {
 export interface Config {
   /** Registered provider selected when the caller omits an id. */
   defaultProvider: Volatile<string>
+  /** Providers considered in order for `auto`; omitted keeps legacy explicit routing. */
+  autoOrder?: readonly string[]
   /** Provider language hint selected when the caller omits one. */
   language: Volatile<string>
 }
@@ -36,6 +41,7 @@ export default class SpeechToText extends Service {
   static Config = z.object({
     defaultProvider: z.string().min(1).required().volatile(),
     language: z.string().min(1).default('auto').volatile(),
+    autoOrder: z.array(z.string().min(1)).default([]),
   })
 
   private readonly providers = new Map<SpeechProviderId, Registration>()
@@ -46,6 +52,9 @@ export default class SpeechToText extends Service {
 
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'speechToText')
+    const order = config.autoOrder ?? []
+    if (order.includes('auto')) throw new Error('Speech provider id auto is reserved')
+    if (config.defaultProvider.get() === 'auto' && order.length === 0) throw new Error('Automatic speech selection requires a non-empty autoOrder')
     this.entryId = ctx.fiber.entry?.options.id
     ctx.on('loader/volatile-update', () => { this.changed() })
     ctx.effect(() => async () => {
@@ -62,6 +71,7 @@ export default class SpeechToText extends Service {
    */
   register(provider: SpeechProvider): () => Promise<void> {
     this.lifetime.signal.throwIfAborted()
+    if (provider.info.id === 'auto') throw new Error('Speech provider id auto is reserved')
     if (this.providers.has(provider.info.id)) throw new Error(`Speech provider already registered: ${provider.info.id}`)
     const registration: Registration = { provider, lifetime: new AbortController(), pending: new Set(),
       unsubscribe: provider.preparation?.subscribe(() => { this.changed() }) ?? (() => {}) }
@@ -123,7 +133,9 @@ export default class SpeechToText extends Service {
   snapshot(): SpeechSnapshot {
     return { providers: [...this.providers.values()].map(({ provider }) => ({ ...provider.info,
       preparation: provider.preparation?.snapshot() ?? { phase: 'ready' },
-    })), selection: { providerId: this.config.defaultProvider.get() as SpeechProviderId, language: this.config.language.get() } }
+    })), selection: this.config.defaultProvider.get() === 'auto'
+      ? { mode: 'auto', providerId: this.automaticProvider(false)?.info.id ?? (this.config.autoOrder?.[0] ?? '') as SpeechProviderId, language: this.config.language.get() }
+      : { providerId: this.config.defaultProvider.get() as SpeechProviderId, language: this.config.language.get() } }
   }
 
   /**
@@ -135,10 +147,30 @@ export default class SpeechToText extends Service {
     const settings = this.ctx.get('settings')
     const entry = this.entryId
     if (settings === undefined || entry === undefined) throw new Error('Speech selection requires the settings service and a profile entry')
-    const id = patch.providerId ?? this.config.defaultProvider.get() as SpeechProviderId
-    this.selectedProvider(id, patch.language ?? this.config.language.get())
+    const id = patch.providerId ?? this.config.defaultProvider.get()
+    const language = patch.language ?? this.config.language.get()
+    if (id === 'auto') {
+      this.automaticProvider()
+      if (![...this.providers.values()].some(row => row.provider.info.languages.includes(language))) {
+        throw new Error(`No speech provider supports language: ${language}`)
+      }
+    } else this.selectedProvider(id as SpeechProviderId, language)
     await settings.update(entry, { ...patch.providerId === undefined ? {} : { defaultProvider: patch.providerId },
       ...patch.language === undefined ? {} : { language: patch.language } })
+  }
+
+  /** Automatic ordering never starts preparation or sends a recording. */
+  private automaticProvider(required: false): SpeechProvider | undefined
+  private automaticProvider(required?: true): SpeechProvider
+  private automaticProvider(required = true): SpeechProvider | undefined {
+    const order = this.config.autoOrder ?? []
+    if (order.length === 0) throw new Error('Automatic speech selection requires a non-empty autoOrder')
+    const registered = order.flatMap(id => this.providers.get(id as SpeechProviderId)?.provider ?? [])
+    const phase = (provider: SpeechProvider) => provider.preparation?.snapshot().phase ?? 'ready'
+    const provider = registered.find(value => ['ready', 'standby', 'waking'].includes(phase(value)))
+      ?? registered.find(value => !['unavailable', 'failed'].includes(phase(value))) ?? registered[0]
+    if (provider === undefined && required) throw new Error('Automatic speech providers are unavailable')
+    return provider
   }
 
   private selectedProvider(id: SpeechProviderId, language: string): SpeechProvider {
@@ -178,18 +210,41 @@ export default class SpeechToText extends Service {
    * @returns provider-pinned input for transcribe().
    */
   resolve(request: SpeechRequest): SpeechSpec {
-    const id = request.providerId ?? this.config.defaultProvider.get() as SpeechProviderId
+    const choice = request.providerId ?? this.config.defaultProvider.get()
     const language = request.language ?? this.config.language.get()
-    return { provider: this.selectedProvider(id, language), audio: request.audio, language }
+    if (choice !== 'auto') return { provider: this.selectedProvider(choice as SpeechProviderId, language), audio: request.audio, language }
+    const provider = this.automaticProvider()
+    const localFallbacks = provider.info.location !== 'cloud' ? [] : (this.config.autoOrder ?? []).flatMap((id) => {
+      const candidate = this.providers.get(id as SpeechProviderId)?.provider
+      if (candidate === undefined || candidate.info.location !== 'host-local'
+        || !['ready', 'standby', 'waking'].includes(candidate.preparation?.snapshot().phase ?? 'ready')) return []
+      return [{ provider: candidate, language: candidate.info.languages.includes(language) ? language : 'auto' }]
+    })
+    return { provider, audio: request.audio, language: provider.info.languages.includes(language) ? language : 'auto', localFallbacks }
   }
 
   /**
-   * Execute exactly the resolved provider; no fallback sends audio elsewhere.
+   * Execute the pinned provider. Automatic cloud routing may use a captured ready local provider after a classified failure;
+   * no cloud retry occurs.
    * @param spec - resolved input; a withdrawn or replaced registration is rejected.
    * @param signal - caller cancellation.
    * @returns final transcript after provider settlement.
    */
   async transcribe(spec: SpeechSpec, signal: AbortSignal): Promise<Transcript> {
+    try { return await this.execute(spec, signal) } catch (error) {
+      signal.throwIfAborted()
+      this.lifetime.signal.throwIfAborted()
+      if (!(error instanceof SpeechTranscriptionError) || error.code === 'invalid-audio' || spec.localFallbacks?.length === 0
+        || spec.localFallbacks === undefined) throw error
+      for (const local of spec.localFallbacks) {
+        signal.throwIfAborted()
+        return await this.execute({ provider: local.provider, language: local.language, audio: spec.audio }, signal)
+      }
+      throw error
+    }
+  }
+
+  private async execute(spec: SpeechSpec, signal: AbortSignal): Promise<Transcript> {
     signal.throwIfAborted()
     const registration = this.providers.get(spec.provider.info.id)
     if (registration?.provider !== spec.provider) throw new Error('Resolved speech provider is no longer registered')

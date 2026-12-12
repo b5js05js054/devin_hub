@@ -12,13 +12,15 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import type { AgentCancelCause, Session, SessionSeq, UserMessage } from '@deepseek-ai/dsh-session'
 export type { AgentCancelCause } from '@deepseek-ai/dsh-session'
-import type { Agent, InboxTarget } from './types.ts'
+import type { Agent, InboxTarget, ModelSelection } from './types.ts'
 export type { Agent, AgentOptions } from './types.ts'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 declare module '@deepseek-ai/dsh-system-prompt' {
   interface AssembleContext {
     /** Agent for this assembly; absent on diagnostics. When present, `scope` must identify the same agent. */
     agent?: Agent
+    /** Fixed choice for this step; absent outside Agent steps or on legacy drivers. */
+    modelSelection?: Readonly<ModelSelection>
   }
 }
 
@@ -30,6 +32,22 @@ export interface CancelOptions {
    * later turn and no canceled inbox splice is logged.
    */
   keepInbox?: boolean | undefined
+}
+
+/** Agent-owned durable model choices for future steps. */
+export interface Model {
+  /**
+   * Read the pending choice, latest used selection, or initial Agent options.
+   * @returns A detached choice, or undefined when no source names a complete route.
+   */
+  current(): Readonly<ModelSelection> | undefined
+
+  /**
+   * Record a choice for a later step; an in-flight step retains its captured choice.
+   * Equal recorded choices add no event. Selection remains recorded if later request preparation fails.
+   * @param selection - Complete route with optional explicit effort; omission follows adapter defaults.
+   */
+  select(selection: Readonly<ModelSelection>): void
 }
 
 /** Agent-owned access to pending work; concrete storage belongs to the driver. */
@@ -154,6 +172,8 @@ declare module './types.ts' {
     readonly options: AgentOptions
     /** The live session this agent drives; its log is the durable source of truth. */
     readonly session: Session
+    /** Durable future-step choices; absent on drivers not yet implementing model selection. */
+    readonly model?: Model
     /** Agent-owned access to durable pending work. */
     readonly inbox: Inbox
     /** The current lifecycle state, mirrored on every `agent/status` transition. */
@@ -299,13 +319,14 @@ declare module '@deepseek-ai/cordis' {
      * `next()` preserves the current messages.
      * @param payload.agent - the agent proposing the step.
      * @param payload.messages - messages removed from the inbox for this step.
+     * @param payload.modelSelection - fixed route for this step; absent on legacy drivers.
      * @param payload.turn - the turn that will own the step.
      * @param payload.step - the step proposed by the loop.
      * @param payload.signal - the current turn's cancellation signal.
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode waterfall
      */
-    'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
+    'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal; modelSelection?: Readonly<ModelSelection> }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
     /**
      * Replace the frozen call configuration. `await next()` yields the config
      * the machine would use (agent options on the first request, the logged

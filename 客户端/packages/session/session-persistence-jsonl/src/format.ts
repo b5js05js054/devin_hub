@@ -20,14 +20,22 @@ import type {
   SessionId,
   SessionLogOffset as SessionLogOffsetType,
 } from '@deepseek-ai/dsh-session'
-import { parseSessionFormatLogFilename, sessionFormatLogFilename, SessionFormatUnsupportedMigrationError } from '@deepseek-ai/dsh-session-format'
+import {
+  isSessionFormatJsonObject,
+  parseSessionFormatLogFilename,
+  sessionFormatLogFilename,
+  SessionFormatUnsupportedMigrationError,
+} from '@deepseek-ai/dsh-session-format'
 import type { SessionFormatEvent } from '@deepseek-ai/dsh-session-format'
 import type { SessionFormatRecovery, SessionFormatRestore } from '@deepseek-ai/dsh-session-format'
 import { sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
-import { assertV4RowAdmission, assertReleasedV4Relationships } from '@deepseek-ai/dsh-session-format-v3-to-v4'
+import {
+  assertV4RowAdmission, assertV4CatalogRowAdmission, assertReleasedV4Relationships,
+} from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import {
   SessionFormatUnsupportedError,
   sessionFormatVersionRefusal,
+  validateStoredEvents,
   type SessionStorageMetadata,
 } from '@deepseek-ai/dsh-session-persistence'
 
@@ -88,7 +96,7 @@ interface HeaderLine {
   cwd?: string
   parentSession?: SessionId
   isSeeded: boolean
-  origin?: 'subagent'
+  origin?: 'subagent' | 'side'
   delegationDepth: number
   agentPreset?: string
 }
@@ -179,7 +187,8 @@ function isHeaderLine(value: unknown): value is HeaderLine {
       || typeof (value as { parentSession?: unknown }).parentSession === 'string')
     && typeof (value as { isSeeded?: unknown }).isSeeded === 'boolean'
     && ((value as { origin?: unknown }).origin === undefined
-      || (value as { origin?: unknown }).origin === 'subagent')
+      || (value as { origin?: unknown }).origin === 'subagent'
+      || (value as { origin?: unknown }).origin === 'side')
     && ((value as { agentPreset?: unknown }).agentPreset === undefined
       || typeof (value as { agentPreset?: unknown }).agentPreset === 'string')
   )
@@ -497,6 +506,12 @@ export class SessionLogScanner {
     }
 
     if (this.issue !== undefined) {
+      // Complete suffix records still require admission; the strict restore retains only the prefix.
+      if (isSessionFormatJsonObject(decoded) && typeof decoded['type'] === 'string'
+        && !KNOWN_SESSION_EVENT_TYPES.has(decoded['type'])) {
+        validateStoredEvents(this.meta, [decoded as SessionEvent])
+      }
+      assertV4CatalogRowAdmission(decoded, KNOWN_SESSION_EVENT_TYPES)
       if (typeof decoded === 'object' && decoded !== null
         && (decoded as { type?: unknown }).type === 'turn/end') throw this.issue
       return

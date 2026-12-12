@@ -15,8 +15,8 @@
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-sdk-jsonrpc-server/use-this-package:
-  en: e136ff3a0b42cc22
-  zh: f6c4df5bbafa335f
+  en: 125f6d5bc9bb95d9
+  zh: 738889c642dcfd8f
 /deepseek-ai-dsh-sdk-jsonrpc-server/use-this-package/wiring:
   en: 47a33e9397e36e15
   zh: e6d173820f9ea6e5
@@ -27,8 +27,8 @@
   en: 784b68b5a498f2d5
   zh: 2c3c5a1490845179
 /deepseek-ai-dsh-sdk-jsonrpc-server/use-this-package/what-sdk-clients-can-do:
-  en: b4351b6b407fe65f
-  zh: 52d711d554d2ad33
+  en: ee245852e6d0e7b9
+  zh: dac8d9706e995c07
 /deepseek-ai-dsh-sdk-jsonrpc-server/use-this-package/shutdown-and-exit:
   en: 08c3858f53090f39
   zh: dfae960e11515b06
@@ -69,5 +69,5 @@
   en: a6d0b12d02961572
   zh: 92822e033db55980
 /deepseek-ai-dsh-sdk-jsonrpc-server/known-limitations-and-deferred-work/dev-note:
-  en: 583a835f84c55c33
-  zh: a4377e2c9bea8c4e
+  en: 7e26929d518cac78
+  zh: 8df184ebcd109e8c

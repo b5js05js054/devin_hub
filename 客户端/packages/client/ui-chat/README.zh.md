@@ -10,13 +10,14 @@ kind: "package-reference"
 
 ## 概述
 
-使用本包可在浏览器中渲染已记录的 Session 对话，包括历史图片、本地化操作和滚动位置恢复。工作步骤展示模式控制思考预览与过程显隐，不隐藏最终答案；完全展开模式保持已完成轮次的过程行可见。本地 transcript（文本记录）与 steering（中途引导）提交会立即显示并保留在原区域，在权威会话记录到达时原子地消失，而排队中的提交始终不进入 Chat。本包不组装或修改模型请求。
+使用本包可在浏览器中渲染已记录的 Session 对话，包括历史图片、本地化操作和滚动位置恢复。工作步骤展示模式控制思考预览与过程显隐，不隐藏任何 Assistant 回复；完全展开模式保持已完成轮次的过程行可见。本地 transcript（文本记录）与 steering（中途引导）提交会立即显示并保留在原区域，在权威会话记录到达时原子地消失，而排队中的提交始终不进入 Chat。本包不组装或修改模型请求。
 
 文件提及提供方同时接收当前查看的会话 ID 与收尾轮次的属主信息，因此继承历史中的链接可以指向 fork 自身。
 
 ## 目录
 
 - [引用预览](#reference-previews)
+- [Markdown 围栏](#markdown-fences)
 - [Chat 隐藏的行](#system-prompt-row)
 - [指令与失败行](#command-and-failure-rows)
 - [轮次 token 用量](#turn-token-usage)
@@ -46,6 +47,13 @@ Session 作用域的 `conversation.chat.user.content` Factory 只渲染用户内
 独立的 Markdown 图片以内嵌预览显示，点击打开共享图片浮层；本地路径在消息落定后基于当前查看的工作区解析。图片文件链接保持点击打开侧栏，鼠标停留或键盘聚焦时显示缩略图，Esc 关闭缩略图。图片加载失败时保留本地化状态与图片说明；不执行重复图片过滤。
 
 设置 → 通用设置 → 网页链接默认打开方式控制普通点击 Chat HTTP(S) 链接时的目标：「应用内侧边栏」（默认）打开新的右侧 Sidebar Browser tab，「默认浏览器」打开外部标签页。该设置项位于快捷键之后，仅在 Sidebar Browser 可用时显示。若 Sidebar Browser 未注册，两种选择均使用外部浏览器；带修饰键的点击保留原生行为。已认证浏览器的 `ui-chat.linkOpening` 偏好在 Host 上持久化，设置无法持久化写入时仅在当前进程内生效。已发送的文件引用及消息日志确认调用的 skill 也可在右侧栏打开预览。文件路径使用当前查看的 Session；skill 名称由该 Session 当前的输入触发源解析。两者悬停或聚焦时均使用正文文件链接的虚线下划线。会话、目录和命令标签仍只作为引用展示。
+
+<a id="markdown-fences"></a>
+## Markdown 围栏
+
+Chat 将每个带语言标记的围栏交给 Session 作用域的 `conversation.chat.markdown.fence` Hoc slot，传入规范化的 `lang`、原始 `code`、`meta` 以及文档的 `streaming` 状态。最内层始终为带本地化控件的普通代码块，未知语言也遵循此规则。内建 `math` 只在结算后显示 TeX 公式；流式期间保留源码。内建 `diff` 与 `patch` 显示统一差异行，不改变复制的源码。非法 TeX 保留局部 KaTeX 错误显示。
+
+贡献通过 `slots.inject` 跟随声明生命周期，使用语言 `key`（或 `*`）及自身 `id`，可以包装 `children` 或替换该围栏。层崩溃时，仅该围栏回退到内层内容，报告一次，并在该已挂载层移除前保持绕过。健全的兄弟围栏与周围 Markdown 仍然可用。卸载贡献恢复内层内容；重新挂载会重试失败的层。卸载 Chat 会移除其声明与内建贡献。
 
 <a id="system-prompt-row"></a>
 ## Chat 隐藏的行
@@ -88,11 +96,13 @@ Assistant 尝试结束且没有可见消息时，Chat 隐藏已发布的 Node，
 <a id="turn-process-folding"></a>
 ## 轮次过程折叠
 
+Chat 在最新已加载的继承 `session/end-seed` 标记处渲染一个本地化分隔行。由 [Conversation 绑定](../ui-conversation/README.zh.md#conversation-assembly)而非 Chat 选择全部目标共享的折叠窗口。绑定报告隐藏了继承行时，Chat 隐藏“加载更早”、不请求旧页，并从轮次轨道排除整份日志的大纲。继承标记不在已加载窗口内的子会话保留普通历史导航。
+
 正常在线时，本地 transcript 与 steering 回显在 Inbox 接受与领取期间保持挂载，直到持久消息到达，不会重复触发跟随底部。跨客户端的待处理 steering 遵循 Inbox 顺序，在匹配位置使用本地回显。已入档的本地 steering 还会排除匹配的旧 Inbox 行，直到领取投影到达；没有本地提交身份的 steering 仍按 Inbox 投影显示。重连后，Host 消息替代已有接收回执的本地回显；已领取但尚未入档时，气泡可能短暂消失。
 
 Chat 末尾为进行中的 Turn 控制行，且该轮尚无可见输入时，第一条本地 transcript 回显显示在控制行前。其他回显保留在正文末尾。控制行与回显共用一个 keyed 列表，因此控制行到达时不会重新挂载回显。持久输入在同一次渲染中替换匹配的回显。
 
-工作步骤展示模式控制过程组显示与推理预览。简洁、标准、详细模式收起符合条件的已完成轮次，不隐藏最终答案；完全展开模式保留时长或状态抬头，但不支持收起，历史过程行直接显示。[业务规则明细](src/client/conversation-nodes/README.zh.md#display-modes) 统一说明模式表、组头行为、整轮折叠资格、时钟与开合重置。
+工作步骤展示模式控制过程组显示与推理预览。简洁、标准、详细模式收起符合条件的已完成轮次，保留每条 Assistant 回复；完全展开模式保留时长或状态抬头，但不支持收起，历史过程行直接显示。[业务规则明细](src/client/conversation-nodes/README.zh.md#display-modes) 统一说明模式表、组头行为、整轮折叠资格、时钟与开合重置。
 
 工作步骤展示下方的设置行提供[独立的收起时机设置](src/client/conversation-nodes/README.zh.md#collapse-timing)，通过相同的 Host profile 配置保存。
 
@@ -100,6 +110,8 @@ Chat 末尾为进行中的 Turn 控制行，且该轮尚无可见输入时，第
 
 <a id="grouped-rendering"></a>
 ## 分组渲染
+
+`ChatView` 在正文旁拥有 Session 作用域的 `conversation.chat.aside` list Slot。每个视图实例都在裁切正文外的零高度层中渲染它；共享 Conversation 滚动区使该层保持 sticky。该层通过 `--dsh-chat-aside-gutter` 发布包含 Conversation 末端预留空间的侧边空隙。条目自行负责布局、本地化文案及可交互的指针目标。
 
 Chat 通过 `uiConversation.groups` 注册过程 Group Definition。React 通过稳定的 Group 与 Node 容器渲染混合 `node`/`group` 根序列，组头数据与成员数组分别订阅。已结束组的标题独立于实时详情偏好，只有运行中的标题在该偏好变化时更新。[过程分组业务规则](src/client/conversation-nodes/README.zh.md#process-grouping) 定义切分方式与活动摘要。
 

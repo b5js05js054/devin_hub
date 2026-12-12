@@ -26,12 +26,19 @@ import { ConversationViewRegistry } from './view-registry.ts'
 import { ConversationGroupRegistry } from './group-registry.ts'
 import { UserTextRegistry } from './user-text-registry.ts'
 
-/** Observable faces published for one Session's Conversation assembly. */
+declare module '@deepseek-ai/dsh-api-session-controller/client' {
+  interface SessionRetainFacetMap {
+    /** Fold the event window while held; the final release clears assembled views, not Session data. */
+    conversation: unknown
+  }
+}
+
+/** Observable faces following the Session only while its conversation facet is retained. */
 export interface ConversationBinding {
   readonly snapshot: ObservableSnapshot<ConversationSnapshot>
   /**
    * Identity-stable source of the latest turn number, undefined unless its start is loaded and it remains open.
-   * Turn changes publish synchronously, including without an active View.
+   * Turn changes publish synchronously while retained, including without an active View.
    */
   readonly openTurn: ObservableSnapshot<number | undefined>
   /**
@@ -49,6 +56,12 @@ export interface ConversationBinding {
   target<Target extends Extract<keyof ConversationViewSnapshotMap, string>>(
     target: Target,
   ): ObservableSnapshot<ConversationViewSnapshotMap[Target] | undefined>
+  /**
+   * Exclude loaded rows before the latest inherited session/end-seed marker, or reveal them.
+   * The marker stays visible; later prepended pages are not cut until full reassembly.
+   * @param folded - whether to withhold inherited history on full reassembly.
+   */
+  setInheritedHistoryFolded(folded: boolean): void
 }
 
 class BoundConversation implements ConversationBinding {
@@ -58,19 +71,26 @@ class BoundConversation implements ConversationBinding {
   private readonly targetSources = new Map<string, ObservableSnapshot<unknown>>()
   private revision = -1
   private frame: number | undefined
+  private following = false
+  private foldInherited = false
+  private inheritedHidden = false
+  private disposeRetained: () => void = () => {}
   private disposeFeed: () => void = () => {}
 
   constructor(
-    feed: SessionEventSource,
+    private readonly feed: SessionEventSource,
     private readonly assembler: ConversationNodeAssembler,
+    private readonly retained: ObservableSnapshot<boolean>,
   ) {
     this.viewStore = assembler
     this.snapshot = createSnapshotStore(this.currentSnapshot())
     this.openTurn = createSnapshotStore(assembler.openTurn())
-    this.replace(feed.getSnapshot())
-    this.disposeFeed = feed.subscribe(() => {
-      this.accept(feed.getSnapshot())
-    })
+  }
+
+  /** Subscribe after the Session scope owns disposal, including when initial folding fails. */
+  start(): void {
+    this.disposeRetained = this.retained.subscribe(() => { this.follow(this.retained.getSnapshot()) })
+    this.follow(this.retained.getSnapshot())
   }
 
   target<Target extends Extract<keyof ConversationViewSnapshotMap, string>>(
@@ -97,16 +117,51 @@ class BoundConversation implements ConversationBinding {
     this.openTurn.set(this.assembler.openTurn())
   }
 
-  rebuild(): void { this.publish(this.assembler.rebuildRegistry()) }
+  setInheritedHistoryFolded(folded: boolean): void {
+    if (folded === this.foldInherited) return
+    this.foldInherited = folded
+    if (this.following) this.replace(this.feed.getSnapshot())
+  }
+
+  rebuild(): void {
+    if (this.following) this.replace(this.feed.getSnapshot(), true)
+  }
 
   dispose(): void {
+    this.following = false
+    this.disposeRetained()
     this.cancelFrame()
     this.disposeFeed()
   }
 
-  private replace(window: SessionEventWindow): void {
+  private follow(retained: boolean): void {
+    if (retained === this.following) return
+    this.following = retained
+    this.cancelFrame()
+    if (!retained) {
+      this.disposeFeed()
+      this.disposeFeed = () => {}
+      this.inheritedHidden = false
+      this.publish(this.assembler.rebuildRegistry([], false))
+      return
+    }
+    this.disposeFeed = this.feed.subscribe(() => {
+      // An in-progress notification may already hold this callback after release.
+      if (this.following) this.accept(this.feed.getSnapshot())
+    })
+    this.replace(this.feed.getSnapshot(), true)
+  }
+
+  private replace(window: SessionEventWindow, rebuild = false): void {
+    const marker = this.foldInherited
+      ? window.entries.findLastIndex(entry => entry.event.type === 'session/end-seed' && entry.event.data.inherited === true)
+      : -1
+    const entries = marker > 0 ? window.entries.slice(marker) : window.entries
+    this.inheritedHidden = marker > 0
     this.revision = window.revision
-    this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))
+    this.publish(rebuild
+      ? this.assembler.rebuildRegistry(entries, window.hasMore || this.inheritedHidden)
+      : this.assembler.replaceWindow(entries, window.hasMore || this.inheritedHidden))
   }
 
   private accept(window: SessionEventWindow): void {
@@ -165,7 +220,9 @@ class BoundConversation implements ConversationBinding {
   }
 
   private flush(): void {
-    if (this.assembler.flush()) this.snapshot.set(this.currentSnapshot())
+    if (this.assembler.flush() || this.snapshot.getSnapshot().inheritedHistoryFolded !== this.inheritedHidden) {
+      this.snapshot.set(this.currentSnapshot())
+    }
     this.openTurn.set(this.assembler.openTurn())
   }
 
@@ -173,6 +230,7 @@ class BoundConversation implements ConversationBinding {
     return {
       views: this.viewStore,
       activeTargets: this.assembler.activityTargets(),
+      inheritedHistoryFolded: this.inheritedHidden,
     }
   }
 }
@@ -250,6 +308,7 @@ export class UiConversation extends Service {
     const binding = new BoundConversation(
       owner.eventSource,
       new ConversationNodeAssembler(this.events, this.views, this.groups),
+      this.retainedConversation(owner),
     )
     const record: BindingRecord = { source: owner, binding, disposeScope: () => {} }
     this.bindings.set(owner, record)
@@ -258,6 +317,10 @@ export class UiConversation extends Service {
       'ui-conversation binding',
     )
     record.disposeScope = () => { void disposeScope() }
+    try { binding.start() } catch (error) {
+      this.drop(record, true)
+      throw error
+    }
     return binding
   }
 
@@ -323,6 +386,15 @@ export class UiConversation extends Service {
     system: SystemPromptNode | undefined,
   ): RequestPromptInspection {
     return inspectRequestPrompt(previous, event, system)
+  }
+
+  private retainedConversation(owner: SessionBinding): ObservableSnapshot<boolean> {
+    const info = this.sessions.retainInfo(owner.sessionId)
+    return {
+      getSnapshot: () => this.sessions.binding(owner.sessionId) === owner
+        && (info.getSnapshot().retainedFacets?.conversation ?? 0) > 0,
+      subscribe: listener => info.subscribe(listener),
+    }
   }
 
   private drop(record: BindingRecord, releaseScope: boolean): void {

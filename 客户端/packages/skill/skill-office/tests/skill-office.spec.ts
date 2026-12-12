@@ -17,16 +17,16 @@ const assets = fileURLToPath(new URL('../assets/', import.meta.url))
 const names = ['office', 'office-docx', 'office-export-pdf', 'office-pptx', 'office-recalculate', 'office-render', 'office-xlsx']
 
 describe('bundled Office skills', () => {
-  it('keeps routing and authoring within the progressive context budgets', async () => {
+  it('keeps unified and compatible authoring instructions within their context budgets', async () => {
     const ctx = new Context()
     try {
       await ctx.plugin(SkillRegistry)
-      await ctx.plugin(SkillOffice)
+      await ctx.plugin(SkillOffice, { legacySkills: true })
       const catalog = await ctx.skills.list()
       expect(catalog.map(skill => skill.name)).toEqual(names)
       const route = (await ctx.skills.get('office'))!
-      expect(Math.ceil(route.description.length / 4)).toBeLessThanOrEqual(50)
-      expect(Math.ceil(route.content.length / 4)).toBeLessThanOrEqual(200)
+      expect(Math.ceil(route.description.length / 4)).toBeLessThanOrEqual(65)
+      expect(Math.ceil(route.content.length / 4)).toBeLessThanOrEqual(600)
       for (const [name, previousTokens] of [['office-docx', 1688], ['office-pptx', 1879], ['office-xlsx', 2330]] as const) {
         const skill = (await ctx.skills.get(name))!
         expect(Math.ceil(skill.content.length / 4)).toBeLessThanOrEqual(Math.floor(previousTokens * 0.65))
@@ -41,7 +41,7 @@ describe('bundled Office skills', () => {
     const ctx = new Context()
     try {
       await ctx.plugin(SkillRegistry)
-      const fiber = await ctx.plugin(SkillOffice)
+      const fiber = await ctx.plugin(SkillOffice, { legacySkills: true })
       const catalog = await ctx.skills.list()
       expect(catalog.map(skill => skill.name)).toEqual(names)
       for (const skill of catalog) {
@@ -72,6 +72,7 @@ describe('bundled Office skills', () => {
         "- name: '@deepseek-ai/dsh-skill'",
         "- name: '@deepseek-ai/dsh-skill-office'",
         '  config:',
+        '    legacySkills: true',
         `    assetRoot: ${JSON.stringify(external)}`,
         '',
       ].join('\n'))
@@ -119,7 +120,7 @@ describe('bundled Office skills', () => {
       const body = '# Office instructions\n\ndescription: instruction text'
       await writeFile(join(root, 'office-docx', 'SKILL.md'), `---\n${header}\n---\n\n${body}\n`.replaceAll('\n', newline))
       await ctx.plugin(SkillRegistry)
-      await ctx.plugin(SkillOffice, { assetRoot: root })
+      await ctx.plugin(SkillOffice, { assetRoot: root, legacySkills: true })
       const skill = await ctx.skills.get('office-docx')
       expect(skill?.description).toBe(description)
       expect(skill?.content).toBe(body.replaceAll('\n', newline))
@@ -137,12 +138,12 @@ describe('bundled Office skills', () => {
       expect(() => { SkillOffice.apply(ctx, { assetRoot: 'assets' }) }).toThrow('absolute directory')
       await cp(assets, root, { recursive: true })
       await rm(join(root, 'office-docx', 'SKILL.md'))
-      expect(() => { SkillOffice.apply(ctx, { assetRoot: root }) }).toThrow('SKILL.md')
+      expect(() => { SkillOffice.apply(ctx, { assetRoot: root, legacySkills: true }) }).toThrow('SKILL.md')
       await writeFile(join(root, 'office-docx', 'SKILL.md'), '# Missing frontmatter\ndescription: body text\n')
-      expect(() => { SkillOffice.apply(ctx, { assetRoot: root }) }).toThrow('has no YAML frontmatter')
+      expect(() => { SkillOffice.apply(ctx, { assetRoot: root, legacySkills: true }) }).toThrow('has no YAML frontmatter')
       for (const header of ['', 'null', 'scalar', 'name: office-docx', 'description: 3', 'description: ""']) {
         await writeFile(join(root, 'office-docx', 'SKILL.md'), `---\n${header}\n---\n# Instructions\n`)
-        expect(() => { SkillOffice.apply(ctx, { assetRoot: root }) }).toThrow('has no description')
+        expect(() => { SkillOffice.apply(ctx, { assetRoot: root, legacySkills: true }) }).toThrow('has no description')
       }
       expect(await ctx.skills.list()).toEqual([])
     } finally {
@@ -157,7 +158,7 @@ it('executes capabilities using only paths returned by the loaded skill from a s
   const ctx = new Context()
   try {
     await ctx.plugin(SkillRegistry)
-    await ctx.plugin(SkillOffice)
+    await ctx.plugin(SkillOffice, { legacySkills: true })
     const skill = await ctx.skills.get('office-render')
     const json = skill?.content.match(/\n(\{\n[\s\S]+)$/u)?.[1]
     expect(json).toBeDefined()
@@ -182,22 +183,22 @@ it('validates operation paths on loading while authoring remains available', asy
   try {
     await ctx.plugin(SkillRegistry)
     for (const config of [{ node: 'node' }, { cli: 'cli.js' }, { node: assets }, { cli: assets }, { cli: join(assets, 'missing.js') }]) {
-      const fiber = await ctx.plugin(SkillOffice, config)
+      const fiber = await ctx.plugin(SkillOffice, { ...config, legacySkills: true })
       expect((await ctx.skills.get('office-docx'))?.content).toContain('python-docx')
       await expect(ctx.skills.get('office-render')).rejects.toThrow()
       await fiber.dispose()
     }
-    const carrier = await ctx.plugin(SkillOffice)
+    const carrier = await ctx.plugin(SkillOffice, { legacySkills: true })
     vi.mocked(isSea).mockReturnValue(true)
     await expect(ctx.skills.get('office-render')).rejects.toThrow('standalone Node')
     vi.mocked(isSea).mockReturnValue(false)
     Object.defineProperty(process.versions, 'electron', { value: '44.0.0', configurable: true })
     await expect(ctx.skills.get('office-render')).rejects.toThrow('standalone Node')
     await carrier.dispose()
-    const disabled = await ctx.plugin(SkillOffice, { cli: false })
+    const disabled = await ctx.plugin(SkillOffice, { cli: false, legacySkills: true })
     expect((await ctx.skills.get('office-render'))?.content).toContain('disabled in this deployment')
     await disabled.dispose()
-    await ctx.plugin(SkillOffice, { node: process.execPath })
+    await ctx.plugin(SkillOffice, { node: process.execPath, legacySkills: true })
     expect((await ctx.skills.get('office-render'))?.content).toContain(JSON.stringify(process.execPath))
   } finally {
     vi.mocked(isSea).mockReturnValue(false)

@@ -1,0 +1,31 @@
+- id: registry
+  name: cordis:typert
+- id: access
+  name: cordis:access
+- id: gateway
+  name: cordis:gateway
+- id: sessions
+  name: cordis:sessions
+- id: persistence
+  name: cordis:persistence
+  config:
+    root: ./sessions
+    compression: none
+- id: credentials
+  name: cordis:credentials
+  config:
+    path: ./credentials.yaml
+    watch: false
+- id: auth
+  name: cordis:auth
+- id: text-to-speech
+  name: cordis:text-to-speech
+  config:
+    defaultProvider: deepseek-tts
+- id: tts-provider
+  name: cordis:text-to-speech-deepseek
+- id: read-aloud
+  name: cordis:read-aloud
+  config:
+    segmentSeconds: 5
+    dispatchBelowSeconds: 1

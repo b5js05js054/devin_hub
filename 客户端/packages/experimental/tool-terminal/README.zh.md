@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-`terminal_open` 默认使用 Session 的当前工作目录，并以该目录解析相对 `cwd` 覆盖值。Session 切换目录后，已打开的终端仍保留各自的目录。
+`terminal_open` 将原始可选 `cwd` 及当前经守卫接纳的执行传给选定后端。Shell 后端基于已验证的当前 Session 目录解析目录；可选 panel 后端在捕获的执行世界中解析。此后目录或 Host 选择变化时，现有终端仍保留原目录与 provider。
 
 当组合挂载了终端后端、且模型应当能跨调用使用终端状态时启用这些工具——使用调试器单步调试、在 REPL 中探索，或中断前台命令后回到 shell。指引章节会引导模型对有界操作使用单次 bash、read、write 与 edit 工具。
 
@@ -61,7 +61,7 @@ kind: "package-reference"
 
 ### 后台发送
 
-`terminal_send(run_in_background: true)` 立即返回 job id，而不是等待。任务用 `job_output` 收集——它会等待并读取增量输出——用 `job_kill` 停止，后者向前台进程组投递真正的 `SIGINT`。缺少任务接口面时，后台模式会在写入输入之前失败。
+`terminal_send(run_in_background: true)` 立即返回 job id，而不是等待。任务用 `job_output` 收集——它会等待并读取增量输出——用 `job_kill` 停止。普通 shell 后端会中断前台进程组；panel 后端只取消等待，不改变进程。缺少任务接口面时，后台模式会在写入输入之前失败。
 
 ### 可观察结果与失败
 

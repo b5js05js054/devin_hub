@@ -3,7 +3,7 @@
  * authorization, and entry boundaries contain registrant failures.
  */
 import {
-  Component, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore,
+  Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore,
   type FC, type ReactNode,
 } from 'react'
 import {
@@ -403,7 +403,8 @@ function sessionGenerationKeyOf(binding: ScopedStandardSourceBinding): number {
  * the outlet then owns the crash face).
  */
 class SlotErrorBoundary extends Component<
-  { slotKey: string; anchor?: SlotAnchorTag; onEntryError: (error: unknown) => void; children: ReactNode }, { failed: boolean }
+  { slotKey: string; anchor?: SlotAnchorTag; crashed?: ReactNode; onEntryError: (error: unknown) => void; children: ReactNode },
+  { failed: boolean }
 > {
   override state = { failed: false }
   static getDerivedStateFromError(error: unknown): { failed: boolean } {
@@ -416,7 +417,9 @@ class SlotErrorBoundary extends Component<
   }
   override render(): ReactNode {
     const Anchor = this.props.anchor ?? 'div'
-    if (this.state.failed) return <Anchor data-slot-error={this.props.slotKey} />
+    if (this.state.failed) {
+      return this.props.crashed === undefined ? <Anchor data-slot-error={this.props.slotKey} /> : this.props.crashed
+    }
     return this.props.children
   }
 }
@@ -1026,9 +1029,10 @@ function FactoryOutlet({ name, inputProps, slots: selected = EMPTY_FACTORY_SELEC
   )
 }
 
-function StrictSessionEntry({ slotKey, anchor, entry, ownerProps, slotInjected, hookContext, hasHookContext, onEntryError }: {
+function StrictSessionEntry({ slotKey, anchor, crashed, entry, ownerProps, slotInjected, hookContext, hasHookContext, onEntryError }: {
   slotKey: string
   anchor: SlotAnchorTag
+  crashed?: ReactNode
   entry: StoredEntry
   ownerProps: object
   slotInjected: BoundSlotInject
@@ -1044,7 +1048,8 @@ function StrictSessionEntry({ slotKey, anchor, entry, ownerProps, slotInjected, 
   // Per-session remount rides this key; per-entry remount rides the outer
   // element's entry-identity key (the outlet's guarded() call).
   return (
-    <SlotErrorBoundary slotKey={slotKey} anchor={anchor} key={sessionGenerationKeyOf(scopedBinding)} onEntryError={onEntryError}>
+    <SlotErrorBoundary slotKey={slotKey} anchor={anchor} crashed={crashed}
+      key={sessionGenerationKeyOf(scopedBinding)} onEntryError={onEntryError}>
       <SessionEntry
         entry={entry}
         ownerProps={ownerProps}
@@ -1056,6 +1061,60 @@ function StrictSessionEntry({ slotKey, anchor, entry, ownerProps, slotInjected, 
       />
     </SlotErrorBoundary>
   )
+}
+
+/** One mounted Hoc layer; errors retain its current inner content until this layer unmounts. */
+function HocLayer({ slotKey, spec, entry, ownerProps, hookContext, hasHookContext, children }: {
+  slotKey: string
+  spec: SlotSpec<SlotEntryDef>
+  entry: StoredEntry
+  ownerProps: object
+  hookContext: unknown
+  hasHookContext: boolean
+  children: ReactNode
+}): ReactNode {
+  const host = useHost()
+  const anchor: SlotAnchorTag = spec.inline === true ? 'span' : 'div'
+  const slotInjected = cachedSlotInject(spec.inject)
+  const owner = { ...ownerProps, children }
+  const onEntryError = useCallback((error: unknown) => {
+    host.reportEntryError(slotKey, entry, error, { abdicate: false })
+  }, [entry, host, slotKey])
+  if (spec.scope === 'session') {
+    return <StrictSessionEntry slotKey={slotKey} anchor={anchor} crashed={children} entry={entry}
+      ownerProps={owner} slotInjected={slotInjected} hookContext={hookContext} hasHookContext={hasHookContext}
+      onEntryError={onEntryError} />
+  }
+  return <SlotErrorBoundary slotKey={slotKey} anchor={anchor} crashed={children} onEntryError={onEntryError}>
+    {spec.scope === 'session-maybe'
+      ? <SessionMaybeEntry slotKey={slotKey} entry={entry} ownerProps={owner} slotInjected={slotInjected}
+        hookContext={hookContext} hasHookContext={hasHookContext} />
+      : <RootEntry slotKey={slotKey} entry={entry} ownerProps={owner} slotInjected={slotInjected}
+        hookContext={hookContext} hasHookContext={hasHookContext} />}
+  </SlotErrorBoundary>
+}
+
+/** Matching cell winners ordered outermost first; exact ids replace their wildcard counterparts. */
+function renderHocLayers(
+  host: SlotRendererHost,
+  slotKey: string,
+  spec: SlotSpec<SlotEntryDef>,
+  ownerProps: object,
+  opts: RenderOpts | undefined,
+): ReactNode {
+  const winners = host.entriesOfSlot(slotKey)
+  const exactIds = new Set(winners.filter(entry => opts?.entryKey !== undefined && entry.options.key === opts.entryKey)
+    .map(entry => entry.options.id))
+  const layers = winners.filter(entry => entry.options.key === undefined
+    ? !exactIds.has(entry.options.id)
+    : entry.options.key === opts?.entryKey)
+    .sort((a, b) => (a.options.order ?? 0) - (b.options.order ?? 0))
+  return layers.reduceRight<ReactNode>((children, entry) => (
+    <HocLayer key={entryKeyOf(entry)} slotKey={slotKey} spec={spec} entry={entry} ownerProps={ownerProps}
+      hookContext={opts?.hookContext} hasHookContext={opts !== undefined && Object.hasOwn(opts, 'hookContext')}>
+      {children}
+    </HocLayer>
+  ), opts?.children ?? null)
 }
 
 /**
@@ -1115,6 +1174,7 @@ function renderOutletContent(
   if (spec.scope === 'session' && scopeBinding.key === undefined) {
     throw new SlotAssemblyError(`strict session slot '${slotKey}' rendered without a scope binding`)
   }
+  if (spec.kind === 'hoc') return renderHocLayers(host, slotKey, spec, ownerProps, opts)
   const entries = host.entriesOf(slotKey)
   const slotInjected = cachedSlotInject(spec.inject)
 

@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import ts from 'typescript'
 import {
   collectPackageAliases,
   collectPackageNames,
@@ -13,13 +14,13 @@ import {
 const root = resolve(import.meta.dirname, '..')
 
 describe('generated tsconfig package aliases', () => {
-  it('maps each package to its own source directory', () => {
+  it('maps each package to its explicit source entry when available', () => {
     const aliases = collectPackageAliases()
     expect(aliases.length).toBeGreaterThan(100)
     const session = aliases.find(alias => alias.specifier === '@deepseek-ai/dsh-session')
     expect(session).toEqual({
       specifier: '@deepseek-ai/dsh-session',
-      source: './packages/core/session/src',
+      source: './packages/core/session/src/index.ts',
     })
     // Sorted, so a package added anywhere lands in a stable spot in the diff.
     expect([...aliases].sort((a, b) => a.specifier.localeCompare(b.specifier))).toEqual(aliases)
@@ -84,6 +85,23 @@ describe('generated tsconfig package aliases', () => {
     const names = collectPackageNames()
     expect(names).toContain('@deepseek-ai/dsh-typert-protocol')
     expect(uncoveredPackages(names, mappedSpecifiers(config))).toEqual([])
+  })
+
+  it('uses explicit source entries for exact aliases that otherwise allow emitted JavaScript to shadow them', () => {
+    const config = ts.readConfigFile(resolve(root, 'tsconfig.base.json'), ts.sys.readFile)
+    expect(config.error).toBeUndefined()
+    const paths = config.config.compilerOptions.paths as Record<string, string[]>
+    const shadowable: string[] = []
+    for (const [specifier, candidates] of Object.entries(paths)) {
+      if (specifier.includes('*')) continue
+      for (const candidate of candidates) {
+        if (!candidate.endsWith('/src') && !candidate.endsWith('/src/client')) continue
+        if (['index.ts', 'index.tsx'].some(entry => existsSync(resolve(root, candidate, entry)))) {
+          shadowable.push(specifier)
+        }
+      }
+    }
+    expect(shadowable).toEqual([])
   })
 
   it('leaves no wildcard that probes every package group', () => {

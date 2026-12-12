@@ -76,6 +76,7 @@
     }
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-execution-world": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/cordis-plugin-include": "workspace:~",
     "@deepseek-ai/cordis-plugin-loader": "workspace:~",

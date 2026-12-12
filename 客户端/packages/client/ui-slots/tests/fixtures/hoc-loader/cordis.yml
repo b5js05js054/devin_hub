@@ -1,0 +1,8 @@
+- id: renderer
+  name: cordis:renderer
+- id: layer
+  name: cordis:hoc-layer
+  config:
+    prefix: Loaded layer
+- id: frame
+  name: cordis:hoc-frame

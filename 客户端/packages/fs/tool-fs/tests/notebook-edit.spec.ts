@@ -2,7 +2,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import Worlds from '@deepseek-ai/dsh-execution-world'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as FsPolicy from '@deepseek-ai/dsh-fs-observation-policy'
 import SandboxedFileSystem from '@deepseek-ai/dsh-fs-sandbox'
@@ -33,22 +35,24 @@ async function setup(contents = initial, { withPolicy = true, readOnly = false }
   await writeFile(path, contents)
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
-  provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
   if (readOnly) {
-    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SandboxPolicyService, { mode: 'read-only', workspaceRoot: dir })
     await ctx.plugin(SandboxedFileSystem, { cwd: dir })
   } else {
     await ctx.plugin(LocalFileSystem, { cwd: dir })
   }
+  await ctx.plugin(WorkingDirectory, { defaultDirectory: dir })
+  await ctx.plugin(Worlds)
   if (withPolicy) await ctx.plugin(FsPolicy)
   await ctx.plugin(ToolFs)
-  const agent = { session: { id: 'reader', header: { cwd: dir }, seq: 0, snapshotEvents: () => [] } } as never
+  const agent = { ctx, session: ctx.sessions.create(SessionId('reader'), { meta: { cwd: dir } }) }
   let serial = 0
   const call = (name: string, args: Record<string, unknown>) => ctx.tools.execute({
-    signal: new AbortController().signal, callId: ToolCallId(`notebook-${++serial}`), name, arguments: args, agent,
+    signal: new AbortController().signal, callId: ToolCallId(`notebook-${++serial}`), name, arguments: args, agent: agent as never,
   })
   const read = () => call('read', { file_path })
   const edit = (args: Record<string, unknown>) => call('notebook_edit', { file_path, ...args })

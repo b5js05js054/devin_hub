@@ -15,7 +15,7 @@ export type PreparationCardProps = Pick<InjectFace<VoiceInputInjected>, 'prepare
 function preparationTone(state: SpeechPreparationState): StateDotState {
   if (state.phase === 'ready' || state.phase === 'standby') return 'done'
   if (state.phase === 'failed') return 'error'
-  if (state.phase === 'unprepared' || state.phase === 'cancelled') return 'idle'
+  if (state.phase === 'unprepared' || state.phase === 'cancelled' || state.phase === 'unavailable') return 'idle'
   return 'ongoing'
 }
 
@@ -145,8 +145,9 @@ export function VoicePreparation({ useSpeechReadiness, ...props }: Pick<InjectFa
   return <div>
     {catalog && <div className={css.preferences}>
       <MicrophonePicker {...props} />
-      <label>{props.t('provider')}<select value={catalog.selection.providerId} disabled={!readiness.connected || saving}
+      <label>{props.t('provider')}<select value={catalog.selection.mode === 'auto' ? 'auto' : catalog.selection.providerId} disabled={!readiness.connected || saving}
         onChange={(event) => { void configure({ providerId: event.target.value as SpeechProviderId }) }}>
+        <option value="auto">{props.t('providerAuto')}</option>
         {catalog.providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
       </select></label>
       <label>{props.t('language')}<select value={catalog.selection.language} disabled={!readiness.connected || saving}
@@ -155,6 +156,7 @@ export function VoicePreparation({ useSpeechReadiness, ...props }: Pick<InjectFa
           <option key={language} value={language}>{languageNames[language] ?? language}</option>)}
       </select></label>
       <p>{props.t(selected?.location === 'cloud' ? 'cloud' : 'local')}</p>
+      {catalog.providers.some(provider => provider.location === 'cloud') && <p>{props.t('cloudBilling')}</p>}
       {error && <p role="alert">{props.t('failed', { message: error })}</p>}
     </div>}
     {catalog?.providers.map(provider =>

@@ -3,7 +3,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
 import { readFile, writeFile } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   app,
@@ -28,14 +28,19 @@ import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError 
 import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-view.ts'
 import { installDesktopDirectoryPicker } from './directory-picker.ts'
 import { installDesktopPromptFilePicker } from './prompt-file-preview.ts'
+import { installFileActions } from './file-actions.ts'
+import { installDesktopFileDrag } from './file-drag.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
 import { DesktopBackendController } from './backend-controller.ts'
-import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
+import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState, type DesktopUpdateChannelStatus } from './ipc.ts'
 import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { desktopUpdateChannel } from './update-channel.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
+import { DesktopUpdateSettings } from './update-settings.ts'
+import { DesktopUpdater } from './updater.ts'
+import { createDesktopSharedTextures } from './shared-texture.ts'
 import { DesktopCommandManager } from './command-management.ts'
 import { serveWebDocument, authenticateWebHost, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
@@ -333,6 +338,9 @@ async function main(): Promise<void> {
   let startup: Promise<void> | undefined
   let workspaceRecovery: Promise<void> | undefined
   let mainWindow: BrowserWindow | undefined
+  let productDocumentRevision = 0
+  const textures = createDesktopSharedTextures(app.getAppPath(), () => mainWindow)
+  const frameReceiverPath = join(resolve(app.getAppPath()), 'lib', 'native', 'frame_receiver.node')
   let welcomeWindow: BrowserWindow | undefined
   let enteredWorkspace = false
   // NSIS passes --updated when it launches the application after installation.
@@ -406,7 +414,7 @@ async function main(): Promise<void> {
   let stopAccount: (() => void) | undefined
   let openedAuthorizeUrl: string | undefined
   let previousRelayReady: boolean | undefined
-  const assertProductSender = (event: IpcMainInvokeEvent): BrowserWindow => {
+  const assertProductSender = (event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>): BrowserWindow => {
     assertDesktopSender(event, ['app'])
     if (mainWindow === undefined || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
       || event.senderFrame === null || event.senderFrame !== mainWindow.webContents.mainFrame) {
@@ -434,9 +442,11 @@ async function main(): Promise<void> {
   const backend = new DesktopBackendController((onFailure) => {
     const hostInspectPort = developmentHostInspectPort(development)
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject,
-      hostInspectPort, { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() }, onFailure,
-      primaryRuntime,
-      resources, (next) => { platformView.setSession(next) })
+      hostInspectPort, { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() }, (error) => {
+        void textures.dispose().catch((cleanupError: unknown) => { console.error('desktop texture cleanup failed', cleanupError) })
+        onFailure(error)
+      }, primaryRuntime,
+      resources, (next) => { platformView.setSession(next) }, { frameReceiverPath, channels: [textures.channel] })
     return {
       start: async () => {
         const ready = await host.start()
@@ -484,7 +494,7 @@ async function main(): Promise<void> {
           if (!requireCleanStop || !(error instanceof DesktopHostUncleanExitError)) throw error
           // Backend cleanup succeeded; installation still rejects the unsuccessful task teardown.
           updateStopFailure = error
-        }
+        } finally { await textures.dispose() }
       },
       updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
       inspectQuit: () => host.inspectQuit(),
@@ -584,6 +594,8 @@ async function main(): Promise<void> {
 
   const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
   const updateChannel = desktopUpdateChannel(manifest)
+  const channelSettings = new DesktopUpdateSettings(app.getPath('userData'))
+  const initialChannel = await channelSettings.initialize()
   const updates = new DesktopUpdateCoordinator(
     publishUpdate,
     async () => {
@@ -637,8 +649,9 @@ async function main(): Promise<void> {
     },
     undefined, undefined, undefined,
     (success, reason) => { void track('desktop_upgrade_download_result', { is_success: success, ...reason === undefined ? {} : { error_reason: reason } }) },
-    updateChannel,
+    initialChannel.kind === 'ready' ? initialChannel.channel : 'stable',
   )
+  if (initialChannel.kind === 'error') updates.suspendConfiguration('desktop update: settings are unavailable')
 
   const updateSchedule = new DesktopUpdateSchedule(updates, resolveDesktopUpdateScheduleConfig(process.env))
 
@@ -680,10 +693,10 @@ async function main(): Promise<void> {
   relayUpdateTimer.unref()
   setTimeout(() => { void checkRelayUpdate() }, 15_000).unref()
 
-  const downloadUpdate = async (version: string): Promise<DesktopUpdateState> => {
+  const downloadUpdate = async (version: string, revision = updates.revision): Promise<DesktopUpdateState> => {
     void track('desktop_upgrade_click', {})
     updateJournal?.action('download-requested')
-    const state = await updates.download(version)
+    const state = await updates.download(version, revision)
     if (state.phase !== 'ready' || quitting) return state
     // Only a completed user-driven download opens this prompt; cancelling installation does not reopen it.
     // A confirmation on a hidden window would go unseen, so it waits for the next show; the mandatory
@@ -691,7 +704,7 @@ async function main(): Promise<void> {
     if (!isMandatory()) await windowShown()
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- A quit can begin while the show is awaited.
     if (quitting) return state
-    return updates.install(version)
+    return updates.install(version, revision)
   }
   const windowShown = (): Promise<void> => new Promise((resolve) => {
     const window = currentDialogWindow()
@@ -719,6 +732,8 @@ async function main(): Promise<void> {
 
   installDesktopDirectoryPicker(() => mainWindow)
   installDesktopPromptFilePicker(assertProductSender, primaryRuntime)
+  const disposeFileActions = installFileActions(assertProductSender)
+  const disposeFileDrag = installDesktopFileDrag(assertProductSender)
   installMicrophonePermissions(session.defaultSession, () => mainWindow?.webContents)
   const shortcuts = installDesktopShortcuts(() => mainWindow, app.getPath('userData'),
     process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux', () => { refreshApplicationMenu() }, window => updateOverlays.input(window))
@@ -807,6 +822,76 @@ async function main(): Promise<void> {
     windowsLanguage = locale.id
     refreshApplicationMenu()
   })
+  ipcMain.on(DESKTOP_IPC.sharedTextureImported, (event, id: unknown, result: unknown) => {
+    try { assertProductSender(event) } catch (_unownedFrame) { return }
+    if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) textures.rendererImported(id, result)
+  })
+  ipcMain.on(DESKTOP_IPC.sharedTextureReleased, (event, id: unknown) => {
+    try { assertProductSender(event) } catch (_unownedFrame) { return }
+    if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) textures.rendererReleased(id)
+  })
+
+  ipcMain.handle(DESKTOP_IPC.updatesChannelStatus, (event): Promise<DesktopUpdateChannelStatus> => {
+    const window = assertProductSender(event)
+    const documentRevision = productDocumentRevision
+    return (async (): Promise<DesktopUpdateChannelStatus> => {
+      const settings = await channelSettings.load()
+      if (assertProductSender(event) !== window || productDocumentRevision !== documentRevision) {
+        throw new Error('dsh desktop: rejected IPC from an unowned renderer')
+      }
+      if (settings.kind === 'error' || updates.configurationFailure !== undefined) {
+        return { kind: 'error', reason: updates.configurationFailure === 'cleanup' ? 'cleanup' : 'settings', revision: updates.revision }
+      }
+      const channel = updates.selectedChannel
+      if (channel !== 'stable' && channel !== 'develop' && channel !== 'nightly') throw new Error('desktop update: unsupported active channel')
+      return { kind: 'ready', channel, unlocked: settings.unlocked, configVersion: settings.configVersion, revision: updates.revision }
+    })()
+  })
+  let channelSelection: Promise<unknown> = Promise.resolve()
+  ipcMain.handle(DESKTOP_IPC.updatesChannelSelect, (event, channel: unknown) => {
+    const window = assertProductSender(event)
+    const frame = event.senderFrame
+    const documentRevision = productDocumentRevision
+    const ownsDocument = (): boolean => {
+      if (quitting || isMandatory() || window.isDestroyed() || mainWindow !== window || productDocumentRevision !== documentRevision
+        || frame === null || frame !== window.webContents.mainFrame || event.sender !== window.webContents) return false
+      const url = new URL(frame.url)
+      return url.protocol === `${SCHEME}:` && url.hostname === 'app'
+    }
+    const operation = channelSelection.then(async () => {
+      if (!ownsDocument()) return 'cancelled' as const
+      const documentLost = new Error('desktop update: requesting document was replaced')
+      const guardedSettings = new class extends DesktopUpdateSettings {
+        override async load() {
+          const result = await super.load()
+          if (!ownsDocument()) throw documentLost
+          return result
+        }
+        override async save(...args: Parameters<DesktopUpdateSettings['save']>): Promise<void> {
+          if (!ownsDocument()) throw documentLost
+          await super.save(...args)
+        }
+      }(app.getPath('userData'))
+      const updater = new DesktopUpdater(guardedSettings, updates, {
+        confirmNightly: async () => {
+          if (!ownsDocument()) return false
+          const result = await dialog.showMessageBox(window, {
+            type: 'warning', title: locale.messages.updateNightlyTitle, message: locale.messages.updateNightlyMessage,
+            detail: locale.messages.updateNightlyDetail, buttons: [locale.messages.updateNightlyEnable, locale.messages.cancel],
+            defaultId: 1, cancelId: 1, noLink: true,
+          })
+          return result.response === 0 && ownsDocument()
+        },
+      })
+      try { return await updater.select(channel) } catch (error) {
+        if (error === documentLost) return 'cancelled' as const
+        throw error
+      }
+    })
+    channelSelection = operation.catch((_error: unknown) => { /* The requesting document owns the selection failure. */ })
+    return operation
+  })
+
   ipcMain.handle(DESKTOP_IPC.updatesStatus, (event) => {
     assertProductSender(event)
     return presentDesktopUpdate(updates.state)
@@ -863,6 +948,7 @@ async function main(): Promise<void> {
       let controller: AbortController | undefined
       let progress: Promise<unknown> | undefined
       try {
+        const revision = updates.revision
         let state = updates.state
         if (manual || state.phase === 'idle' || (state.phase === 'error' && state.failedOperation === 'check')) {
           controller = new AbortController()
@@ -875,6 +961,7 @@ async function main(): Promise<void> {
           }
           state = await updateSchedule.check(true)
         }
+        if (revision !== updates.revision) return
         if (isMandatory()) { mandatoryUI?.focus(); return }
         if (state.phase === 'error' && state.failedOperation === 'check') { await showUpdateFailure(state); return }
         if (state.phase === 'idle') {
@@ -886,7 +973,7 @@ async function main(): Promise<void> {
         if (state.phase === 'ready' || (state.phase === 'error' && state.failedOperation === 'install')) {
           if (state.version !== undefined) {
             failedOperation = 'install'
-            await showUpdateFailure(await updates.install(state.version))
+            await showUpdateFailure(await updates.install(state.version, revision))
           }
           return
         }
@@ -901,7 +988,7 @@ async function main(): Promise<void> {
         if (!isMandatory() && state.version !== undefined) {
           controller?.abort()
           failedOperation = 'download'
-          await showUpdateFailure(await downloadUpdate(state.version))
+          await showUpdateFailure(await downloadUpdate(state.version, revision))
         }
       } finally {
         controller?.abort()
@@ -1151,7 +1238,17 @@ async function main(): Promise<void> {
       window.on('focus', () => { sessionEnding = false })
       window.on('show', () => { sessionEnding = false })
     }
-    window.on('closed', () => { if (mainWindow === window) mainWindow = undefined })
+    window.on('closed', () => {
+      if (mainWindow === window) {
+        productDocumentRevision++
+        mainWindow = undefined
+        void textures.reset().catch((error: unknown) => { console.error('desktop texture reset failed', error) })
+      }
+    })
+    window.webContents.on('did-navigate', () => {
+      productDocumentRevision++
+      void textures.reset().catch((error: unknown) => { console.error('desktop texture reset failed', error) })
+    })
     window.webContents.on('console-message', (details) => {
       if (details.level !== 'error') return
       rendererConsole.push(`${details.sourceId}:${String(details.lineNumber)} ${details.message}`)
@@ -1166,6 +1263,8 @@ async function main(): Promise<void> {
     })
     window.webContents.on('render-process-gone', (_event, details) => {
       navigation = undefined
+      productDocumentRevision++
+      void textures.reset().catch((error: unknown) => { console.error('desktop texture reset failed', error) })
       if (!quitting && !window.isDestroyed() && details.reason !== 'clean-exit') {
         reportFatal(new Error(`Desktop renderer exited: ${details.reason}`), 'renderer')
       }
@@ -1292,6 +1391,10 @@ async function main(): Promise<void> {
   app.on('activate', (_event, hasVisibleWindows) => {
     if (!hasVisibleWindows) focusPrimaryWindow()
   })
+  app.on('child-process-gone', (_event, details) => {
+    if (details.type === 'GPU') void textures.reset({ gpuProcessGone: true })
+      .catch((error: unknown) => { console.error('desktop texture reset failed', error) })
+  })
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
   })
@@ -1312,7 +1415,8 @@ async function main(): Promise<void> {
     mandatoryUI?.dispose()
     void Promise.all([Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()), backend.close(),
       // A Platform cleanup failure is logged without cutting the remaining Host shutdown short.
-      platformView.dispose().catch((error: unknown) => { console.error(error) })])
+      platformView.dispose().catch((error: unknown) => { console.error(error) }),
+      disposeFileActions(), disposeFileDrag()])
       .catch((error: unknown) => { console.error(error) }).finally(() => { app.quit() })
   }
   app.on('before-quit', (event) => {

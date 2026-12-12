@@ -30,6 +30,9 @@ function view(roster: Partial<AgentPresetSettingsState> = {}, inMenu = false) {
     usePanelInfo: unusedHook, useSessions: unusedHook, useSessionStatus: unusedHook,
     useSessionRetainInfo: unusedHook, useWorkspaces: unusedHook, useResource: unusedHook,
     ...allowAllAccess,
+    useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+    useMediaQuery: () => false,
+    useMobile: () => false,
     load, startCreatorDraft, onDismiss,
   }
   function TestMenu() {

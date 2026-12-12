@@ -29,6 +29,7 @@ import * as activationResults from '../src/activation.ts'
 import { requireLocalActivation } from '../src/activation.ts'
 import { TestSessionQuery } from './test-session-query.ts'
 import { loadStoredSession } from './persistence-helpers.ts'
+import { establishCatalogChild } from '../src/catalog.ts'
 import {
   managerState,
   subagentManager,
@@ -1164,6 +1165,7 @@ describe('direct-child Queue residency routing', () => {
       meta: { origin: 'subagent', parentSession: parent.id },
       agentOptions: { provider: 'mock', model: 'mock' },
     })
+    establishCatalogChild(parent.session, child.agent.session.header, { mode: 'continuable', label: 'missing descriptor' })
     await ctx.sessions.flush(child.agent.session)
     await child.dispose()
 
@@ -1797,6 +1799,7 @@ describe('continuable durability and teardown', () => {
     try {
       const handle = await ctx.agents.create({
         sessionId: SessionId('intermediate-host-agent'),
+        parentAgent: parent,
         meta: { origin: 'subagent', parentSession: parent.id },
         agentOptions: { provider: 'mock', model: 'mock' },
       })
@@ -2771,6 +2774,29 @@ function settlementNotices(agent: Agent): { sender: string; text: string; summar
 }
 
 describe('continuable adjacent-Agent delivery', () => {
+  it('refuses an owned live one-shot target before accepting input', async () => {
+    const { ctx, parent } = await setup([])
+    const child = await ctx.agents.create({
+      sessionId: SessionId('live-one-shot-target'), parentAgent: parent,
+      meta: { parentSession: parent.id, origin: 'subagent' },
+      agentOptions: { provider: 'mock', model: 'mock' },
+      setup(_ctx, agent) {
+        agent.session.append('subagent/descriptor', {
+          version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'one-shot', provider: 'spawn',
+        })
+      },
+    })
+    try {
+      await expect(ctx.subagents.sendMessage(parent, child.agent.id, message('must not arrive'), {
+        signal: testSignal,
+      })).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
+      expect(child.agent.inbox.nextStep).toEqual([])
+      expect(child.agent.inbox.nextTurn).toEqual([])
+    } finally {
+      await child.dispose()
+    }
+  })
+
   it('rejects a stale sender before resolving either adjacent target', async () => {
     const { ctx, parent } = await setup([])
     const stale = { ...parent, id: parent.id } as Agent

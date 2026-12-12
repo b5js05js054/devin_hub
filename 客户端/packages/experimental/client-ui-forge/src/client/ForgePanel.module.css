@@ -1,0 +1,46 @@
+.root { position: relative; }
+
+.panel {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + 8px);
+  z-index: 20;
+  display: grid;
+  gap: 16px;
+  width: min(48rem, calc(100vw - 48px));
+  max-height: min(78vh, 56rem);
+  padding: 20px;
+  overflow: auto;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 0;
+  border-radius: var(--dsw-radius-lg);
+  box-shadow: var(--dsw-elevation-panel);
+  font-family: var(--dsw-font-family);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.panel h2, .panel h3, .panel p { margin: 0; }
+.panel h2 { font-size: 18px; line-height: 1.4; font-weight: 600; }
+.panel h3 { font-size: 14px; line-height: 1.5; font-weight: 600; }
+.header, .form { display: flex; gap: 12px; align-items: center; }
+.header { justify-content: space-between; }
+.form { align-items: end; flex-wrap: wrap; }
+.field { display: grid; flex: 1; gap: 6px; min-width: 12rem; }
+.content { display: grid; gap: 12px; min-width: 0; }
+.note { color: var(--dsw-alias-label-tertiary); font-size: 13px; line-height: 1.5; }
+.note p + p { margin-top: 6px; }
+.error { color: var(--dsw-alias-state-error-primary); }
+.title, .reference { overflow-wrap: anywhere; }
+.reference { color: var(--dsw-alias-label-secondary); }
+.metadata { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+.metadata dt { color: var(--dsw-alias-label-tertiary); }
+.metadata dd { margin: 0; overflow-wrap: anywhere; font-family: var(--ds-font-family-code); font-size: 12px; line-height: 1.5; }
+.checks { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.checks li { display: flex; justify-content: space-between; gap: 16px; }
+.diff { margin: 0; padding: 12px; overflow: auto; background: var(--dsw-alias-bg-layer-2); border-radius: var(--dsw-radius-md); font-family: var(--ds-font-family-code); font-size: 12px; line-height: 1.6; white-space: pre; }
+.discussions { display: grid; gap: 12px; }
+.discussions article { padding-block: 12px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.discussions header { display: flex; justify-content: space-between; gap: 12px; color: var(--dsw-alias-label-secondary); }
+.discussions p { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }

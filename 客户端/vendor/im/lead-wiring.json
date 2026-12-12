@@ -1,0 +1,462 @@
+{
+  "description": "Lead-owned root wiring data; no root configuration has been changed by task35.",
+  "workspaceGlob": "vendor/im/*",
+  "hostReferences": [
+    {
+      "path": "./vendor/im/core"
+    },
+    {
+      "path": "./vendor/im/element"
+    },
+    {
+      "path": "./vendor/im/markdown"
+    },
+    {
+      "path": "./vendor/im/adapter-lark"
+    },
+    {
+      "path": "./vendor/im/adapter-qq"
+    },
+    {
+      "path": "./vendor/im/adapter-telegram"
+    },
+    {
+      "path": "./vendor/element"
+    },
+    {
+      "path": "./vendor/http"
+    },
+    {
+      "path": "./vendor/fetch-file"
+    }
+  ],
+  "sourceAliases": {
+    "@deepseek-ai/cordis-plugin-im-core": [
+      "./vendor/im/core/src/index.ts"
+    ],
+    "@deepseek-ai/cordis-plugin-im-core/src/*": [
+      "./vendor/im/core/src/*"
+    ],
+    "@deepseek-ai/cordis-plugin-im-core/testing": [
+      "./vendor/im/core/src/testing.ts"
+    ],
+    "@deepseek-ai/satori-element": [
+      "./vendor/im/element/src/index.ts"
+    ],
+    "@deepseek-ai/satori-element/src/*": [
+      "./vendor/im/element/src/*"
+    ],
+    "@deepseek-ai/satori-element/jsx-runtime": [
+      "./vendor/im/element/src/index.ts"
+    ],
+    "@deepseek-ai/satori-element/jsx-dev-runtime": [
+      "./vendor/im/element/src/index.ts"
+    ],
+    "@deepseek-ai/cordis-plugin-im-markdown": [
+      "./vendor/im/markdown/src/index.ts"
+    ],
+    "@deepseek-ai/cordis-plugin-im-markdown/src/*": [
+      "./vendor/im/markdown/src/*"
+    ],
+    "@deepseek-ai/cordis-plugin-im-adapter-lark": [
+      "./vendor/im/adapter-lark/src/index.ts"
+    ],
+    "@deepseek-ai/cordis-plugin-im-adapter-lark/src/*": [
+      "./vendor/im/adapter-lark/src/*"
+    ],
+    "@deepseek-ai/cordis-plugin-im-adapter-qq": [
+      "./vendor/im/adapter-qq/src/index.ts"
+    ],
+    "@deepseek-ai/cordis-plugin-im-adapter-qq/src/*": [
+      "./vendor/im/adapter-qq/src/*"
+    ],
+    "@deepseek-ai/cordis-plugin-im-adapter-telegram": [
+      "./vendor/im/adapter-telegram/src/index.ts"
+    ],
+    "@deepseek-ai/cordis-plugin-im-adapter-telegram/src/*": [
+      "./vendor/im/adapter-telegram/src/*"
+    ],
+    "@deepseek-ai/cordis-element": [
+      "./vendor/element/src/index.ts"
+    ],
+    "@deepseek-ai/cordis-element/src/*": [
+      "./vendor/element/src/*"
+    ],
+    "@deepseek-ai/cordis-element/jsx-runtime": [
+      "./vendor/element/src/index.ts"
+    ],
+    "@deepseek-ai/cordis-element/jsx-dev-runtime": [
+      "./vendor/element/src/index.ts"
+    ],
+    "@deepseek-ai/cordis-plugin-http": [
+      "./vendor/http/src/index.ts"
+    ],
+    "@deepseek-ai/cordis-plugin-http/src/*": [
+      "./vendor/http/src/*"
+    ],
+    "@deepseek-ai/cordis-fetch-file": [
+      "./vendor/fetch-file/src/node.ts"
+    ],
+    "@deepseek-ai/cordis-fetch-file/src/*": [
+      "./vendor/fetch-file/src/*"
+    ]
+  },
+  "vitestIncludes": [
+    "vendor/*/tests/**/*.spec.{ts,tsx}",
+    "vendor/im/*/tests/**/*.spec.{ts,tsx}"
+  ],
+  "tsdownAdditionalManifestGlob": "vendor/im/*/package.json",
+  "packages": [
+    {
+      "directory": "vendor/im/core",
+      "name": "@deepseek-ai/cordis-plugin-im-core",
+      "version": "5.0.1-alpha.3",
+      "exports": {
+        ".": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        },
+        "./testing": {
+          "types": "./lib/types/testing.d.ts",
+          "default": "./lib/testing.js"
+        },
+        "./src/*": "./src/*",
+        "./package.json": "./package.json"
+      },
+      "dependencies": {
+        "@deepseek-ai/satori-element": "workspace:~",
+        "@deepseek-ai/cordis": "workspace:~",
+        "@deepseek-ai/cosmokit": "workspace:~",
+        "path-to-regexp": "^8.3.0",
+        "path-to-regexp-typed": "^8.0.0",
+        "@deepseek-ai/schemastery": "workspace:~"
+      },
+      "peerDependencies": {
+        "@deepseek-ai/cordis": "workspace:~"
+      },
+      "devDependencies": {
+        "@deepseek-ai/cordis-plugin-http": "workspace:~"
+      }
+    },
+    {
+      "directory": "vendor/im/element",
+      "name": "@deepseek-ai/satori-element",
+      "version": "4.0.1-alpha.3",
+      "exports": {
+        ".": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        },
+        "./src/*": "./src/*",
+        "./package.json": "./package.json",
+        "./jsx-runtime": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        },
+        "./jsx-dev-runtime": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        }
+      },
+      "dependencies": {
+        "@deepseek-ai/cordis-element": "workspace:~",
+        "@deepseek-ai/cosmokit": "workspace:~"
+      },
+      "peerDependencies": {},
+      "devDependencies": {}
+    },
+    {
+      "directory": "vendor/im/markdown",
+      "name": "@deepseek-ai/cordis-plugin-im-markdown",
+      "version": "4.0.1-alpha.3",
+      "exports": {
+        ".": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        },
+        "./src/*": "./src/*",
+        "./package.json": "./package.json"
+      },
+      "dependencies": {
+        "hast-util-raw": "~9.1.1",
+        "mdast-util-from-markdown": "^2.0.3",
+        "mdast-util-gfm": "^3.1.0",
+        "mdast-util-to-hast": "^13.2.1",
+        "micromark-extension-gfm": "^3.0.0"
+      },
+      "peerDependencies": {
+        "@deepseek-ai/cordis": "workspace:~",
+        "@deepseek-ai/cordis-plugin-im-core": "workspace:~",
+        "@deepseek-ai/satori-element": "workspace:~"
+      },
+      "devDependencies": {
+        "@deepseek-ai/cordis": "workspace:~",
+        "@deepseek-ai/cordis-plugin-im-core": "workspace:~",
+        "@deepseek-ai/satori-element": "workspace:~",
+        "@types/hast": "^3.0.5",
+        "@types/mdast": "^4.0.4"
+      }
+    },
+    {
+      "directory": "vendor/im/adapter-lark",
+      "name": "@deepseek-ai/cordis-plugin-im-adapter-lark",
+      "version": "4.0.1-alpha.3",
+      "exports": {
+        ".": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        },
+        "./src/*": "./src/*",
+        "./package.json": "./package.json"
+      },
+      "dependencies": {
+        "protobufjs": "^8.0.0",
+        "@deepseek-ai/schemastery": "workspace:~",
+        "@deepseek-ai/cordis-plugin-im-markdown": "workspace:~",
+        "mdast-util-gfm": "^3.1.0",
+        "mdast-util-to-markdown": "^2.1.2"
+      },
+      "peerDependencies": {
+        "@deepseek-ai/cordis-plugin-http": "workspace:~",
+        "@deepseek-ai/cordis-plugin-im-core": "workspace:~",
+        "@deepseek-ai/satori-element": "workspace:~"
+      },
+      "devDependencies": {
+        "@deepseek-ai/cordis-plugin-http": "workspace:~",
+        "@deepseek-ai/cordis-plugin-im-core": "workspace:~",
+        "@deepseek-ai/satori-element": "workspace:~",
+        "@deepseek-ai/cordis": "workspace:~",
+        "@deepseek-ai/cosmokit": "workspace:~",
+        "@types/mdast": "^4.0.4"
+      }
+    },
+    {
+      "directory": "vendor/im/adapter-qq",
+      "name": "@deepseek-ai/cordis-plugin-im-adapter-qq",
+      "version": "4.0.1-alpha.3",
+      "exports": {
+        ".": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        },
+        "./src/*": "./src/*",
+        "./package.json": "./package.json"
+      },
+      "dependencies": {
+        "@deepseek-ai/schemastery": "workspace:~"
+      },
+      "peerDependencies": {
+        "@deepseek-ai/cordis-plugin-http": "workspace:~",
+        "@deepseek-ai/cordis-plugin-im-core": "workspace:~",
+        "@deepseek-ai/satori-element": "workspace:~"
+      },
+      "devDependencies": {
+        "@deepseek-ai/cordis": "workspace:~",
+        "@deepseek-ai/cordis-plugin-im-markdown": "workspace:~",
+        "@deepseek-ai/cordis-plugin-http": "workspace:~",
+        "@deepseek-ai/cordis-plugin-im-core": "workspace:~",
+        "@deepseek-ai/satori-element": "workspace:~"
+      }
+    },
+    {
+      "directory": "vendor/im/adapter-telegram",
+      "name": "@deepseek-ai/cordis-plugin-im-adapter-telegram",
+      "version": "4.0.1-alpha.3",
+      "exports": {
+        ".": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        },
+        "./src/*": "./src/*",
+        "./package.json": "./package.json"
+      },
+      "dependencies": {
+        "@deepseek-ai/schemastery": "workspace:~",
+        "@fuman/node": "0.0.23",
+        "@mtcute/core": "^0.32.7",
+        "@mtcute/wasm": "^0.32.6"
+      },
+      "peerDependencies": {
+        "@deepseek-ai/cordis-plugin-http": "workspace:~",
+        "@deepseek-ai/cordis-plugin-im-core": "workspace:~",
+        "@deepseek-ai/satori-element": "workspace:~"
+      },
+      "devDependencies": {
+        "@deepseek-ai/cordis": "workspace:~",
+        "@deepseek-ai/cordis-plugin-http": "workspace:~",
+        "@deepseek-ai/cordis-plugin-im-core": "workspace:~",
+        "@deepseek-ai/cordis-plugin-im-markdown": "workspace:~",
+        "@deepseek-ai/satori-element": "workspace:~"
+      }
+    },
+    {
+      "directory": "vendor/element",
+      "name": "@deepseek-ai/cordis-element",
+      "version": "0.3.1-alpha.3",
+      "exports": {
+        ".": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        },
+        "./src/*": "./src/*",
+        "./package.json": "./package.json",
+        "./jsx-runtime": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        },
+        "./jsx-dev-runtime": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        }
+      },
+      "dependencies": {
+        "@deepseek-ai/cosmokit": "workspace:~"
+      },
+      "peerDependencies": {},
+      "devDependencies": {}
+    },
+    {
+      "directory": "vendor/http",
+      "name": "@deepseek-ai/cordis-plugin-http",
+      "version": "1.6.1-alpha.3",
+      "exports": {
+        ".": {
+          "types": "./lib/types/index.d.ts",
+          "default": "./lib/index.js"
+        },
+        "./src/*": "./src/*",
+        "./package.json": "./package.json"
+      },
+      "dependencies": {
+        "@deepseek-ai/cordis-fetch-file": "workspace:~",
+        "@deepseek-ai/cosmokit": "workspace:~",
+        "@deepseek-ai/schemastery": "workspace:~",
+        "undici": "8.12.4"
+      },
+      "peerDependencies": {
+        "@deepseek-ai/cordis": "workspace:~"
+      },
+      "devDependencies": {
+        "@deepseek-ai/cordis-plugin-logger-console": "workspace:~",
+        "@deepseek-ai/cordis": "workspace:~"
+      }
+    },
+    {
+      "directory": "vendor/fetch-file",
+      "name": "@deepseek-ai/cordis-fetch-file",
+      "version": "1.0.4-alpha.3",
+      "exports": {
+        ".": {
+          "types": "./lib/types/node.d.ts",
+          "node": "./lib/node.js",
+          "default": "./lib/browser.js"
+        },
+        "./src/*": "./src/*",
+        "./package.json": "./package.json"
+      },
+      "dependencies": {
+        "@deepseek-ai/cosmokit": "workspace:~",
+        "file-type": "^20.4.1",
+        "mime-types": "^3.0.2"
+      },
+      "peerDependencies": {},
+      "devDependencies": {
+        "@types/mime-types": "^3.0.1"
+      }
+    }
+  ],
+  "rootVendorManifestAdditions": {
+    "rows": [
+      "| `element/` | `@deepseek-ai/cordis-element` | `@cordisjs/element` | 0.3.0 | https://github.com/cordiverse/element | `14acf617dc60b644ff27d3ae518df86b0fe1377b` |",
+      "| `fetch-file/` | `@deepseek-ai/cordis-fetch-file` | `@cordisjs/fetch-file` | 1.0.3 | https://github.com/cordiverse/fetch-file | `d8c5985df2b3b32a842bc7e04d7f6da5a5d8c0ed` |",
+      "| `http/` | `@deepseek-ai/cordis-plugin-http` | `@cordisjs/http` | 1.6.0 | https://github.com/cordiverse/cordis (`packages/http`, tag `v4.0.0-rc.13`) | `bc9fae7a92de7f74417e54eaf3decdecf71f937a` |"
+    ],
+    "summary": "The six Satori-derived/owned IM packages live under im/ and have their own manifest, stable I1-I16 rewrite log preserved in UPSTREAM.md, and client-specific local changes under im/README.md; fixed copied manifest versions remain independent of DSH release.",
+    "retainedSourcePatchEntries": [
+      "P14: HTTP adopts global FormData into its actual Undici FormData class before encoding multipart.",
+      "P16: WebSocket headers use plain entries rather than the foreign global Headers class.",
+      "P17: HTTP source is pinned to Cordis rc.13, while the client uses rc7; client adaptation recorded separately.",
+      "P18: file-fetch sniffing observes AbortSignal and destroys the blocked read stream before rejecting."
+    ],
+    "clientHttpCompatibility": "HTTP resolveConfig uses this[Service.resolveConfig]() on Core rc7, retaining shallow service defaults < scoped intercepts < request overrides, including replacement (not combination) of headers. Public offline tests cover precedence and global FormData adoption. Retire on adopting the fixed snapshot Core API. All old vendor source and logged modifications are preserved."
+  },
+  "hostTestIncludes": [
+    "vendor/im/*/tests/**/*.ts",
+    "vendor/im/*/tests/**/*.tsx",
+    "vendor/http/tests/**/*.ts",
+    "vendor/fetch-file/tests/**/*.ts"
+  ],
+  "declarationTestNote": "Vitest executes types.spec.ts assertions but does not check ts-expect-error or type equality; Host aggregate needs the test includes as well as nine project references. Element JSX test uses its own jsxImportSource pragma.",
+  "localDeltas": [
+    {
+      "path": "vendor/im/core/src/session.ts",
+      "id": "I17",
+      "changes": [
+        "line 10: Context is a type-only import",
+        "line 48: bilingual rc7 root JSDoc",
+        "line 61: bot.ctx[Context.root] -> bot.ctx.root"
+      ],
+      "reason": "Cordis rc7 exposes the application root as ctx.root; the snapshot targets rc12.",
+      "retire": "When the client adopts the snapshot Core API.",
+      "localSha256": "bb3f6aa04a922dd594595af8a0c2f69d06392482e384ce1a11eab1b7a6f30ac7"
+    },
+    {
+      "path": "vendor/http/src/index.ts",
+      "id": "root vendor next local-modification id",
+      "changes": [
+        "resolveConfig invokes [Service.resolveConfig]() instead of [Service.resolveIntercept]()",
+        "adds bilingual resolveConfig JSDoc; shallow service/intercept/request precedence remains unchanged"
+      ],
+      "reason": "Cordis rc7 names the intercept resolver Service.resolveConfig; no Core source patch is needed.",
+      "retire": "When the client adopts the snapshot Core API.",
+      "localSha256": "341025bed8fa6a610d28e9618f0370802198ce9135d0c69c3a78af383642f1da"
+    },
+    {
+      "path": "vendor/im/adapter-qq/tests/mount.ts",
+      "id": "I18",
+      "changes": [
+        "imports fileURLToPath from node:url",
+        "goldens uses fileURLToPath(new URL(...)) instead of encoded .pathname and manual drive stripping"
+      ],
+      "reason": "Windows and Chinese workspace paths retain percent-encoding through URL.pathname; original goldens must load unchanged.",
+      "retire": "When fixed source adopts portable file URL decoding.",
+      "localSha256": "c1406ce196b4d77ac9f6bc695a811a3ac36da61b90e4e2b9e12dc82eb8eebe32"
+    }
+  ],
+  "verification": {
+    "red": {
+      "discoverableSkeletons": "2 files, 4 assertion failures: missing Core.Satori export and missing HTTP service; no unresolved imports.",
+      "fixedSource": "HTTP Service.resolveIntercept is not a function; adapter activation fails reading bot.ctx[Context.root] under rc7."
+    },
+    "green": {
+      "command": "node node_modules/vitest/vitest.mjs run --config vendor/im/vitest.config.ts --maxWorkers=1",
+      "filesPassed": 53,
+      "testsPassed": 1009,
+      "testsSkipped": 1,
+      "totalTests": 1010,
+      "exitCode": 0,
+      "seconds": 193.73,
+      "skip": "core/tests/testing.spec.ts: built runtime/testkit PlatformError identity is skipped without lib outputs; generated lib was intentionally not copied or built."
+    },
+    "types": {
+      "command": "node node_modules/typescript/bin/tsc -p vendor/im/tsconfig.check.json --noEmit --pretty false",
+      "exitCode": 0,
+      "scope": "Nine new vendor sources plus offline tests, including core compile-time type assertions; follows existing vendor strictness relaxations and sets rewriteRelativeImportExtensions:false for noEmit source-plane subpaths."
+    },
+    "static": {
+      "fixedInputFilesChecked": 288,
+      "allowedDeltas": 3,
+      "unexpectedDifferences": 0,
+      "bilingualReadmePairs": 10,
+      "headingDepthsTablesSwitchersLocalTargetsChecked": true,
+      "readmePairingTool": "Repository bilingual/lint corpus intentionally excludes vendor; static doc inspection is reported, not a corpus pairing gate."
+    },
+    "notRun": [
+      "pnpm by this subagent",
+      "full build or generators",
+      "real account login/QR scan/network publication",
+      "built runtime smoke"
+    ],
+    "lint": "Attempted repo oxlint invocation found 0 inputs because vendor is excluded by repository configuration; no lint-clean claim."
+  }
+}

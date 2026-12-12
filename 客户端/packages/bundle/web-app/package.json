@@ -55,6 +55,20 @@
     }
   },
   "dependencies": {
+    "@deepseek-ai/dsh-mcp-manager": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-connector-account": "workspace:*",
+    "@deepseek-ai/dsh-mcp-account": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-responsive": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-context-menu": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-file-actions": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-file-drag": "workspace:*",
+    "@deepseek-ai/dsh-message-quotes": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-action-cards": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-plugin-recommendations": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-creation-recommendations": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-entry-customization": "workspace:*",
+    "@deepseek-ai/dsh-client-ui-account-notifications": "workspace:*",
+    "@deepseek-ai/dsh-tool-document": "workspace:*",
     "@deepseek-ai/dsh-agent-instructions": "workspace:*",
     "@deepseek-ai/dsh-agent-preset": "workspace:*",
     "@deepseek-ai/dsh-agent-preset-registry": "workspace:*",
@@ -219,7 +233,7 @@
     "@deepseek-ai/dsh-session-projection": "workspace:*",
     "@deepseek-ai/dsh-shell-env": "workspace:*",
     "@deepseek-ai/dsh-typert-registry": "workspace:*",
-    "@deepseek-ai/libreoffice-kit": "^0.1.5",
+    "@deepseek-ai/libreoffice-kit": "0.2.4",
     "@deepseek-ai/dsh-otel": "workspace:*"
   }
 }

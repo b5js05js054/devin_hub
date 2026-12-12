@@ -93,13 +93,14 @@ it.each(['remote', 'render', 'files'] as const)('keeps Word and PowerPoint regis
   try {
     expect(h.locale.register).toHaveBeenCalledWith('sidebarOffice', { zh, en })
     for (const path of ['a.DOC', 'b.DOCX', 'c.PPT', 'd.pptx']) {
-      expect(h.registry.candidates(path)[0]!.binaryExtensions).toEqual(['doc', 'docx', 'ppt', 'pptx'])
+      expect(h.registry.candidates(path)[0]!.binaryExtensions).toEqual(['doc', 'docx', 'ppt', 'pptx', 'xlsx'])
       expect(h.registry.candidates(path)[0]!.title()).toBe(en.title)
       expect(h.registry.candidates(path)[0]!.loading).toBe('renderer')
       expect(h.registry.candidates(path)[0]).not.toHaveProperty('read')
       await expect(h.read(undefined, path)).rejects.toThrow(en.unavailable)
     }
-    for (const path of ['sheet.XLS', 'sheet.xlsx']) expect(h.registry.candidates(path)).toEqual([])
+    expect(h.registry.candidates('sheet.XLS')).toEqual([])
+    expect(h.registry.candidates('sheet.xlsx')[0]?.loading).toBe('renderer')
     expect(h.render).not.toHaveBeenCalled()
   } finally { await h.close() }
   expect(h.registry.getSnapshot()).toEqual([])

@@ -3,6 +3,14 @@
   height: 100%;
 }
 
+.export {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 40px;
+  background: var(--dsw-alias-bg-layer-2);
+  border-radius: var(--dsw-radius-sm);
+}
+
 .copy {
   position: absolute;
   inset-block-start: 8px;

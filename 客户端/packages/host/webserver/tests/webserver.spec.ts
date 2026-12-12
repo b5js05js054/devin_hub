@@ -757,6 +757,46 @@ describe('real Loader composition', () => {
     await expect(tlsRequest(server.port, '/', fixture.ca)).rejects.toThrow()
   })
 
+  it('keeps request facts local to each index injection and preserves request-free rendering', async () => {
+    const loaded = await loadComposition()
+    const server = loaded.webServer
+    loaded.on('webserver/index-inject', (rows, req) => {
+      rows.push({ kind: 'global', name: '__REQUEST_FACT__', value: req?.headers['x-request-fact'] ?? 'no-request' })
+    })
+    loaded.effect(() => server.register({ kind: 'exact', path: '/index', handler(req, res) {
+      res.end(server.renderIndex('<head></head><body>shell</body>', req))
+    } }))
+    const [first, second] = await Promise.all([
+      request(server.port, '/index', { headers: { 'x-request-fact': 'first' } }),
+      request(server.port, '/index', { headers: { 'x-request-fact': 'second' } }),
+    ])
+    expect(first.body).toContain('globalThis["__REQUEST_FACT__"] = "first"')
+    expect(second.body).toContain('globalThis["__REQUEST_FACT__"] = "second"')
+    expect(server.renderIndex('<head></head><body>shell</body>')).toContain('globalThis["__REQUEST_FACT__"] = "no-request"')
+    expect(server.collectIndexInjections()).toEqual([{ kind: 'global', name: '__REQUEST_FACT__', value: 'no-request' }])
+  })
+
+  it('delegates requests through scoped interceptors without taking the fallback seat', async () => {
+    const loaded = await loadComposition()
+    const server = loaded.webServer
+    loaded.effect(() => server.register({ kind: 'exact', path: '/named', handler: (_req, res) => { res.end('named') } }))
+    loaded.effect(() => server.registerFallback((_req, res) => { res.end('fallback') }))
+    const interceptor = loaded.plugin((ctx) => {
+      ctx.on('webserver/request', async (req, res, next) => {
+        if (req.url === '/?intercept=1') { res.end('intercepted'); return }
+        if (req.url === '/?intercept=fail') throw new Error('fixture interceptor failed')
+        await next()
+      })
+    })
+    await interceptor.await()
+    expect(await request(server.port, '/?intercept=1')).toMatchObject({ status: 200, body: 'intercepted' })
+    expect(await request(server.port, '/named')).toMatchObject({ status: 200, body: 'named' })
+    expect(await request(server.port, '/')).toMatchObject({ status: 200, body: 'fallback' })
+    expect((await request(server.port, '/?intercept=fail')).status).toBe(400)
+    await interceptor.dispose()
+    expect(await request(server.port, '/?intercept=1')).toMatchObject({ status: 200, body: 'fallback' })
+  })
+
   it('fails the fiber when the port is already taken (fail-loud at activation)', { timeout: 60_000 }, async () => {
     const first = await loadComposition()
     const second = await loadComposition(first.webServer.port)

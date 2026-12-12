@@ -212,3 +212,24 @@ it('locks source changes while a preparation request is pending and hides them d
   b.rerender(<PreparationCard {...b.props} provider={{ ...provider, preparation: { phase: 'downloading', resource: 'model.onnx', completedBytes: 0 } }} />)
   expect(screen.queryByLabelText(zh.sourceChoice)).toBeNull()
 })
+
+it('offers automatic cloud then local recognition and explains missing cloud credentials without downloading', async () => {
+  const configure = vi.fn(async () => {})
+  const store = createSnapshotStore<SpeechReadiness>({ connected: true, error: null, catalog: {
+    providers: [{ id, name: 'SenseVoice', location: 'host-local', languages: ['auto', 'zh'], preparation: { phase: 'ready' } },
+      { id: 'cloud' as SpeechProviderId, name: 'DeepSeek', location: 'cloud', languages: ['auto'],
+        preparation: { phase: 'unavailable', reason: 'sign-in-required' } }],
+    selection: { mode: 'auto', providerId: id, language: 'auto' }, maxAudioBytes: 32044, maxDurationSeconds: 120,
+  } })
+  render(<VoicePreparation useSpeechReadiness={bindSnapshotSelector(store)} configure={configure}
+    prepare={async () => { throw new Error('Viewing cloud status must not prepare') }} cancelPreparation={async () => {}}
+    createRecording={() => new Recording(() => {})} useMicrophoneDevice={bindSnapshotSelector(createSnapshotStore({ id: '', label: '' }))}
+    selectMicrophone={() => {}} t={t} />)
+  const picker = screen.getByLabelText<HTMLSelectElement>(zh.provider)
+  expect(picker.value).toBe('auto')
+  expect([...picker.options].map(option => option.value)).toEqual(['auto', id, 'cloud'])
+  expect(screen.getByText('云端识别需要 DeepSeek 账号登录或 API Key；自动选择可使用已准备好的本地识别。')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: zh.prepare })).toBeNull()
+  fireEvent.change(picker, { target: { value: 'auto' } })
+  await waitFor(() => { expect(configure).toHaveBeenCalledWith({ providerId: 'auto' }) })
+})

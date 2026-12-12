@@ -32,6 +32,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const packageRoot = dirname(archive === undefined ? manifest : join(`${archive}.unpacked`, relative(archive, manifest)))
   await ctx.plugin(officeSkills, {
     assetRoot: join(dirname(config.source), 'office-skills'),
+    // Desktop's named Office operations expose the bundled Node and LibreOffice CLI paths.
+    legacySkills: true,
     node: join(config.source, 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node'),
     cli: join(packageRoot, 'lib', 'cli.js'),
   })

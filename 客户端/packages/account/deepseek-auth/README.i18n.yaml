@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/account/deepseek-auth/README.md
+/:
+  en: c85919f0c9816d06
+  zh: a73b8c627d917f4f
+/deepseek-ai-dsh-deepseek-auth:
+  en: 819d59b8b22bf985
+  zh: 3f919581e5639cca
+/deepseek-ai-dsh-deepseek-auth/use-this-package:
+  en: acfaf7f164ce35f8
+  zh: 5f2d403bc1f66986
+/deepseek-ai-dsh-deepseek-auth/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-deepseek-auth/model-experience/official-request-authentication:
+  en: e053052bd568437b
+  zh: 12b302bbde6307b8
+/deepseek-ai-dsh-deepseek-auth/model-experience/official-request-authentication/what-the-model-sees:
+  en: 7463085dd0721d25
+  zh: 8f71db7fb2ec7ada
+/deepseek-ai-dsh-deepseek-auth/model-experience/official-request-authentication/token-effect:
+  en: e7b1425b20587698
+  zh: a55000f513c4a8ee
+/deepseek-ai-dsh-deepseek-auth/model-experience/official-request-authentication/kv-cache-effect:
+  en: bd8119f265baf0fa
+  zh: 534796ee67b1c1cb
+/deepseek-ai-dsh-deepseek-auth/known-limitations-and-deferred-work:
+  en: 03ea23569fd4a0df
+  zh: 472629c37f0cced2

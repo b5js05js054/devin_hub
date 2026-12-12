@@ -1,0 +1,18 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false,
+    "declaration": false,
+    "declarationMap": false,
+    "rootDir": "../../../..",
+    "noEmit": true
+  },
+  "include": [
+    "../src/**/*.ts",
+    "../../session/src/**/*.ts",
+    "../../session-store/src/**/*.ts",
+    "../../../session/session-data-persisted/src/**/*.ts",
+    "../../../session/session-persistence-sqlite/src/**/*.ts"
+  ]
+}

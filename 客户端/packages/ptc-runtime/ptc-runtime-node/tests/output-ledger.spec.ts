@@ -7,9 +7,9 @@ it('accounts for exact JSON escaping, separators and optional completion values'
   expect(ledger.admit('first', logs)).toBe(true)
   expect(ledger.admit('second', logs)).toBe(true)
   expect(ledger.admit('third', logs)).toBe(false)
-  expect(ledger.success(logs)).toEqual({ logs: ['first', 'second'] })
-  expect(ledger.success(logs, 1)).toEqual({ logs: ['first', 'second'], value: 1 })
-  expect(ledger.success(logs, 'too long').error?.kind).toBe('output-limit')
+  expect(ledger.success(logs)).toEqual({ logs: ['first', 'second'], outputTruncated: true })
+  expect(ledger.success(logs, 1)).toEqual({ logs: ['first', 'second'], value: 1, outputTruncated: true })
+  expect(ledger.success(logs, 'too long')).toEqual({ logs: ['first'], value: 'too long', outputTruncated: true })
 })
 
 it('retains a bounded prefix when logs or a failure diagnostic exceed the limit', () => {
@@ -22,5 +22,5 @@ it('retains a bounded prefix when logs or a failure diagnostic exceed the limit'
   }
   const ledger = new OutputLedger(80)
   expect(ledger.failure([], { kind: 'exception', message: 'short' })).toEqual({ logs: [], error: { kind: 'exception', message: 'short' } })
-  expect(ledger.failure([], { kind: 'exception', message: 'x'.repeat(100) }).error?.kind).toBe('output-limit')
+  expect(ledger.failure([], { kind: 'exception', message: 'x'.repeat(100) })).toEqual({ logs: [], error: { kind: 'exception', message: 'x'.repeat(76) }, outputTruncated: true })
 })

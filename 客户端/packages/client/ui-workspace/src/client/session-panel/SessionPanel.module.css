@@ -1,9 +1,38 @@
 .panel {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 8px;
+  box-sizing: border-box;
+  inline-size: clamp(300px, calc(var(--dsh-chat-aside-gutter, 0px) - 48px), 360px);
+  max-block-size: calc(var(--dsh-conversation-viewport-height, 100dvh) - var(--dsh-composer-height, 152px) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   min-inline-size: 0;
   padding: 0 12px 12px;
-  border-inline-start: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-base);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-elevation-panel);
   color: var(--dsw-alias-label-primary);
+  pointer-events: auto;
+}
+.panel[data-session-panel='overlay'] {
+  inline-size: min(280px, calc(100% - 16px));
+  box-shadow: var(--dsw-elevation-prominent);
+}
+.dockProbe {
+  position: absolute;
+  inline-size: max(calc(var(--dsh-chat-aside-gutter, 0px) - 347px), var(--dsh-session-panel-reserve-room, 0px));
+  max-inline-size: 1px;
+  block-size: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+:global([data-conversation-content]:not([data-conversation-variant='embedded'])) .dockProbe {
+  --dsh-session-panel-reserve-room: clamp(0px, calc((round(nearest, 100cqw, 1px) - var(--dsh-chat-content-width, 680px) - 32px - 348px) * 10000000 + 1px), 1px);
+}
+:global([data-conversation-content]):has(.dockProbe[data-session-panel-reserve]) {
+  --dsh-chat-end-reserve: 348px;
 }
 
 .header {
@@ -16,7 +45,7 @@
   gap: 8px;
   padding-block: 8px;
   border-block-end: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-base);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .header h2,
@@ -34,8 +63,23 @@
 }
 
 .section {
+  position: relative;
   min-inline-size: 0;
 }
+
+.section[data-dragging] { opacity: 0.5; }
+.section[data-drop-target]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  background: var(--dsw-alias-state-business-primary);
+  pointer-events: none;
+}
+.section[data-drop-target='before']::after { inset-block-start: -6px; }
+.section[data-drop-target='after']::after { inset-block-end: -6px; }
+.sectionHeading[draggable='true'] { cursor: grab; }
+.sectionHeading[draggable='true']:active { cursor: grabbing; }
 
 .sectionHeading {
   display: flex;
@@ -74,11 +118,4 @@
 .path {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-@container (max-width: 720px) {
-  .panel {
-    border-inline-start: 0;
-    border-block-start: 0.5px solid var(--dsw-alias-border-l3);
-  }
 }

@@ -461,6 +461,24 @@
 }
 .imageButton .image { max-width: min(100%, 640px); max-height: 360px; }
 .imageButton:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 3px; }
+/* Delegated fences keep document spacing outside layout-neutral slot anchors. */
+.fenceSeat {
+  margin: 16px 0;
+  min-width: 0;
+}
+
+.fenceSeat:not(:last-child) {
+  margin-bottom: 11px;
+}
+
+.markdown.compact .fenceSeat {
+  margin: 4px 0;
+}
+
+.markdown .fenceSeat :is(:global(.md-code-block), :global(.katex-display)) {
+  margin-block: 0;
+}
+
 .previewName {
   display: block;
   margin-top: 8px;

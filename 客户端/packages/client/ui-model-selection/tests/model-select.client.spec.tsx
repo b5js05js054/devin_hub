@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { RemoteError, SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
+import { ReasoningEffortId } from '@deepseek-ai/dsh-llm/brand'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ComponentProps } from 'react'
-import type { ModelDirectoryState } from '../src/client/directory.ts'
+import type { ModelDirectoryState, ModelSelectionDraft } from '../src/client/directory.ts'
 import { ModelSelect } from '../src/client/ModelSelect.tsx'
 import { en, zh } from '../src/client/locales.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
@@ -31,6 +32,12 @@ const reasoning = {
     { id: 'max', name: 'Max', description: 'Largest budget' },
   ],
   defaultEffort: 'high',
+}
+
+function savedSelection(selection: ModelSelectionDraft): ModelSelection {
+  return { provider: selection.provider, model: selection.model,
+    ...selection.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(selection.reasoningEffort) },
+  }
 }
 
 function state(overrides: Partial<ModelDirectoryState> = {}): ModelDirectoryState {
@@ -81,7 +88,7 @@ afterEach(cleanup)
 describe('ModelSelect label slot', () => {
   it('renders a billing badge separately while preserving the model name, Xhigh and request identity', async () => {
     const model = { id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×4', reasoning: { efforts: [{ id: 'xhigh', name: 'Xhigh' }] } }
-    const directory = createSnapshotStore(state({ groups: [{ id: 'relay', name: 'BaiLan', models: [model] }], current: { provider: 'relay', model: model.id, reasoningEffort: 'xhigh' } }))
+    const directory = createSnapshotStore(state({ groups: [{ id: 'relay', name: 'BaiLan', models: [model] }], current: { provider: 'relay', model: model.id, reasoningEffort: ReasoningEffortId('xhigh') } }))
     const select = vi.fn(async () => ({ ok: true as const, value: undefined }))
     render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()} select={select} t={t} />)
     const trigger = screen.getByRole('button', { name: '选择模型，当前 GPT-6.2 Astra · 福利，推理等级 Xhigh' })
@@ -107,8 +114,8 @@ describe('ModelSelect label slot', () => {
       id, name: `${id} gateway`, models: [{ id: 'same-model', name: 'Same model' }],
     }))
     const directory = createSnapshotStore(state({ groups, current: { provider: 'trusted', model: 'same-model' } }))
-    const select = vi.fn(async (selection: ModelSelection) => {
-      directory.update((snapshot) => { snapshot.current = selection })
+    const select = vi.fn(async (selection: ModelSelectionDraft) => {
+      directory.update((snapshot) => { snapshot.current = savedSelection(selection) })
       return { ok: true as const, value: undefined }
     })
     await runtime.root.declare({
@@ -169,8 +176,8 @@ describe('ModelSelect label slot', () => {
 describe('ModelSelect reasoning effort', () => {
   it('renders effort names without descriptions and submits the effort as part of the session selection', async () => {
     const directory = createSnapshotStore<ModelDirectoryState>(state())
-    const select = vi.fn(async (selection: ModelSelection) => {
-      directory.set(state({ current: selection }))
+    const select = vi.fn(async (selection: ModelSelectionDraft) => {
+      directory.set(state({ current: savedSelection(selection) }))
       return { ok: true as const, value: undefined }
     })
     render(<ModelSelect renderSlot={renderLabel}
@@ -359,11 +366,11 @@ describe('ModelSelect reasoning effort', () => {
     }]
     const directory = createSnapshotStore<ModelDirectoryState>(state({ groups }))
     let settle!: () => void
-    const select = vi.fn((selection: ModelSelection) => {
+    const select = vi.fn((selection: ModelSelectionDraft) => {
       directory.set(state({ groups, status: 'selecting', pending: selection }))
       return new Promise<{ ok: true; value: undefined }>((resolve) => {
         settle = () => {
-          directory.set(state({ groups, current: selection }))
+          directory.set(state({ groups, current: savedSelection(selection) }))
           resolve({ ok: true, value: undefined })
         }
       })
@@ -393,7 +400,7 @@ describe('ModelSelect reasoning effort', () => {
 
   it('spins on the chosen effort row only', () => {
     const directory = createSnapshotStore<ModelDirectoryState>(state())
-    const select = vi.fn((selection: ModelSelection) => {
+    const select = vi.fn((selection: ModelSelectionDraft) => {
       directory.set(state({ status: 'selecting', pending: selection }))
       return new Promise<undefined>(() => {})
     })
@@ -998,7 +1005,7 @@ it('restores the account model name after login without changing the saved route
   const groups = [{ id: 'deepseek-account', name: 'DeepSeek Account', models: [
     { id: 'deepseek-flash', name: 'DeepSeek Flash', reasoning },
   ] }]
-  const selected = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high' }
+  const selected = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('high') }
   const directory = createSnapshotStore(state({ current: selected, groups, retainedEffort: 'High' }))
   render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()} select={vi.fn()} t={t} />)
   expect(screen.getByRole('button', { name: /选择模型，当前/ }).textContent).toBe('DeepSeek FlashHigh')

@@ -2,6 +2,7 @@ import { MESSAGES_RESPONSE } from './messages-response.ts'
 import { mountWorkingDirectoryFixture } from '../../../subagent/subagent/tests/working-directory-fixture.ts'
 import { createUserMessage, LlmAdapter, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { AttachmentId, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises'
@@ -19,6 +20,7 @@ import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-a
 import SessionStore, { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
+import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 import SubagentRuntime, { SubagentRunId, type SubagentStartRequest, type SubagentRun, type SubagentResult, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import type { JsonRpcTransportPeer } from '@deepseek-ai/dsh-sdk-protocol'
 import { HarnessSdkJsonRpcServer } from '../src/index.ts'
@@ -36,8 +38,16 @@ class FakeTransport implements JsonRpcTransportPeer {
 }
 
 const servers: Server[] = []
+const isolatedContexts: Context[] = []
+
+function isolatedContext(): Context {
+  const ctx = new Context()
+  isolatedContexts.push(ctx)
+  return ctx
+}
 
 afterEach(async () => {
+  await Promise.all(isolatedContexts.splice(0).map(ctx => ctx.fiber.dispose()))
   await Promise.all(servers.splice(0).map(server => new Promise(resolve => server.close(resolve))))
   vi.unstubAllEnvs()
 })
@@ -300,11 +310,8 @@ describe('HarnessSdkJsonRpcServer', () => {
     const create = vi.fn(async (options: { sessionId: SessionId }) =>
       String(options.sessionId) === 'main' ? mainHandle : otherHandle)
     const liveAgents = new Map<string, Agent>([['main', mainAgent], ['other', otherAgent]])
-    const ctx = {
-      on: vi.fn(() => () => undefined),
-      agents: { create, get: (id: SessionId) => liveAgents.get(String(id)) },
-      get: () => undefined,
-    } as unknown as Context
+    const ctx = isolatedContext()
+    ctx.provide('agents', { create, get: (id: SessionId) => liveAgents.get(String(id)) } satisfies Pick<AgentRegistry, 'create' | 'get'>)
     const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
     // This isolated prompt test begins after the handshake boundary.
     ;(server as unknown as { initialized: boolean }).initialized = true
@@ -329,18 +336,16 @@ describe('HarnessSdkJsonRpcServer', () => {
     const agent = ({ id: SessionId('image'), followup } satisfies Pick<Agent, 'id' | 'followup'>) as unknown as Agent
     const handle = { agent, dispose: vi.fn(() => Promise.resolve()) }
     const ref = {
-      attachmentId: 'sha256:image',
-      mediaType: 'image/png',
+      attachmentId: AttachmentId('sha256:image'),
+      mediaType: 'image/png' as const,
       bytes: 1,
       width: 1,
       height: 1,
     }
     const saveImages = vi.fn(async () => [ref])
-    const ctx = {
-      on: vi.fn(() => () => undefined),
-      agents: { create: vi.fn(async () => handle), get: () => agent },
-      get: (name: string) => name === 'attachments' ? { saveImages } : undefined,
-    } as unknown as Context
+    const ctx = isolatedContext()
+    ctx.provide('agents', { create: vi.fn(async () => handle), get: () => agent } satisfies Pick<AgentRegistry, 'create' | 'get'>)
+    ctx.provide('attachments', { saveImages } satisfies Pick<Context['attachments'], 'saveImages'>)
     const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
     // This isolated prompt test begins after the handshake boundary.
     ;(server as unknown as { initialized: boolean }).initialized = true
@@ -365,11 +370,8 @@ describe('HarnessSdkJsonRpcServer', () => {
     const followup = vi.fn<Agent['followup']>()
     const agent = ({ id: SessionId('image'), followup } satisfies Pick<Agent, 'id' | 'followup'>) as unknown as Agent
     const handle = { agent, dispose: vi.fn(() => Promise.resolve()) }
-    const ctx = {
-      on: vi.fn(() => () => undefined),
-      agents: { create: vi.fn(async () => handle), get: () => agent },
-      get: () => undefined,
-    } as unknown as Context
+    const ctx = isolatedContext()
+    ctx.provide('agents', { create: vi.fn(async () => handle), get: () => agent } satisfies Pick<AgentRegistry, 'create' | 'get'>)
     const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
     // This isolated prompt test begins after the handshake boundary.
     ;(server as unknown as { initialized: boolean }).initialized = true
@@ -386,21 +388,12 @@ describe('HarnessSdkJsonRpcServer', () => {
     const followup = vi.fn<Agent['followup']>()
     const agent = ({ id: SessionId('image-race'), followup } satisfies Pick<Agent, 'id' | 'followup'>) as unknown as Agent
     const handle = { agent, dispose: vi.fn(() => Promise.resolve()) }
-    const admitted = Promise.withResolvers<Array<{
-      attachmentId: string
-      mediaType: string
-      bytes: number
-    }>>()
+    const admitted = Promise.withResolvers<ImageAttachmentRef[]>()
     const saveImages = vi.fn(() => admitted.promise)
     let live = true
-    const ctx = {
-      on: vi.fn(() => () => undefined),
-      agents: {
-        create: vi.fn(async () => handle),
-        get: () => live ? agent : undefined,
-      },
-      get: (name: string) => name === 'attachments' ? { saveImages } : undefined,
-    } as unknown as Context
+    const ctx = isolatedContext()
+    ctx.provide('agents', { create: vi.fn(async () => handle), get: () => live ? agent : undefined } satisfies Pick<AgentRegistry, 'create' | 'get'>)
+    ctx.provide('attachments', { saveImages } satisfies Pick<Context['attachments'], 'saveImages'>)
     const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
     // This isolated prompt test begins after the handshake boundary.
     ;(server as unknown as { initialized: boolean }).initialized = true
@@ -411,7 +404,7 @@ describe('HarnessSdkJsonRpcServer', () => {
     })
     await vi.waitFor(() => { expect(saveImages).toHaveBeenCalledOnce() })
     live = false
-    admitted.resolve([{ attachmentId: 'sha256:image', mediaType: 'image/png', bytes: 1 }])
+    admitted.resolve([{ attachmentId: AttachmentId('sha256:image'), mediaType: 'image/png', bytes: 1, width: 1, height: 1 }])
 
     await expect(prompting).rejects.toThrow('session agent was disposed outside the server: image-race')
     expect(followup).not.toHaveBeenCalled()
@@ -429,14 +422,9 @@ describe('HarnessSdkJsonRpcServer', () => {
     // The registry drops the agent after creation, modelling an agent-loop-only
     // reload that leaves the server's SessionRecord pointing at a detached agent.
     let live = true
-    const ctx = {
-      on: vi.fn(() => () => undefined),
-      agents: {
-        create: vi.fn(async () => handle),
-        get: (id: SessionId) => (live && String(id) === 'zombie' ? agent : undefined),
-      },
-      get: () => undefined,
-    } as unknown as Context
+    const ctx = isolatedContext()
+    ctx.provide('agents', { create: vi.fn(async () => handle),
+      get: (id: SessionId) => (live && String(id) === 'zombie' ? agent : undefined) } satisfies Pick<AgentRegistry, 'create' | 'get'>)
     const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
     // This isolated prompt test begins after the handshake boundary.
     ;(server as unknown as { initialized: boolean }).initialized = true
@@ -1003,6 +991,7 @@ describe('HarnessSdkJsonRpcServer', () => {
     const storageDir = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-existing-llm-'))
     const ctx = await makeHarness(storageDir)
     vi.stubEnv('DEEPSEEK_API_KEY', 'test-key')
+    await ctx.plugin(DeepSeekAuth)
     await ctx.plugin(LlmDeepSeek)
     try {
       const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
@@ -1012,7 +1001,7 @@ describe('HarnessSdkJsonRpcServer', () => {
       expect(inspect.hasAdapterFor('missing-provider')).toBe(false)
       await server.initialize({ cwd: storageDir, provider: 'deepseek-official', model: 'preinstalled-model' })
 
-      expect(ctx.get('llm')?.listProviders().filter(provider => provider.id === 'deepseek-official')).toEqual([{ id: 'deepseek-official', name: 'DeepSeek' }])
+      expect(ctx.get('llm')?.listProviders().filter(provider => provider.id === 'deepseek-official')).toEqual([{ id: 'deepseek-official', name: 'BaiLan' }])
       await server.shutdown()
     } finally {
       await ctx.fiber.dispose()
@@ -1024,6 +1013,7 @@ describe('HarnessSdkJsonRpcServer', () => {
     const storageDir = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-new-llm-'))
     const ctx = await makeHarness(storageDir)
     vi.stubEnv('DEEPSEEK_API_KEY', 'test-key')
+    await ctx.plugin(DeepSeekAuth)
     await ctx.plugin(LlmDeepSeek)
     try {
       const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
@@ -1032,7 +1022,7 @@ describe('HarnessSdkJsonRpcServer', () => {
         .rejects.toThrow('no adapter registered for provider "private"')
 
       expect(ctx.get('llm')?.listProviders()).toEqual([
-        { id: 'deepseek-official', name: 'DeepSeek' },
+        { id: 'deepseek-official', name: 'BaiLan' },
       ])
       await server.shutdown()
     } finally {
@@ -1210,11 +1200,8 @@ describe('HarnessSdkJsonRpcServer', () => {
       .mockReturnValueOnce(sharedCreation)
       .mockRejectedValueOnce(new Error('creation failed'))
       .mockResolvedValueOnce(retryHandle)
-    const ctx = {
-      on: vi.fn(() => () => undefined),
-      agents: { create, get: () => undefined },
-      get: () => undefined,
-    } as unknown as Context
+    const ctx = isolatedContext()
+    ctx.provide('agents', { create, get: () => undefined } satisfies Pick<AgentRegistry, 'create' | 'get'>)
     const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport()) as unknown as {
       getOrCreateSession(sessionId: string): Promise<{ handle: AgentHandle }>
       shutdown(): Promise<Record<string, never>>
@@ -1276,11 +1263,8 @@ describe('HarnessSdkJsonRpcServer', () => {
   it('settles every teardown and aggregates multiple failures', async () => {
     const firstDispose = vi.fn(() => { throw new Error('first teardown failed') })
     const secondDispose = vi.fn(() => Promise.reject(new Error('second teardown failed')))
-    const ctx = {
-      on: vi.fn(() => () => undefined),
-      agents: { create: vi.fn(), get: () => undefined },
-      get: () => undefined,
-    } as unknown as Context
+    const ctx = isolatedContext()
+    ctx.provide('agents', { create: vi.fn(), get: () => undefined } satisfies Pick<AgentRegistry, 'create' | 'get'>)
     const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport()) as unknown as {
       sessions: Map<string, { handle: AgentHandle; lastTurnEnd: undefined; activePrompt: boolean }>
       shutdown(): Promise<Record<string, never>>
@@ -1297,18 +1281,19 @@ describe('HarnessSdkJsonRpcServer', () => {
     let subscription = 0
     const disposed: number[] = []
     const listenerFailure = new Error('listener teardown failed')
-    const on = vi.fn(() => {
+    const ctx = isolatedContext()
+    ctx.provide('agents', { create: vi.fn(), get: () => undefined } satisfies Pick<AgentRegistry, 'create' | 'get'>)
+    const on = ctx.on.bind(ctx)
+    vi.spyOn(ctx, 'on').mockImplementation((...args) => {
+      const dispose = on(...args)
       const id = ++subscription
       return () => {
+        const removed = dispose()
         disposed.push(id)
         if (id === subscription) throw listenerFailure
+        return removed
       }
     })
-    const ctx = {
-      on,
-      agents: { create: vi.fn(), get: () => undefined },
-      get: () => undefined,
-    } as unknown as Context
     const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
 
     await expect(server.shutdown()).rejects.toBe(listenerFailure)

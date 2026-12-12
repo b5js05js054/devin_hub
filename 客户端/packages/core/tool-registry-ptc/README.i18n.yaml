@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/core/tool-registry-ptc/README.md
+/:
+  en: da0bb16aeadf43af
+  zh: db0d52971016494d
+/deepseek-ai-dsh-tool-registry-ptc:
+  en: 4658f251502ba754
+  zh: b2732c26a314a984
+/deepseek-ai-dsh-tool-registry-ptc/summary:
+  en: 544bb641626488be
+  zh: e05053e8fdafc07e
+/deepseek-ai-dsh-tool-registry-ptc/use-this-package:
+  en: c97d49c998f77155
+  zh: 6ae9f88c85eacccc
+/deepseek-ai-dsh-tool-registry-ptc/further-exploration:
+  en: 5f6e5cf6279c6222
+  zh: 356a609f0b3efcf1
+/deepseek-ai-dsh-tool-registry-ptc/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-registry-ptc/model-experience/program-entry:
+  en: ce40eed96149a8ad
+  zh: dbbb5ce2216a44df
+/deepseek-ai-dsh-tool-registry-ptc/model-experience/program-entry/what-the-model-sees:
+  en: f0b1b27925b6a758
+  zh: df862dc0b0cb750e
+/deepseek-ai-dsh-tool-registry-ptc/model-experience/program-entry/token-effect:
+  en: 0f2bd98be467e5f3
+  zh: c4d94226f9df6cc5
+/deepseek-ai-dsh-tool-registry-ptc/model-experience/program-entry/kv-cache-effect:
+  en: 243f902b4a6a6b02
+  zh: eb372174537672c4
+/deepseek-ai-dsh-tool-registry-ptc/known-limitations-and-deferred-work:
+  en: 5e9e2d2a6e496788
+  zh: 96e97c911fe35f0f

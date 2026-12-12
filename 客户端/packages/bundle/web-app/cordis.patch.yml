@@ -145,6 +145,15 @@
 
     # Configuration-surface reads and writes over Typert Remote. Each method
     # reports an actionable error when its settings-domain provider is absent.
+    - id: mcp-manager
+      name: '@deepseek-ai/dsh-mcp-manager'
+
+    - id: connector-account
+      name: '@deepseek-ai/dsh-client-ui-connector-account'
+
+    - id: mcp-account
+      name: '@deepseek-ai/dsh-mcp-account'
+
     - id: ui-settings-account
       name: '@deepseek-ai/dsh-client-ui-settings-account'
 
@@ -302,6 +311,37 @@
     - id: ui-renderer
       name: '@deepseek-ai/dsh-client-ui-renderer'
 
+    - id: ui-responsive
+      name: '@deepseek-ai/dsh-client-ui-responsive'
+
+    - id: ui-context-menu
+      name: '@deepseek-ai/dsh-client-ui-context-menu'
+
+    - id: ui-file-actions
+      name: '@deepseek-ai/dsh-client-ui-file-actions'
+
+    - id: ui-file-drag
+      name: '@deepseek-ai/dsh-client-ui-file-drag'
+
+    - id: message-quotes
+      name: '@deepseek-ai/dsh-message-quotes'
+
+    - id: ui-action-cards
+      name: '@deepseek-ai/dsh-client-ui-action-cards'
+
+    - id: ui-plugin-recommendations
+      name: '@deepseek-ai/dsh-client-ui-plugin-recommendations'
+
+    - id: ui-creation-recommendations
+      name: '@deepseek-ai/dsh-client-ui-creation-recommendations'
+
+    - id: ui-entry-customization
+      name: '@deepseek-ai/dsh-client-ui-entry-customization'
+
+    - id: ui-account-notifications
+      name: '@deepseek-ai/dsh-client-ui-account-notifications'
+
+
     - id: ui-session
       name: '@deepseek-ai/dsh-client-ui-session'
 
@@ -361,6 +401,8 @@
     # Without a profile-backed Host it reports itself unavailable.
     - id: ui-plugin-manager
       name: '@deepseek-ai/dsh-client-ui-plugin-manager'
+      config:
+        unifiedConfiguration: true
 
     # Read-only Plugin list tab in the Settings Plugins section; the built-in
     # bundles the sidebar page leaves out are inspected here.
@@ -483,6 +525,7 @@
     # are the companion rows below.
     - id: ui-settings-plugins
       name: '@deepseek-ai/dsh-client-ui-settings-plugins'
+      disabled: true
 
     # The official settings pages: one companion package per host-plane
     # namespace, each registering its page into the Plugins page while the
@@ -546,6 +589,9 @@
 # agent, so one host instance serves every session exactly as before presets.
 
 - id: tool-jobs
+  disabled: true
+
+- id: tool-document
   disabled: true
 
 - id: tool-fs

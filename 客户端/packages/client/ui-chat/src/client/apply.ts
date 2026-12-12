@@ -29,6 +29,7 @@ import type { ChatSnapshot } from './contract/snapshot.ts'
 import { EMPTY_CHAT_SNAPSHOT } from './contract/snapshot.ts'
 import { ApprovalCommand } from './chat/ApprovalCommand.tsx'
 import { ChatView } from './chat/ChatView.tsx'
+import { DiffFenceLayer, MathFenceLayer } from './fence/FenceLayers.tsx'
 import { ChatFlow } from './chat/ChatFlow.tsx'
 import { registerChatNodeRenderers } from './chat/register-node-renderers.ts'
 import { UserContent } from './chat/UserContent.tsx'
@@ -212,6 +213,17 @@ export function apply(ctx: Context): void {
     }
   }
 
+  ctx.slots.inject('conversation.chat.markdown.fence', function* () {
+    yield ctx.slots.register({
+      name: 'conversation.chat.markdown.fence', key: 'math', id: 'builtin.math', priority: 100,
+    }, MathFenceLayer)
+    for (const key of ['diff', 'patch']) {
+      yield ctx.slots.register({
+        name: 'conversation.chat.markdown.fence', key, id: 'builtin.diff', priority: 100, locale: NS,
+      }, DiffFenceLayer)
+    }
+  })
+
   ctx.slots.inject('conversation.chat.flow', () => ctx.slots.register({
     name: 'conversation.chat.flow', locale: NS, store: chatStore,
     children: {
@@ -233,6 +245,8 @@ export function apply(ctx: Context): void {
       locale: NS,
       children: {
         'conversation.chat.flow': { kind: 'single', scope: 'session', inject: CHAT_FLOW_INJECT },
+        'conversation.chat.markdown.fence': { kind: 'hoc', scope: 'session' },
+        'conversation.chat.aside': { kind: 'list', scope: 'session' },
       },
       store: chatStore,
       inject: (sessionId: SessionId): ChatViewInjected => {

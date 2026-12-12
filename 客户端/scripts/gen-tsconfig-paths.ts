@@ -34,7 +34,7 @@ const PREFIX = '@deepseek-ai/dsh-'
 interface PackageAlias {
   /** Bare specifier, e.g. `@deepseek-ai/dsh-session`. */
   readonly specifier: string
-  /** Repository-relative source directory, e.g. `./packages/session/session/src`. */
+  /** Repository-relative source entry, or directory when no index entry exists. */
   readonly source: string
 }
 
@@ -105,9 +105,11 @@ export function collectPackageAliases(): PackageAlias[] {
         + 'an explicit alias cannot express the group-order tiebreak the wildcard used.',
       )
     }
+    const source = `./packages/${group}/${directory}/src`
+    const entry = ['index.ts', 'index.tsx'].find(file => existsSync(resolve(ROOT, source, file)))
     bySpecifier.set(name, {
       specifier: name,
-      source: `./packages/${group}/${directory}/src`,
+      source: entry === undefined ? source : `${source}/${entry}`,
       directory: `${group}/${directory}`,
     })
   }

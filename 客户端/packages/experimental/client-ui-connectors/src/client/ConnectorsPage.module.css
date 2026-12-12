@@ -1,0 +1,12 @@
+.page { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.heading, .server { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.heading h2, .app h3 { margin: 0; }
+.apps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.app { padding: 20px; border-radius: var(--dsw-radius-lg); border: 1px solid var(--dsw-alias-line-primary); display: flex; flex-direction: column; gap: 20px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.server { padding: 16px 0; border-bottom: 1px solid var(--dsw-alias-line-primary); overflow-wrap: anywhere; }
+.form { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.field { display: flex; flex-direction: column; gap: 8px; }
+.error { color: var(--dsw-alias-state-error-primary); }
+.choice { display: flex; flex-wrap: wrap; gap: 16px; }
+.form textarea { min-height: 72px; resize: vertical; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-background-primary); border: 1px solid var(--dsw-alias-line-primary); border-radius: var(--dsw-radius-md); padding: 8px; font: inherit; }

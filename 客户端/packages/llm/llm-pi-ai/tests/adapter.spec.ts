@@ -74,6 +74,22 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
+  it('keeps a retired saved choice explicit and names how to migrate it before inference', async () => {
+    const adapter = adapterOf({ openai: {} })
+    await expect(adapter.resolveModel('openai', 'retired-user-choice')).rejects.toMatchObject({
+      code: 'UNKNOWN_MODEL', message: expect.stringContaining('models list') as string,
+    })
+  })
+
+  it('retains the last HTTP status, request id, and retry delay from pi-ai 1.8', async () => {
+    const server = await mockServer([{ status: 429, body: JSON.stringify({ error: { message: 'busy' } }), headers: { 'retry-after': '2', 'x-request-id': 'req-upgrade' } }])
+    const ctx = await harness(server.url)
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+    expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'RATE_LIMIT', status: 429, providerRetryAfterMs: 2000, requestId: 'req-upgrade' } })
+    expect(server.requests).toHaveLength(1)
+  })
+
   it('resolves a catalog model dynamically and uses a private endpoint', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = await harness(server.url)
@@ -339,11 +355,13 @@ describe('PiAiAdapter provider routing', () => {
     })
 
     expect(result.finish.kind).toBe('error')
-    expect(readImageRequest).toHaveBeenCalledWith(ref, {
+    expect(readImageRequest).toHaveBeenCalledWith(ref, expect.objectContaining({
       width: 1,
       height: 1,
-      maxBytes: 1024 * 1024,
-    }, expect.any(AbortSignal))
+      maxBytes: 786432,
+      imageTargetBytes: 786432,
+      maxImageBytes: 786432,
+    }), expect.any(AbortSignal))
     expect(JSON.stringify(server.requests[0])).toContain(MODEL_IMAGE_PATH)
     expect(server.paths).toEqual(['/v1/responses'])
   })
@@ -424,6 +442,7 @@ describe('PiAiAdapter provider routing', () => {
       failure: {
         message: `pi-ai detected context overflow for model "${model.id}"`,
         code: CONTEXT_WINDOW_EXCEEDED_CODE,
+        status: 200,
       },
     })
   })
@@ -454,9 +473,9 @@ describe('PiAiAdapter provider routing', () => {
 })
 
 describe('provider profile lifecycle', () => {
-  it('keeps adapter helpers off the package root', () => {
+  it('exports the profile resolver used by relay without exporting conversion helpers', () => {
+    expect(LlmPiAi.resolveProfiles).toBe(resolveProfiles)
     for (const helper of [
-      'resolveProfiles',
       'toPiContext',
       'toPiReplayState',
       'toPiAssistant',
@@ -698,10 +717,11 @@ describe('provider profile lifecycle', () => {
     expect(server.requests[1]).not.toHaveProperty('reasoning_effort')
   })
 
-  it('keeps the system role on a declared route whose gateway rejects the developer one', async () => {
+  it('defaults private gateways to system and honors explicit developer-role compatibility', async () => {
     vi.stubEnv('PI_TEST_KEY', 'test-key')
-    const server = await mockServer([{ events: textEvents }, { events: textEvents }])
+    const server = await mockServer([{ events: textEvents }, { events: textEvents }, { events: textEvents }])
     const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(LlmPiAi, {
       providers: {
@@ -710,12 +730,9 @@ describe('provider profile lifecycle', () => {
           api: 'openai-completions',
           baseURL: `${server.url}/v1`,
           models: [
-            // pi-ai sends the system prompt as `developer` to a reasoning
-            // model whenever its URL detection says the endpoint is OpenAI —
-            // which is what an unrecognized private URL resolves to. Most
-            // OpenAI-compatible gateways reject that role.
             { id: 'acme-think', reasoningEfforts: { off: null, high: 'high' }, compat: { supportsDeveloperRole: false } },
-            { id: 'acme-guess', reasoningEfforts: { off: null, high: 'high' } },
+            { id: 'acme-default', reasoningEfforts: { off: null, high: 'high' } },
+            { id: 'acme-developer', reasoningEfforts: { off: null, high: 'high' }, compat: { supportsDeveloperRole: true } },
           ],
         },
       },
@@ -733,9 +750,8 @@ describe('provider profile lifecycle', () => {
     }
 
     expect(await roles('acme-think')).toEqual(['system'])
-    // The switch is the only thing that changes it: the same route, same
-    // endpoint, same reasoning declaration still gets pi-ai's guess.
-    expect(await roles('acme-guess')).toEqual(['developer'])
+    expect(await roles('acme-default')).toEqual(['system'])
+    expect(await roles('acme-developer')).toEqual(['developer'])
   })
 
   it('sends a declared off value as the effort parameter instead of omitting it', async () => {
@@ -1130,6 +1146,6 @@ it.each([
 it('resolves the exact pi-ai image budget for screenshot coordinates', () => {
   const adapter = adapterOf({ deepseek: { apiKeyEnv: 'PI_TEST_KEY', requestImagePixelBudget: 10_000, requestImageMaxBytes: 50_000 } })
   expect(adapter.imageRequestTarget('deepseek', 'deepseek-flash', { ...IMAGE_REF, width: 1000, height: 1000 }))
-    .toEqual({ width: 100, height: 100, maxBytes: 50_000 })
+    .toMatchObject({ width: 100, height: 100, maxBytes: 50_000, imageTargetBytes: 50_000, maxImageBytes: 50_000 })
   expect(() => adapter.imageRequestTarget('missing', 'deepseek-flash', IMAGE_REF)).toThrow('does not own provider')
 })

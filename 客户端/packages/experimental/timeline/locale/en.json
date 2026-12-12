@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Timeline",
+    "description": "Durable task trees and optional interval reports. Report generation can use additional model tokens."
+  }
+}

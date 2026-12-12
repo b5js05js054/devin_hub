@@ -135,6 +135,30 @@ describe('native Flash translation', () => {
     expect(await b.ctx.translator.availableProviders()).toEqual(['bing', 'google'])
   })
 
+  it('uses shared authentication despite an unrelated consumer-local credential store', async () => {
+    const b = await paidFixture(cleanups)
+    await [...b.ctx.loader.entries()].find(entry => entry.options.id === 'translator')!.fiber!.dispose()
+    const consumer = b.ctx.isolate('credentials')
+    consumer.provide('credentials', { describe: async () => ({ configured: false, writable: true }),
+      resolve: async () => undefined } satisfies Pick<Context['credentials'], 'describe' | 'resolve'>)
+    await consumer.plugin(Translator, Translator.Config({}))
+
+    expect(await consumer.translator.availableProviders()).toEqual(['bing', 'google', 'deepseek-account', 'deepseek-official'])
+    expect(await b.translate('deepseek-official')).toBe('翻译结果')
+    expect(b.requests).toHaveLength(1)
+    expect(b.requests[0]).toMatchObject({ accountAuth: false, officialAuth: true })
+  })
+
+  it.each([
+    { provider: 'deepseek-official', other: 'deepseek-account', credentialConfigured: false, signedIn: true },
+    { provider: 'deepseek-account', other: 'deepseek-official', credentialConfigured: true, signedIn: false },
+  ] as const)('does not borrow another credential kind when $provider is unconfigured', async (selection) => {
+    const b = await paidFixture(cleanups, selection)
+    expect(await b.ctx.translator.availableProviders()).toEqual(['bing', 'google', selection.other])
+    await expect(b.translate(selection.provider)).rejects.toMatchObject({ code: 'TRANSLATION_UNAVAILABLE' })
+    expect(b.requests).toEqual([])
+  })
+
   it('requires configured credentials and exact deepseek-flash catalog identity', async () => {
     const b = await paidFixture(cleanups, { signedIn: false, credentialConfigured: false,
       officialModels: [{ id: 'deepseek-v4-flash', name: 'deepseek-flash' }] })
@@ -373,6 +397,27 @@ describe('native Flash translation', () => {
       await closed.promise
       expect(b.session?.snapshotEvents()).toHaveLength(1)
     }
+  })
+
+  it('fails an in-flight account translation on sign-out without caller cancellation or a saved result', async () => {
+    const received = Promise.withResolvers<undefined>(), closed = Promise.withResolvers<undefined>()
+    const b = await paidFixture(cleanups, { reply(response) {
+      response.on('close', () => { closed.resolve(undefined) })
+      response.write(sse(replyEvents().slice(0, 2)))
+      received.resolve(undefined)
+    } })
+    const caller = new AbortController()
+    const pending = b.translate('deepseek-account', 'source', caller.signal)
+    const rejected = expect(pending).rejects.toMatchObject({ code: 'TRANSLATION_REQUEST_FAILED',
+      message: 'Native Flash translation request failed' })
+    await received.promise
+    b.signOut()
+    await rejected
+    await closed.promise
+    expect(caller.signal.aborted).toBe(false)
+    expect(b.requests).toHaveLength(1)
+    expect(b.session?.snapshotEvents()).toHaveLength(1)
+    expect(await b.ctx.translator.availableProviders()).toEqual(['bing', 'google', 'deepseek-official'])
   })
 
   it('normalizes paid deadlines and waits for accepted calls on translator disposal', async () => {

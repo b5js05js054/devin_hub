@@ -64,6 +64,9 @@ const runtime = {
   usePanelInfo, useSessionRetainInfo: () => undefined, useResource,
   useWorkspaces: (() => { throw new Error('unused') }) as never,
   ...allowAllAccess,
+  useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+  useMediaQuery: () => false,
+  useMobile: () => false,
 }
 
 function mount(controller: PermissionPresetSettingsController) {

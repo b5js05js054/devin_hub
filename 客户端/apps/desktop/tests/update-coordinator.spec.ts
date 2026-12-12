@@ -7,7 +7,7 @@ import type { DesktopUpdateState } from '../src/ipc.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
 import { zh } from '../src/locale.ts'
 
-vi.mock('electron', () => ({ app: { isPackaged: false } }))
+vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => 'unused-shell-log-directory' } }))
 vi.mock('electron-updater', () => ({
   default: { autoUpdater: { autoDownload: true, autoInstallOnAppQuit: true } },
 }))
@@ -47,7 +47,7 @@ describe('desktop release metadata', () => {
 const coordinators: InstanceType<typeof DesktopUpdateCoordinator>[] = []
 afterEach(() => { for (const item of coordinators.splice(0)) item.dispose() })
 
-function fixture(channel: 'nightly' | 'latest' = 'nightly', version = '1.1.0-alpha.1') {
+function fixture(channel: 'nightly' | 'latest' | 'stable' | 'develop' = 'nightly', version = '1.1.0-alpha.1') {
   const events = new EventEmitter()
   const checkForUpdates = vi.fn(async () => ({
     isUpdateAvailable: true,
@@ -255,6 +255,16 @@ it.each([new DesktopUpdatePreparationError('stop-failed', 'private diagnostic'),
 })
 
 
+it('accepts rc7 prereleases on the development feed without enabling downgrade or auto-install', async () => {
+  const f = fixture('develop', '0.2.2-rc.7')
+  f.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: '0.2.2-rc.8' } })
+  expect(f.updater.allowPrerelease).toBe(true)
+  expect(f.updater.allowDowngrade).toBe(false)
+  expect(await f.coordinator.check()).toEqual({ phase: 'available', version: '0.2.2-rc.8' })
+  expect(f.downloadUpdate).not.toHaveBeenCalled()
+  expect(f.quitAndInstall).not.toHaveBeenCalled()
+})
+
 it('keeps a stable-version nightly installation on nightly and rejects prereleases on latest', async () => {
   const nightly = fixture('nightly', '1.0.0')
   expect(nightly.updater.channel).toBe('nightly')
@@ -267,4 +277,26 @@ it('keeps a stable-version nightly installation on nightly and rejects prereleas
   expect(latest.updater.allowDowngrade).toBe(false)
   expect((await latest.coordinator.check()).phase).toBe('error')
   expect(latest.downloadUpdate).not.toHaveBeenCalled()
+})
+
+it('switches only after an owned check settles and invalidates the previous confirmation', async () => {
+  const f = fixture()
+  const entered = Promise.withResolvers<void>()
+  const checked = Promise.withResolvers<{ isUpdateAvailable: boolean; updateInfo: { version: string } }>()
+  f.checkForUpdates.mockImplementationOnce(() => { entered.resolve(); return checked.promise })
+  const checking = f.coordinator.check()
+  await entered.promise
+  const previous = f.coordinator.revision
+  const persisted = Promise.withResolvers<void>()
+  const switching = f.coordinator.switchChannel('develop', async () => { persisted.resolve() })
+  checked.resolve({ isUpdateAvailable: true, updateInfo: { version: '1.1.0-rc.2' } })
+  await checking
+  expect(await switching).toBe('applied')
+  await persisted.promise
+  expect(f.coordinator.selectedChannel).toBe('develop')
+  expect(f.coordinator.revision).toBeGreaterThan(previous)
+  expect(f.updater.allowDowngrade).toBe(false)
+  await f.coordinator.download('1.1.0-rc.2', previous)
+  expect(f.downloadUpdate).not.toHaveBeenCalled()
+  expect(f.quitAndInstall).not.toHaveBeenCalled()
 })

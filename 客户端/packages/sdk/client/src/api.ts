@@ -1,15 +1,16 @@
 /**
  * High-level run API over {@link HarnessClient}: `DeepSeekHarness` owns one
  * runtime subprocess across many sessions; `HarnessSession.run` sends a
- * prompt and settles when the whole agent next becomes idle.
+ * prompt or native command and collects its root output and Session-tree notifications.
  *
  * @module @deepseek-ai/dsh-sdk-client/api
  */
 
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
+import type { SessionResumeParams } from '@deepseek-ai/dsh-sdk-protocol'
 import type { SessionEvent, TurnEndReason } from '@deepseek-ai/dsh-session'
-import { createProcessHarnessClient, HarnessClient, isRecord, SdkProtocolError } from './client.ts'
+import { createProcessHarnessClient, HarnessClient, isRecord, queryInput, SdkProtocolError } from './client.ts'
 import type { RuntimeProcessOptions } from './launch.ts'
 import type { ContentBlock, DeepSeekHarnessOptions, HarnessNotification, RunResult, SdkPromptContentBlock } from './types.ts'
 
@@ -108,17 +109,18 @@ export class DeepSeekHarness implements AsyncDisposable {
    * Start the runtime and restore a persisted session without sending input.
    * The configured Harness home must contain its history; missing or occupied sessions reject.
    * @param sessionId - exact persisted identity to continue.
+   * @param options - explicit permission preset applied before execution; omission preserves saved permissions.
    * @returns a handle ready to run new prompts on the restored history.
    */
-  async resumeSession(sessionId: string): Promise<HarnessSession> {
+  async resumeSession(sessionId: string, options: Omit<SessionResumeParams, 'sessionId'> = {}): Promise<HarnessSession> {
     await this.start()
-    await this.client.resumeSession(sessionId)
+    await this.client.resumeSession(sessionId, options)
     return new HarnessSession(this, sessionId)
   }
 
   /**
-   * Run one prompt on a fresh (or named) session.
-   * @param input - prompt text, or content blocks sent verbatim.
+   * Run one prompt or supported native command on a fresh (or named) session.
+   * @param input - prompt or command text, or ordered content blocks.
    * @param options - optional session id and per-notification observer.
    * @returns the owned activity interval.
    */
@@ -168,6 +170,52 @@ export interface RunOptions {
   onNotification?: (notification: HarnessNotification) => void
 }
 
+/** Collect one input's root events and Session-tree notifications from its admission. */
+class RunActivity {
+  commandDone = false
+  private received = false
+  private readonly events: SessionEvent[] = []
+  private readonly notifications: HarnessNotification[] = []
+
+  constructor(private readonly sessionId: string, private readonly receipt: { messageId: string } | { commandId: string }) {}
+
+  /** Ignore pre-receipt traffic; validate root events before invoking the observer. */
+  record(notification: HarnessNotification, onNotification?: RunOptions['onNotification']): boolean {
+    if (notification.method === 'session.query.completed') return false
+    if (!this.received) {
+      if (notification.method !== 'session.event' || notification.params.sessionId !== this.sessionId
+        || !this.matchesReceipt(notification.params.event)) return false
+      this.received = true
+    }
+    const event = notification.method === 'session.event' && notification.params.sessionId === this.sessionId
+      ? validatedSessionEvent(notification.params.event) : undefined
+    if (event?.type === 'command/done' && 'commandId' in this.receipt
+      && isRecord(event.data) && event.data.commandId === this.receipt.commandId) this.commandDone = true
+    this.notifications.push(notification)
+    onNotification?.(notification)
+    if (event !== undefined) this.events.push(event)
+    return true
+  }
+
+  private matchesReceipt(event: unknown): boolean {
+    return 'messageId' in this.receipt ? isInboxReceipt(event, this.receipt.messageId)
+      : isRecord(event) && event.type === 'command/run' && isRecord(event.data)
+        && event.data.commandId === this.receipt.commandId
+  }
+
+  result(completed?: { finalResponse: string; finishReason: string }): RunResult {
+    if (completed !== undefined && !this.commandDone) {
+      throw new SdkProtocolError('Command completion is missing matching lifecycle events')
+    }
+    const terminal = this.events.findLast(event => event.type === 'turn/end')
+    return {
+      sessionId: this.sessionId, finalResponse: completed?.finalResponse ?? finalResponse(this.events),
+      finishReason: completed?.finishReason ?? terminal?.data.reason.kind ?? null,
+      events: this.events, notifications: this.notifications,
+    }
+  }
+}
+
 /**
  * One SDK session: a stable id plus owned activity intervals.
  */
@@ -198,7 +246,7 @@ export class HarnessSession {
   }
 
   /**
-   * Queue one prompt, then observe the whole session through its next idle.
+   * Route one prompt or native command and observe its admitted activity.
    * @param input - prompt text, or content blocks sent verbatim.
    * @param options - optional per-notification observer.
    * @returns the owned activity interval; rejects on transport loss, timeout,
@@ -207,50 +255,43 @@ export class HarnessSession {
   async run(input: string | SdkPromptContentBlock[], options?: Pick<RunOptions, 'onNotification'>): Promise<RunResult> {
     await this.harness.start()
     const client = this.harness.client
-    const contentBlocks = normalizeInput(input)
-    const events: SessionEvent[] = []
-    const notifications: HarnessNotification[] = []
-
     const subscription = client.subscribeSessionTree(this.id)
-    const collect = (notification: HarnessNotification): void => {
-      if (notification.method === 'session.event' && notification.params.sessionId === this.id) {
-        // Wire boundary: the envelope feeds the typed RunResult, so a
-        // malformed runtime surfaces as a protocol error, not as type-invalid
-        // data (or a TypeError out of finalResponse).
-        const event = validatedSessionEvent(notification.params.event)
-        notifications.push(notification)
-        options?.onNotification?.(notification)
-        events.push(event)
-        return
-      }
-      notifications.push(notification)
-      options?.onNotification?.(notification)
-    }
     try {
-      const messageId = await client.prompt(this.id, contentBlocks)
-      let received = false
+      const response = await queryInput(client, this.id, normalizeInput(input))
+      if (response.kind === 'command') {
+        const activity = new RunActivity(this.id, { commandId: response.execution.commandId })
+        while (true) {
+          const notification = await subscription.next()
+          const params = notification.params
+          if (notification.method === 'session.query.completed' && params.sessionId === this.id) {
+            if (typeof params.commandId !== 'string' || params.commandId.length === 0) {
+              throw new SdkProtocolError('Invalid session.query.completed command identity')
+            }
+            if (params.commandId !== response.execution.commandId) continue
+            if (typeof params.finalResponse !== 'string' || typeof params.finishReason !== 'string'
+              || params.finishReason.length === 0) throw new SdkProtocolError('Invalid session.query.completed result')
+            // Failure completion can precede handler settlement; its lifecycle is queued before the RPC response.
+            while (!activity.commandDone) {
+              const queued = subscription.tryNext()
+              if (queued === undefined) break
+              activity.record(queued, options?.onNotification)
+            }
+            return activity.result({ finalResponse: params.finalResponse, finishReason: params.finishReason })
+          }
+          activity.record(notification, options?.onNotification)
+        }
+      }
+      const activity = new RunActivity(this.id, { messageId: response.messageId })
       while (true) {
         const notification = await subscription.next()
-        if (!received) {
-          if (notification.method !== 'session.event'
-            || notification.params.sessionId !== this.id
-            || !isInboxReceipt(notification.params.event, messageId)) continue
-          received = true
-        }
-        collect(notification)
+        if (!activity.record(notification, options?.onNotification)) continue
         if (notification.method === 'session.status'
           && notification.params.sessionId === this.id
           && notification.params.status === 'idle') break
       }
+      return activity.result()
     } finally {
       subscription.close()
-    }
-
-    return {
-      sessionId: this.id,
-      finalResponse: finalResponse(events),
-      events,
-      notifications,
     }
   }
 }

@@ -85,6 +85,35 @@ export interface AccountBonusBatch {
   readonly bonuses: readonly AccountBonusNotification[]
 }
 
+/** Opaque notification identity, stable across devices, sign-ins, and languages. */
+export type AccountNotificationId = Branded<'AccountNotificationId'>
+/** Displayed frame, non-dismiss action click, or explicit dismissal; independent of server consumption. */
+export type AccountNotificationEvent = 'displayed' | 'cta_clicked' | 'dismissed'
+/** Client action supported by account notification presentation. */
+export interface AccountNotificationAction {
+  readonly label: string
+  readonly style: 'primary' | 'secondary'
+  readonly target: { readonly type: 'app_route'; readonly name: 'account' } | { readonly type: 'dismiss' }
+}
+/** Server-localized notification with plain text and supported actions. */
+export interface AccountNotification {
+  readonly id: AccountNotificationId
+  readonly createdAt: string
+  /** Display deadline; null means the notification never expires. */
+  readonly displayUntil: string | null
+  readonly title: string
+  readonly body: string
+  readonly actions: readonly AccountNotificationAction[]
+  /** Optional business data retained independently of localized copy. */
+  readonly data?: JsonValue
+}
+/** Unconsumed notifications in server order, without account-profile data. */
+export interface AccountNotificationBatch {
+  /** Positive delay in seconds before querying again, within the browser timer range. */
+  readonly nextPollAfterSeconds: number
+  readonly notifications: readonly AccountNotification[]
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /** Server rejection removed the current account credential; this notification is not replayed.

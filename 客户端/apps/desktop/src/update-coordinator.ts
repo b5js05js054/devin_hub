@@ -8,6 +8,7 @@ import { gt, valid } from 'semver'
 import type { DesktopUpdateState } from './ipc.ts'
 import { DesktopUpdateHttpExecutor } from './update-http-executor.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
+import { discardDesktopUpdate } from './updates/discard.ts'
 
 const { autoUpdater } = electronUpdater
 
@@ -17,6 +18,10 @@ export class DesktopUpdateCoordinator {
   private candidate: string | undefined
   private downloaded = false
   private disposed = false
+  private generation = 0
+  private switching = 0
+  private switchTail: Promise<unknown> = Promise.resolve()
+  private configurationError: 'startup' | 'cleanup' | undefined
   private checkOperation: Promise<DesktopUpdateState> | undefined
   private downloadOperation: Promise<DesktopUpdateState> | undefined
   private installOperation: Promise<DesktopUpdateState> | undefined
@@ -55,7 +60,8 @@ export class DesktopUpdateCoordinator {
     private readonly enabled: () => boolean = () => app.isPackaged && existsSync(join(process.resourcesPath, 'app-update.yml')),
     private readonly currentVersion: () => string = () => app.getVersion(),
     private readonly downloadResult?: (success: boolean, reason?: string) => void,
-    private readonly channel: 'nightly' | 'latest' = 'nightly',
+    private channel: 'nightly' | 'latest' | 'stable' | 'develop' = 'nightly',
+    private readonly discard: (updater: AppUpdater) => Promise<void> = updater => discardDesktopUpdate(updater, app.getPath('logs')),
   ) {
     if (updater === autoUpdater) {
       // electron-updater omits this internal transport property from its public declarations.
@@ -68,13 +74,65 @@ export class DesktopUpdateCoordinator {
     }
     this.updater.autoDownload = false
     this.updater.autoInstallOnAppQuit = false
-    this.updater.channel = channel
-    this.updater.allowPrerelease = channel === 'nightly'
+    this.updater.channel = channel === 'stable' ? 'latest' : channel
+    this.updater.allowPrerelease = channel === 'nightly' || channel === 'develop'
     // Selecting a channel can enable downgrade in electron-updater.
     this.updater.allowDowngrade = false
     this.updater.on('download-progress', this.onProgress)
     this.updater.on('update-downloaded', this.onDownloaded)
     this.updater.on('error', this.onError)
+  }
+
+  /** Selection revision captured by native user confirmations. */
+  get revision(): number { return this.generation }
+
+  /** @returns Selected feed name. */
+  get selectedChannel(): string { return this.channel }
+
+  /**
+   * @param channel - Requested public channel.
+   * @param persist - Save the selection before it becomes active.
+   * @returns Whether the selection changed.
+   */
+  async switchChannel(channel: 'stable' | 'develop' | 'nightly', persist: () => Promise<void>): Promise<'applied' | 'unchanged'> {
+    this.assertLive()
+    if (this.installOperation !== undefined || this.current.phase === 'installing') throw new Error('desktop update: installation is in progress')
+    this.switching++
+    const operation = this.switchTail.then(async () => {
+      this.assertLive()
+      if (channel === this.channel && this.configurationError === undefined) { await persist(); return 'applied' as const }
+      await persist()
+      this.generation++
+      await Promise.allSettled([this.checkOperation, this.downloadOperation])
+      this.assertLive()
+      this.candidate = undefined
+      this.downloaded = false
+      try { await this.discard(this.updater) } catch (error) {
+        this.suspendConfiguration('desktop update: previous target cleanup failed', 'cleanup')
+        throw error
+      }
+      this.channel = channel
+      this.updater.channel = channel === 'stable' ? 'latest' : channel
+      this.updater.allowPrerelease = channel !== 'stable'
+      this.updater.allowDowngrade = false
+      this.configurationError = undefined
+      this.setState({ phase: 'idle' })
+      return 'applied' as const
+    }).finally(() => { this.switching-- })
+    this.switchTail = operation.catch((error: unknown) => { void error; /* The initiating caller reports the failed selection. */ })
+    return operation
+  }
+
+  /** Persistent reason ordinary feed checks are suspended. */
+  get configurationFailure(): 'startup' | 'cleanup' | undefined { return this.configurationError }
+
+  /**
+   * @param detail - Safe diagnostic without settings content.
+   * @param reason - Startup or retirement failure; omission denotes startup.
+   */
+  suspendConfiguration(detail: string, reason: 'startup' | 'cleanup' = 'startup'): void {
+    this.configurationError = reason
+    this.setState({ phase: 'error', failedOperation: 'check', message: detail })
   }
 
   /** Latest observable state; complete download identity remains main-process-owned. */
@@ -93,7 +151,7 @@ export class DesktopUpdateCoordinator {
    */
   async check(manual = false): Promise<DesktopUpdateState> {
     this.assertLive()
-    if (this.downloadOperation !== undefined || this.installOperation !== undefined || this.downloaded) return this.current
+    if (this.configurationError !== undefined || this.switching > 0 || this.downloadOperation !== undefined || this.installOperation !== undefined || this.downloaded) return this.current
     if (!manual && this.current.phase === 'error' && this.current.failedOperation === 'download') return this.current
     this.checkOperation ??= Promise.resolve().then(() => this.doCheck())
       .finally(() => { this.checkOperation = undefined })
@@ -106,17 +164,20 @@ export class DesktopUpdateCoordinator {
    * @param version - Version shown in the user's download confirmation.
    * @returns Download readiness or failure, without authorizing installation.
    */
-  async download(version: string): Promise<DesktopUpdateState> {
+  async download(version: string, revision = this.generation): Promise<DesktopUpdateState> {
     this.assertLive()
-    if (this.downloaded || this.installOperation !== undefined) return this.current
+    if (revision !== this.generation || this.configurationError !== undefined || this.switching > 0 || this.downloaded || this.installOperation !== undefined) return this.current
+    const generation = this.generation
     this.downloadOperation ??= Promise.resolve().then(async () => {
       await this.checkOperation
+      if (generation !== this.generation) return this.current
       this.assertLive()
       if (this.candidate === undefined) throw new Error('desktop update: no checked update is available')
       if (version !== this.candidate) throw new Error('desktop update: download confirmation is stale')
       this.setState({ phase: 'downloading', version, percent: 0 })
       try {
         await this.updater.downloadUpdate()
+        if (generation !== this.generation) return this.current
         if (!this.downloaded) throw new Error('desktop update: platform preparation did not report readiness')
         this.downloadResult?.(true)
         return this.setState({ phase: 'ready', version })
@@ -134,8 +195,10 @@ export class DesktopUpdateCoordinator {
    * @param version - Exact version displayed in the confirmation, never a renderer-selected URL.
    * @returns Installation handoff or a recoverable preparation error.
    */
-  async install(version: string): Promise<DesktopUpdateState> {
+  async install(version: string, revision = this.generation): Promise<DesktopUpdateState> {
     this.assertLive()
+    if (revision !== this.generation) return this.current
+    if (this.configurationError !== undefined || this.switching > 0) throw new Error('desktop update: channel selection is not ready')
     if (!this.downloaded || this.downloadOperation !== undefined || version !== this.candidate) throw new Error('desktop update: confirmed target is not ready')
     this.installOperation ??= Promise.resolve().then(async () => {
       this.setState({ phase: 'installing', version })
@@ -158,7 +221,7 @@ export class DesktopUpdateCoordinator {
     this.updater.off('download-progress', this.onProgress)
     this.updater.off('update-downloaded', this.onDownloaded)
     // Pending updater promises can still emit EventEmitter errors during shutdown.
-    void Promise.allSettled([this.checkOperation, this.downloadOperation, this.installOperation])
+    void Promise.allSettled([this.checkOperation, this.downloadOperation, this.installOperation, this.switchTail])
       .then(() => { this.updater.off('error', this.onError) })
   }
 
@@ -188,14 +251,16 @@ export class DesktopUpdateCoordinator {
   }
 
   private async doCheck(): Promise<DesktopUpdateState> {
+    const generation = this.generation
     try {
       this.assertLive()
       if (!this.enabled()) throw new Error('desktop update: this application has no packaged update source')
       const result = await this.updater.checkForUpdates()
+      if (generation !== this.generation) return this.current
       if (result === null) throw new Error('desktop update: no check result was returned')
       const version = result.updateInfo.version
       if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
-      if (this.channel === 'latest' && version.includes('-')) throw new Error('desktop update: latest feed contains a prerelease')
+      if ((this.channel === 'latest' || this.channel === 'stable') && version.includes('-')) throw new Error('desktop update: latest feed contains a prerelease')
       this.candidate = result.isUpdateAvailable && gt(version, this.currentVersion()) ? version : undefined
       return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })
     } catch (error) {

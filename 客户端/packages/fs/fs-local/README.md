@@ -54,6 +54,10 @@ Read any regular UTF-8 text file whole or as a stream, read raw bytes up to a ca
 
 Read, listing, and mutation failures are typed `FsError`s with stable codes — `FS_NOT_FOUND`, `FS_NOT_TEXT` (binary content), `FS_STALE_VERSION` (changed since observation), `FS_EDIT_NOT_FOUND` or `FS_AMBIGUOUS_EDIT` (no unique literal match), and others — so callers branch on the code, never on message text. A missing target on an edit reports `FS_STALE_VERSION` whether or not the version guard is supplied.
 
+Binary writes snapshot the caller’s byte array before queuing and use the same per-target lock, version checks, permission-preserving staging, fsync, and atomic publication as text writes. They neither preserve an earlier BOM nor decode binary content, and return no text diff fields.
+
+Parsed patches search the LF-normalized source, publish only after all hunks match, and retain the dominant line-ending style and UTF-8 BOM. A move locks both canonical targets in sorted order, writes the destination, and then removes the unchanged source. These two effects are not a transaction: a source-removal failure returns `sourceDeleted: false` with the committed destination. New destinations inherit their directory permissions; existing destinations retain theirs.
+
 Chokidar observes one file or a directory's direct entries through OS events, without polling or recursive watching. Files use a filtered parent-directory watch, so readiness also covers creation of an initially missing file. File watches cover in-place writes, atomic replacement, deletion, and same-path recreation while the parent directory remains.
 
 -----
@@ -134,6 +138,7 @@ These limits define when the local backend is a poor fit or needs special operat
 - **`editText` holds the whole file (plus the edited copy) in memory** — streaming exists only on the read path.
 - **A sub-limit overwrite still buffers a contextual basis** — `writeText` may retain up to just below `config.diffBasisMaxBytes` of prior text in addition to the caller-owned replacement; the bound does not cap the returned `after` value or the whole-file presentation fallback.
 - **Binary detection is asymmetric** — reads NUL-sample only the first 8192 bytes while edits scan the whole buffer, so a file with a late NUL reads fine but rejects edits.
+- **Deletion and movement are not cross-process transactions** — the provider rechecks the source version immediately before unlink, but an external replacement between that check and the syscall remains outside its in-process lock.
 - **The per-target mutation lock is in-process only** — guarded creation still uses an atomic no-replace publication across processes, but replacement writers in another process are caught only when the optional version guard observes their metadata change; they are never serialized.
 - **Guarded creation requires hard-link support** — filesystems or mounts that reject hard-link publication cannot serve `createIfAbsent`; the backend preserves the missing target and reports `FS_IO_ERROR`.
 - **Post-commit cleanup is best effort** — a successful publication remains successful if removal of its owner-only staging directory fails, leaving private residue for later operator cleanup.

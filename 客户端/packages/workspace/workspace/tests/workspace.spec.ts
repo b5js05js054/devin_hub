@@ -198,6 +198,29 @@ afterEach(async () => {
 })
 
 describe('WorkspaceRegistry lifecycle and bootstrap', () => {
+  it('returns detached member headers from its index without further persistence reads', async () => {
+    const project = await makeDir('header-index')
+    const elsewhere = await makeDir('header-other')
+    const newest = header('member-new', project, 300)
+    const older = header('member-old', project, 100)
+    const result = await harness({ sessions: [older, header('other', elsewhere, 200), newest] })
+    onTestFinished(() => result.ctx.fiber.dispose())
+    const workspace = result.registry.list().find(value => value.path === project)!
+    const initialReads = result.list.mock.calls.length
+
+    expect(workspace.getSessionHeaders()).toEqual([newest, older])
+    const detached = workspace.getSessionHeaders()[0]!
+    detached.cwd = elsewhere
+    expect(workspace.getSessionHeaders()).toEqual([newest, older])
+    await workspace.insertSessionBefore(older.id, newest.id)
+    expect(workspace.getSessionHeaders().map(value => value.id)).toEqual([older.id, newest.id])
+    await workspace.detachSession(newest.id)
+    expect(workspace.getSessionHeaders()).toEqual([older])
+    expect(result.list).toHaveBeenCalledTimes(initialReads)
+    expect(result.open).not.toHaveBeenCalled()
+    expect(result.stat).not.toHaveBeenCalled()
+  })
+
   it('stays pending without sessionPersistence and never opens or marks the domain', async () => {
     const pool = new MemoryMediaPool()
     const ctx = await storageContext(pool)

@@ -1,16 +1,26 @@
 /** One PTY, a bounded terminal emulator and its detachable browser followers. */
 import { assertNever } from '@deepseek-ai/dsh-util-values'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { RemoteError, remoteErrorOf, type RemoteUplinkWindow } from '@deepseek-ai/dsh-typert-protocol'
 import type { Terminal as HeadlessTerminal } from '@xterm/headless'
 import type { SerializeAddon as Serializer } from '@xterm/addon-serialize'
-import type { SubprocessTerminalHandle } from '@deepseek-ai/dsh-subprocess'
+import type { SubprocessTerminalHandle, SubprocessTerminalSignal } from '@deepseek-ai/dsh-subprocess'
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
 import { TerminalFollower } from './stream.ts'
 import { TerminalRetention, type TerminalRetentionPolicy } from './retention.ts'
-import type { TerminalEnvironment, TerminalInput, TerminalFrame, TerminalRetentionFrame, WebTerminalInfo } from './types.ts'
+import type { TerminalEnvironment, TerminalInput, TerminalFrame, TerminalRetentionFrame, TerminalScreenPage, TerminalScreenRequest, WebTerminalInfo } from './types.ts'
+import type { TerminalScreenMark } from './host-types.ts'
 
 const requireHeadless = createLazyRequire<typeof import('@xterm/headless')>('@xterm/headless', import.meta.url)
 const requireSerialize = createLazyRequire<typeof import('@xterm/addon-serialize')>('@xterm/addon-serialize', import.meta.url)
+
+/** Refuses Agent mutations after human takeover, policy changes or closure. */
+export class AgentTerminalError extends HarnessError {
+  constructor(code: 'TERMINAL_USER_CONTROL' | 'TERMINAL_POLICY_CHANGED' | 'TERMINAL_UNAVAILABLE', message: string) {
+    super(message, code)
+    this.name = 'AgentTerminalError'
+  }
+}
 
 /** Process lifetime is independent of follower and component lifetimes. */
 export class BrowserTerminal {
@@ -25,6 +35,11 @@ export class BrowserTerminal {
   private closing: Promise<void> | undefined
   private retention: TerminalRetention | undefined
   private controller: TerminalFollower | undefined
+  private changes = 0
+  private readonly waiters = new Set<() => void>()
+  private agentClosing = false
+  private screenDisposed = false
+  private publishedInfo: WebTerminalInfo
 
   /**
    * @param handle - allocated terminal process range.
@@ -37,7 +52,9 @@ export class BrowserTerminal {
     public info: WebTerminalInfo,
     scrollback: number,
     private readonly maxBufferedBytes: number,
+    private readonly metadataChanged: () => void = () => {},
   ) {
+    this.publishedInfo = info
     const { Terminal } = requireHeadless()
     const { SerializeAddon } = requireSerialize()
     this.screen = new Terminal({ cols: info.cols, rows: info.rows, scrollback, allowProposedApi: true })
@@ -110,6 +127,147 @@ export class BrowserTerminal {
     }
   }
 
+  /** Process identity of this retained shell. */
+  get pid(): number { return this.handle.pid }
+
+  /** Output and control revision, independent of browser attachment sequence. */
+  get revision(): number { return this.changes }
+
+  /** @param revision - last observed counter. @param signal - observation cancellation. @returns after output or control changes. */
+  changed(revision: number, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    if (revision !== this.changes) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => {
+      const cleanup = (): void => { this.waiters.delete(wake); signal.removeEventListener('abort', abort) }
+      const wake = (): void => { cleanup(); resolve() }
+      const abort = (): void => {
+        cleanup()
+        const reason: unknown = signal.reason
+        reject(reason instanceof Error ? reason : new Error(String(reason), { cause: reason }))
+      }
+      this.waiters.add(wake)
+      signal.addEventListener('abort', abort, { once: true })
+      if (revision !== this.changes) wake()
+    })
+  }
+
+  /** @returns after previously queued screen operations finish. */
+  async drain(): Promise<void> { await this.operations }
+
+  /** @param request - newest-relative line and UTF-8 byte bounds. @returns rendered text without escape sequences. */
+  read(request: TerminalScreenRequest): TerminalScreenPage {
+    const { offset, count, maxBytes } = request
+    if (![offset, count, maxBytes].every(Number.isSafeInteger) || offset < 0 || count < 1 || maxBytes < 1) {
+      throw new RangeError('Terminal read requires nonnegative offset and positive count and maxBytes.')
+    }
+    const buffer = this.screen.buffer.active
+    const lines: string[] = []
+    for (let row = 0; row < buffer.length; row++) {
+      const line = buffer.getLine(row)
+      if (line === undefined) continue
+      const text = line.translateToString(true)
+      const previous = lines.at(-1)
+      if (line.isWrapped && previous !== undefined) lines[lines.length - 1] = previous + text
+      else lines.push(text)
+    }
+    while (lines.at(-1) === '') lines.pop()
+    const end = Math.max(0, lines.length - offset)
+    const begin = Math.max(0, end - count)
+    const text = lines.slice(begin, end).join('\n')
+    const bytes = Buffer.from(text)
+    let byteStart = Math.max(0, bytes.length - maxBytes)
+    while (byteStart < bytes.length && ((bytes[byteStart] ?? 0) & 0xc0) === 0x80) byteStart++
+    const retained = bytes.subarray(byteStart).toString()
+    return { text: retained, totalLines: lines.length, lineBegin: lines.length - end,
+      lineEnd: lines.length - begin, truncated: byteStart !== 0 }
+  }
+
+  /** @returns a Host-owned rendered-output position. */
+  markScreen(): TerminalScreenMark {
+    this.requireScreen()
+    const buffer = this.screen.buffer.active
+    let first = buffer.baseY + buffer.cursorY
+    while (first > 0 && buffer.getLine(first)?.isWrapped === true) first--
+    const kind = buffer.type
+    const marker = this.screen.registerMarker(first - buffer.baseY - buffer.cursorY)
+    let released = false
+    return {
+      lines: () => {
+        this.requireScreen()
+        if (released) throw new AgentTerminalError('TERMINAL_UNAVAILABLE', 'The terminal output mark was released.')
+        const active = this.screen.buffer.active
+        const lost = marker?.isDisposed === true
+        const start = active.type !== kind || marker === undefined || lost ? 0 : marker.line
+        let end = Math.max(start, active.baseY + active.cursorY)
+        for (let row = active.length - 1; row > end; row--) {
+          if ((active.getLine(row)?.translateToString(true).length ?? 0) !== 0) { end = row; break }
+        }
+        const lines: string[] = []
+        for (let row = start; row <= end; row++) {
+          const line = active.getLine(row)
+          if (line === undefined) continue
+          const text = line.translateToString(true)
+          const previous = lines.at(-1)
+          if (line.isWrapped && previous !== undefined) lines[lines.length - 1] = previous + text
+          else lines.push(text)
+        }
+        return { lines, truncated: lost || active.type !== kind }
+      },
+      dispose: () => { released = true; marker?.dispose() },
+    }
+  }
+
+  private requireScreen(): void {
+    if (this.screenDisposed) throw new AgentTerminalError('TERMINAL_UNAVAILABLE', 'The terminal screen was released.')
+  }
+
+  /**
+   * @param data - literal input.
+   * @param signal - cancellation.
+   * @param policy - current-policy check.
+   * @returns after provider acceptance.
+   */
+  agentWrite(data: string, signal: AbortSignal, policy: () => void): Promise<void> {
+    return this.enqueue(async () => {
+      signal.throwIfAborted()
+      this.requireAgentControl()
+      policy()
+      this.retention?.invalidate()
+      await this.handle.write(data)
+    })
+  }
+
+  /** @returns provider foreground facts, without sending input. */
+  inspectForeground() { return this.handle.inspectForeground() }
+
+  /** @returns provider shell activity without changing control. */
+  inspectActivity() { return this.handle.inspectActivity() }
+
+  /** @param signal - foreground-group signal. @returns group accepted by the provider, after takeover authorization. */
+  agentSignal(signal: SubprocessTerminalSignal, policy: () => void = () => {}): Promise<number> {
+    return this.enqueue(() => { this.requireAgentControl(); policy(); return this.handle.signalForeground(signal) })
+  }
+
+  /** @returns after authorized process cleanup; the close decision shares the human input queue. */
+  async agentClose(policy: () => void = () => {}): Promise<void> {
+    await this.enqueue(() => { this.requireAgentControl(); policy(); this.agentClosing = true; this.broadcastState() })
+    try { await this.close() } catch (error) { this.agentClosing = false; this.broadcastState(); throw error }
+  }
+
+  private requireAgentControl(): void {
+    if (this.info.control !== 'agent') {
+      throw new AgentTerminalError('TERMINAL_USER_CONTROL', 'The user controls this terminal. Read it or open a new Agent terminal.')
+    }
+    if (this.agentClosing || this.exited || this.closing !== undefined || this.info.state !== 'running') {
+      throw new AgentTerminalError('TERMINAL_UNAVAILABLE', 'The terminal is no longer running.')
+    }
+  }
+
+  private changedNow(): void {
+    this.changes++
+    for (const wake of [...this.waiters]) wake()
+  }
+
   private async consumeInput(input: AsyncIterator<TerminalInput>, follower: TerminalFollower, limits: Pick<TerminalEnvironment, 'maxInputBytes' | 'maxCols' | 'maxRows'>, signal: AbortSignal): Promise<void> {
     let sequence = 0
     while (true) {
@@ -124,6 +282,10 @@ export class BrowserTerminal {
           switch (command.type) {
             case 'write':
               if (Buffer.byteLength(command.data, 'utf8') > limits.maxInputBytes) throw new Error('Terminal input exceeds the configured limit')
+              if (command.data.length !== 0 && this.info.control === 'agent') {
+                this.info = { ...this.info, control: 'user' }
+                this.broadcastState()
+              }
               this.retention?.invalidate()
               await this.handle.write(command.data)
               break
@@ -152,10 +314,12 @@ export class BrowserTerminal {
   }
 
   private writable(follower: TerminalFollower): boolean {
-    return !this.exited && this.closing === undefined && this.info.state === 'running' && this.controller === follower
+    return !this.exited && !this.agentClosing && this.closing === undefined && this.info.state === 'running' && this.controller === follower
   }
 
   private broadcastState(): void {
+    this.changedNow()
+    if (this.publishedInfo !== this.info) { this.publishedInfo = this.info; this.metadataChanged() }
     for (const follower of this.followers) follower.push({ type: 'state', info: this.info, writable: this.writable(follower) })
   }
 
@@ -189,13 +353,14 @@ export class BrowserTerminal {
       await this.drained
       for (const follower of this.followers) follower.finish()
       this.followers.clear()
+      this.screenDisposed = true
       this.screen.dispose()
     })().catch((error: unknown) => { this.closing = undefined; throw error })
     return this.closing
   }
 
   private requireController(follower: TerminalFollower): void {
-    if (this.exited || this.closing !== undefined || this.info.state !== 'running') throw new RemoteError('terminal/control-unavailable', 'Terminal is not running', { reason: 'not-running' })
+    if (this.exited || this.agentClosing || this.closing !== undefined || this.info.state !== 'running') throw new RemoteError('terminal/control-unavailable', 'Terminal is not running', { reason: 'not-running' })
     if (this.controller !== follower || !follower.active) throw new RemoteError('terminal/control-unavailable', 'Terminal input is controlled by another attachment', { reason: 'read-only' })
   }
 
@@ -233,6 +398,7 @@ export class BrowserTerminal {
     await this.enqueue(async () => {
       await new Promise<void>((resolve) => { this.screen.write(data, resolve) })
       this.broadcast({ type: 'output', sequence: ++this.sequence, data })
+      this.changedNow()
     })
   }
 }

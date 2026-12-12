@@ -213,7 +213,7 @@ Stage 之前先执行 V3 物理解码与 header 校验。Stage 按上述规范�
 
 | 数据 | 原生规则 |
 |---|---|
-| 逻辑 header | 精确的必需字段 `version`、`id`、`createdAt`、`isSeeded`、`delegationDepth`；可选字段 `cwd`、`parentSession`、`origin`、`agentPreset`；无其他键。Version 为 4，id 为字符串，创建时间／深度为非负安全整数，seeded 为布尔值，存在的 cwd 为绝对路径，可选 id 为字符串，存在的 origin 为 `subagent`。 |
+| 逻辑 header | 精确的必需字段 `version`、`id`、`createdAt`、`isSeeded`、`delegationDepth`；可选字段 `cwd`、`parentSession`、`origin`、`agentPreset`；无其他键。Version 为 4，id 为字符串，创建时间／深度为非负安全整数，seeded 为布尔值，存在的 cwd 为绝对路径，可选 id 为字符串，存在的 origin 为 `subagent` 或 `side`。Side chat 仍是普通 Session，不是受委派的 subagent；历史 V0–V3 reader 保留各自原有的 origin 接纳规则。 |
 | 事件信封 | 必需字段为 `type`、`seq`、`time` 和 JSON `data`；只允许可选的 `surfaceOp`、`sourceEventSeqs` 与 `ignorable`。序号为连续的非负安全整数，time 为安全整数，存在的 `ignorable` 必须恰好为 true。 |
 | 表面消息 | System、user、developer、assistant 和 tool/result 要求 placement，以及身份明确且角色匹配的消息。普通消息信封及角色专用来源接纳由已安装 Session 校验负责。 |
 | 替换与引用 | 端点按当前表面顺序选择包含两端的区间；引用指向更早事件并覆盖移除节点。受保护的首个 system head 只能由恰好覆盖该 head 的单个 system 消息替换。 |
@@ -245,7 +245,7 @@ System image 接纳要求非空 attachment id、PNG／JPEG／WebP／GIF MIME 类
 | `compaction/start`、`compaction/summary`、`compaction/end` | 匹配 compaction id、源 command 和活动 turn 上下文。Summary 区间引用精确的当前表面节点且排除 protected head；成功完成需要一个 summary。继承的未完成 compaction 在 end-seed marker 处过期。 |
 | `compaction/prune` | 其区间引用精确的当前表面节点且排除 protected head；它不要求存在 compaction 事务或其所有者字段。 |
 | Compact checkpoint 替换 | 其 `compact-checkpoint` 来源标识活动 compaction。 |
-| 原生 `subagent/catalog` | 校验继承截点之后的自身 version-0/version-1/version-2 载荷。每个子 id 必须唯一。原生读取不收集子日志，也不比较其物理事实；继承条目不建立自身成员关系。 |
+| 原生 `subagent/catalog` | 校验继承截点之后的自身 version-0/version-1/version-2 载荷，以及当前具名 version-3 可继续／version-4 外部事实。具名事实要求 1–32 字符、以小写字母开头且仅含小写字母、数字或连字符的名称段，不能为 `lead`；每个 child id 必须唯一。历史 V3 迁移仍仅接受原有目录版本。原生读取不收集子日志，也不比较其物理事实；继承条目不建立自身成员关系。 |
 | 继承截点与 delivery | 应用上文的 marker、坐标及代际归属规则。 |
 
 这些检查由 [relationships.ts](src/relationships.ts) 按代际拥有。完整的通用消息／信封接纳与插件拥有的消息投影还使用已安装 Session；单独的导出 V4 恢复器不能替代完整 catalog 恢复。
@@ -280,7 +280,9 @@ Fork 种子构造归核心 Session 所有，不属于此迁移。原生 V4 接�
 | 原生 catalog，`validation: 'transformed'` | 只有 codec 检查；因为没有执行迁移，跳过产物恢复。这不是完整原生校验。 |
 | 历史 catalog，`validation: 'transformed'` | 转换后执行代际自有的 V4 恢复；跳过已安装 Session 的通用校验。 |
 | Catalog，`validation: 'current'` | 代际自有 V4 检查加已安装当前 Session 的 header、信封、消息、表面与投影校验。Fixture 与发布验证使用 strict recovery。 |
-| 原生 JSONL scanner | 在恢复前把已安装词汇表传给行接纳，并在暴露已接纳前缀前执行必需的 V4 关系检查。 |
+| 原生 JSONL scanner | 在恢复前把已安装词汇表传给行接纳，通过共用的必需事件准入与 `assertV4CatalogRowAdmission` 检查被抑制后缀中的完整行，并在暴露已接纳前缀前执行必需的 V4 关系检查。 |
+
+`assertV4CatalogRowAdmission` 与关系校验器共用原生目录载荷校验，不解释未知事件类型。它不校验事件信封、继承成员关系、子项唯一性或生命周期关系。
 
 支持词汇表的恢复器拒绝未知 required 事件。未知 ignorable 载荷不被解释；required `tool/code-dispatch-start` / `tool/code-dispatch` 作为退役语法被拒绝，而 ignorable 前代事件保持不透明。没有词汇表时，物理解码器推迟解释 ignorable developer 载荷；知道 developer 事件的原生读取器必须在接纳 recoverable 后缀前校验它们。只有被接纳的 inherited marker 才能确定截点。
 

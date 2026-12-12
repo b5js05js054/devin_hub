@@ -1,0 +1,2 @@
+{"type":"session","version":4,"id":"legacy-root","createdAt":1783951000000,"isSeeded":false,"delegationDepth":0}
+{"type":"team/task","seq":0,"time":1783951000001,"data":{"version":2,"teamId":"another-root","task":{"id":"task-1","revision":1,"subject":"Another Team board","description":"Not owned by this root","status":"pending","blockedBy":[],"writeScopes":[]}}}

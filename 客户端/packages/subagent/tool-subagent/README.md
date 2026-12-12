@@ -46,7 +46,7 @@ Load the subagent service, an in-process or remote backend, and this tool; then 
 |---|---|---|
 | `provider` | required | Provider name on `ctx.subagents` (e.g. `spawn`, `fork`, `acp`) |
 | `toolName` | `subagent` | Model-facing tool name; distinct for every loaded instance |
-| `modelSelectionSettings` | `false` | Sample the Host's exact-route authorization preference for each top-level Session; a standing preset observes matching Sessions, while direct Agent setup passes its Session explicitly; requires provider `agentOptions` support |
+| `modelSelectionSettings` | `false` | Read current Host route authorization and child defaults for every delegation; retain Session-owned smart-routing roles; requires provider `agentOptions` support |
 | `agentOptions` | — | Configured child `provider`, `model`, adapter-owned `reasoningEffort`, and positive `maxTokens` defaults; requires provider `agentOptions` support and overlays any provider-owned route defaults |
 | `agentPreset` | — | Default independent child preset id; requires in-process spawn |
 | `allowedAgentPresets` | — | Non-empty preset-id allowlist exposed as the model's optional `agent_preset` enum; must include `agentPreset` when both are set |
@@ -55,6 +55,8 @@ Load the subagent service, an in-process or remote backend, and this tool; then 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-subagent) is the exhaustive source for every accepted field and its JSDoc.
 
 ### Managed delegation
+
+Each call accepts an optional sibling-unique `name` (1–32 lower-case letters, digits or hyphens, starting with a letter; `lead` is reserved). Omission allocates `agent-1`, `agent-2`, and so on. The acknowledgement retains `subagentId` and also reports a named tree path when available; nested children use slash-separated paths. These addresses do not replace provider-owned expert identity or child model-routing policy.
 
 Every call returns `started subagent <childId>` after the runtime accepts the child. It does not wait for the child's result. The activation owns the work independently of the completed tool call; the runtime sends a completion notice and releases execution resources.
 
@@ -74,9 +76,9 @@ Compose persona and tools in the [preset plugin list](../../preset/agent-preset-
 <a id="selecting-a-child-llm"></a>
 ### Selecting a child LLM
 
-Set `modelSelectionSettings: true` to sample the Host's `subagent-model-selection-settings` preference when each fresh top-level Session is composed. A restored Session without a recorded policy remains disabled, including an explicitly empty restore. When enabled, the non-empty exact provider/model route list is recorded in the Session, inherited by child Sessions, and unchanged by later settings edits. The tool then exposes optional `provider`, `model`, and `reasoning_effort` fields and registers the shared `list_subagent_models` tool. This mode requires a backend that advertises `agentOptions`; both in-process backends and DSH SDK support it, while ACP, Codex, and Claude Code reject it rather than ignore it.
+Set `modelSelectionSettings: true` to read the Host's `subagent-model-selection-settings.allowedRoutes()` at every delegation and schema read. Enabling, disabling, or editing the exact provider/model allowlist affects an already composed Agent's next call; the executor rechecks it even when a caller retained an older schema. Disabled selection hides manual route fields and shared `list_subagent_models` discovery, and rejects direct route overrides. Legacy preferences exposing only `current()` retain their captured Session behavior. This mode requires a backend that advertises `agentOptions`; both in-process backends and DSH SDK support it, while ACP, Codex, and Claude Code reject it rather than ignore it.
 
-With smart routing disabled, a call supplies `provider` and `model` together, or supplies only an effort when configured, parent, or provider-owned defaults provide the route. Static `provider.agentRouteDefaults`, when present, form the provider/model baseline; tool configuration and model fields overlay it before route-aware effort merging and exact-route preflight. Providers without these defaults use compatible values from the parent's latest logged request, then the parent's creation options before its first request, while retaining the configured `maxTokens`. Changing the route without an explicit effort clears the inherited route-owned effort, so the selected model resolves its default. The live LLM adapter validates the effective route before child creation. Catalog membership remains advisory, so a model can use an unlisted id when its adapter accepts it.
+With smart routing disabled, a call supplies `provider` and `model` together, or supplies only an effort when configured, parent, or provider-owned defaults provide the route. When the call names no route or effort and neither tool nor provider supplies route defaults, the live Host `defaultModel` replaces parent inheritance even while explicit selection is disabled; omission keeps parent inheritance. A changed default clears route-owned effort and preserves configured `maxTokens`. Static `provider.agentRouteDefaults`, when present, form the provider/model baseline; tool configuration and model fields overlay it before route-aware effort merging and exact-route preflight. Providers without these defaults use the parent's current model choice when available, otherwise compatible values from its latest logged request or creation options, while retaining the configured `maxTokens`. Changing the route without an explicit effort clears the inherited route-owned effort, so the selected model resolves its default. The live LLM adapter validates the effective route before child creation. Catalog membership remains advisory, so a model can use an unlisted id when its adapter accepts it.
 
 <a id="smart-model-routing"></a>
 ### Smart model routing
@@ -125,7 +127,7 @@ The tool's description derives from `provider.inheritsParentContext`: a fresh ch
 | [`src/model-selection-settings.ts`](src/model-selection-settings.ts) | Host-owned opt-in settings and shared pre-start option resolution |
 | [`src/smart-routing.ts`](src/smart-routing.ts) | Authorized model-role and supported reasoning-effort selection |
 | [`src/model-selection-state.ts`](src/model-selection-state.ts) | Re-export of the shared Session policy event and projection |
-| [`src/list-models.ts`](src/list-models.ts) | Re-export of runtime-owned discovery acquisition |
+| [`src/list-models.ts`](src/list-models.ts) | Live route-policy reader over runtime-owned shared discovery acquisition |
 
 </details>
 

@@ -9,8 +9,10 @@
  */
 
 import type { ContentBlock, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import type { CommandExecution } from '@deepseek-ai/dsh-commands/types'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SubagentStopReason } from '@deepseek-ai/dsh-subagent'
+import type { AskUserQuestionAnswer, AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions/types'
 
 /** Parameters for the process-wide SDK handshake. */
 export interface InitializeParams {
@@ -24,6 +26,37 @@ export interface InitializeParams {
   reasoningEffort?: ReasoningEffortId
   /** Optional positive output-token cap inherited by SDK-created agents and their in-process descendants. */
   maxTokens?: number
+  /** Advertised host answerers; omission retains in-process providers. */
+  capabilities?: { userQuestions?: boolean }
+}
+
+/** Runtime-to-host request for one SDK-owned Session's structured user input. */
+export interface SdkUserQuestionRequest {
+  /** Correlates cancellation with this request independently of the JSON-RPC id. */
+  requestId: string
+  /** Session whose tool or approval is waiting. */
+  sessionId: string
+  /** Original questions, including any plan-review detail and presentation intent. */
+  questions: AskUserQuestionItem[]
+}
+
+/** Host answers, one item per original question id. */
+export type SdkUserQuestionAnswer = AskUserQuestionAnswer
+
+/** Host answers or an explicit user dismissal; dismissal never means approval. */
+export type SdkUserQuestionResult = SdkUserQuestionAnswer | { cancelled: true }
+
+/** Runtime cancellation of a pending host question. Late answers are ignored. */
+export interface SdkUserQuestionCancelled {
+  /** Identity from the original question request. */
+  requestId: string
+  /** Session that stopped waiting. */
+  sessionId: string
+}
+
+/** Runtime-to-host requests, handled independently of outbound Session requests. */
+export interface HarnessSdkHostRequestMap {
+  'user-question/ask': { params: SdkUserQuestionRequest; result: SdkUserQuestionResult }
 }
 
 /** Wire-stable server identity returned by initialization. */
@@ -58,10 +91,23 @@ export interface SessionPromptResult {
   messageId: string
 }
 
+/** Input routed by the runtime to an ordinary prompt or a supported native command. */
+export interface SessionQueryParams extends SessionPromptParams {}
+
+/** Prompt admission or native command acknowledgment; command activity ends by notification. */
+export type SessionQueryResult =
+  | ({ kind: 'prompt' } & SessionPromptResult)
+  | { kind: 'command'; execution: CommandExecution }
+
+/** Native command outcome and its durable lifecycle identity. */
+export type { CommandExecution }
+
 /** Restore a persisted session without enqueueing a prompt. */
 export interface SessionResumeParams {
   /** Persisted session identity; missing or already owned sessions are rejected. */
   sessionId: string
+  /** Configured preset persisted before resumed execution; omission retains saved permissions. */
+  permissionMode?: string
 }
 
 /** Wait for an existing SDK session and its managed descendants to finish. */
@@ -135,8 +181,11 @@ export interface SubagentFinishedNotification {
 
 /** Server-to-client notifications by JSON-RPC method name. */
 export interface HarnessSdkNotificationMap {
+  'user-question.cancelled': SdkUserQuestionCancelled
   'session.event': SessionEventNotification
   'session.status': SessionStatusNotification
+  /** Completion of command-started activity, correlated to its durable command/run. */
+  'session.query.completed': { sessionId: string; commandId: CommandExecution['commandId']; finalResponse: string; finishReason: string }
   'subagent.started': SubagentStartedNotification
   'subagent.finished': SubagentFinishedNotification
 }
@@ -145,6 +194,7 @@ export interface HarnessSdkNotificationMap {
 export interface HarnessSdkRequestMap {
   'initialize': { params: InitializeParams; result: InitializeResult }
   'session/prompt': { params: SessionPromptParams; result: SessionPromptResult }
+  'session/query': { params: SessionQueryParams; result: SessionQueryResult }
   'session/resume': { params: SessionResumeParams; result: Record<string, never> }
   'session/wait': { params: SessionWaitParams; result: Record<string, never> }
   'session/working-directory/get': { params: SessionWorkingDirectoryParams; result: SessionWorkingDirectoryResult }

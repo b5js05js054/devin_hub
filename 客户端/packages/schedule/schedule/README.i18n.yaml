@@ -9,17 +9,17 @@
   en: 83c1ed891080cce4
   zh: ac08407f9bb63531
 /deepseek-ai-dsh-schedule/summary:
-  en: 6cc0239faf70fdfc
-  zh: 65b6b974c0b30e8b
+  en: 4d5d51d9eef3cebc
+  zh: 957203235d1b5b16
 /deepseek-ai-dsh-schedule/table-of-contents:
   en: 23386452a66b2fbd
   zh: 4a8d91b2f313fead
 /deepseek-ai-dsh-schedule/use-this-package:
-  en: 88aba0cd93ff0903
-  zh: a8e4c257c319de53
+  en: 6284614bc9aecba6
+  zh: 41d104d510cb5d4e
 /deepseek-ai-dsh-schedule/understand-the-implementation:
-  en: 3d11c664125e32d8
-  zh: 01a007a5ffb2ab63
+  en: 371cf3dc67369c8f
+  zh: 9cacc9de9a929d1c
 /deepseek-ai-dsh-schedule/further-exploration:
   en: d4404aa2dd7b3a94
   zh: 2dcd3d98cf281c32
@@ -50,27 +50,27 @@
 /deepseek-ai-dsh-schedule/model-experience/tool-results-after-management-calls/kv-cache-effect:
   en: e358118905df355b
   zh: a98fc6617fcf4335
-/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-original-session:
-  en: 39a747e5d135e241
-  zh: ad505b3d5bc27acf
-/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-original-session/what-the-model-sees:
+/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-selected-session:
+  en: 2216a5c27642e2bb
+  zh: 798afed37fde223c
+/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-selected-session/what-the-model-sees:
   en: cdb4f0d0fe43bfe8
   zh: 156c9db0652684ca
-/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-original-session/what-the-model-sees/one-shot-framing:
+/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-selected-session/what-the-model-sees/one-shot-framing:
   en: d8635e0075bacc3f
   zh: 685e16d812319f85
-/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-original-session/what-the-model-sees/recurring-batch-framing:
+/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-selected-session/what-the-model-sees/recurring-batch-framing:
   en: 400bfbaf7808ff3c
   zh: ea984dc90b3ff5dd
-/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-original-session/token-effect:
+/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-selected-session/token-effect:
   en: cee966cc62db0b77
   zh: 3ff87d41d7a2caac
-/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-original-session/kv-cache-effect:
-  en: 1006325fa610366d
-  zh: 476215d8a3c70fe4
+/deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-selected-session/kv-cache-effect:
+  en: 2c0de50230d1c8fa
+  zh: ec4e649af5a68f31
 /deepseek-ai-dsh-schedule/known-limitations-and-deferred-work:
-  en: 4f01a96b25d462b7
-  zh: 22085f47cb287892
+  en: b9a242f3fdc1357d
+  zh: c59711335e96a5d7
 /deepseek-ai-dsh-schedule/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

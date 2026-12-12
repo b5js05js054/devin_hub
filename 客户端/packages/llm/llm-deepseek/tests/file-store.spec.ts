@@ -68,6 +68,60 @@ function uploadFetch(now: () => number = () => NOW) {
 }
 
 describe('DeepSeekFileStore', () => {
+  it('retries throttled uploads within the configured additional-attempt budget', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-file-retry-'))
+    roots.push(dir)
+    let attempts = 0
+    const remote = uploadFetch()
+    const store = new DeepSeekFileStore({ index: new DeepSeekUploadIndex(join(dir, 'index.json')), now: () => NOW,
+      fetch: async (input, init) => ++attempts <= 2
+        ? new Response('busy', { status: 429 }) : remote.fetchImpl(input, init),
+    })
+    const result = await store.ensureUploaded(VERSION, CONNECTION, {
+      ...POLICY, uploadMaxRetries: 2, uploadRetryDelayMs: 1, uploadTimeoutMs: 60_000,
+    })
+    expect(result.record.fileId).toBe('file-api-1')
+    expect(attempts).toBe(3)
+  })
+
+  it.each([0, 1, 2])('stops after %i additional throttle attempts without persisting a mapping', async (uploadMaxRetries) => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-file-retry-budget-'))
+    roots.push(dir)
+    let attempts = 0
+    const store = new DeepSeekFileStore({ index: new DeepSeekUploadIndex(join(dir, 'index.json')), now: () => NOW,
+      fetch: async () => { attempts++; return new Response('busy', { status: 429 }) },
+    })
+    await expect(store.ensureUploaded(VERSION, CONNECTION, { ...POLICY, uploadMaxRetries, uploadRetryDelayMs: 1 }))
+      .rejects.toMatchObject({ code: 'RATE_LIMIT' })
+    expect(attempts).toBe(uploadMaxRetries + 1)
+  })
+
+  it('does not reclaim files for an authentication failure mentioning storage', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-file-auth-budget-'))
+    roots.push(dir)
+    const operations: string[] = []
+    const store = new DeepSeekFileStore({ index: new DeepSeekUploadIndex(join(dir, 'index.json')), now: () => NOW,
+      fetch: async (_input, init) => {
+        operations.push(init?.method ?? 'GET')
+        return Response.json({ error: { message: 'storage permission denied' } }, { status: 403 })
+      },
+    })
+    await expect(store.ensureUploaded(VERSION, CONNECTION, POLICY)).rejects.toMatchObject({ code: 'AUTH' })
+    expect(operations).toEqual(['POST'])
+  })
+
+  it('does not wait or retry when Retry-After exhausts the resolution time budget', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-file-retry-delay-'))
+    roots.push(dir)
+    let attempts = 0
+    const store = new DeepSeekFileStore({ index: new DeepSeekUploadIndex(join(dir, 'index.json')), now: () => NOW,
+      fetch: async () => { attempts++; return new Response('busy', { status: 429, headers: { 'retry-after': '120' } }) },
+    })
+    await expect(store.ensureUploaded(VERSION, CONNECTION, { ...POLICY, uploadTimeoutMs: 60_000 }))
+      .rejects.toMatchObject({ code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 120_000 } })
+    expect(attempts).toBe(1)
+  })
+
   it('isolates credential values and header kinds while reusing reordered headers', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-file-credentials-'))
     roots.push(dir)

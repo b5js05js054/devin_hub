@@ -3,7 +3,7 @@
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import { AttachmentError, AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type {
   FileAttachmentRef,
   ImageAttachmentLimits,
@@ -17,6 +17,7 @@ import type {
 } from '@deepseek-ai/dsh-attachment'
 import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { NormalizationPolicy } from './normalization.ts'
+import type { RequestImageResizePolicy } from './request-image.ts'
 import { CompressionLimiter, compressionFailure } from './compression-limiter.ts'
 import { commitPreparedImageFile, normalizedImagePath, prepareImageFile, readImageFile, validateImageFile } from './store.ts'
 import {
@@ -57,6 +58,9 @@ export const DEFAULT_IMAGE_COMPRESSION_CONCURRENCY = 2
 /** Maximum configurable native image transformations per store. */
 export const MAX_IMAGE_COMPRESSION_CONCURRENCY = 8
 
+const DEFAULT_REQUEST_IMAGE_MIN_SHRINK_FACTOR = 1.1
+const DEFAULT_REQUEST_IMAGE_BYTE_HEADROOM = 0.95
+
 /** Local attachment backend configuration. */
 export interface Config {
   /** Explicit harness home; omitted follows `DSH_HOME`, then `~/.dsh`. */
@@ -82,6 +86,10 @@ export interface Config {
   normalizedImageMaxBytes?: number
   /** Maximum simultaneous normalization or request-image transformations in this service instance. */
   imageCompressionConcurrency?: number
+  /** Minimum request long-edge divisor after exceeding the hard byte limit; finite and greater than one. Default: 1.1. */
+  requestImageMinShrinkFactor?: number
+  /** Fraction of the hard byte limit used for the next size estimate; in (0, 1]. Default: 0.95. */
+  requestImageByteHeadroom?: number
 }
 
 function abortReason(signal: AbortSignal): Error {
@@ -155,6 +163,8 @@ export class LocalAttachmentStore extends AttachmentStore {
     normalizedImageMaxPixels: z.number().step(1).min(1).default(DEFAULT_NORMALIZED_IMAGE_MAX_PIXELS),
     normalizedImageMaxDimension: z.number().step(1).min(1).default(DEFAULT_NORMALIZED_IMAGE_MAX_DIMENSION),
     normalizedImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_NORMALIZED_IMAGE_MAX_BYTES),
+    requestImageMinShrinkFactor: z.number().min(1 + Number.EPSILON).max(Number.MAX_VALUE).default(DEFAULT_REQUEST_IMAGE_MIN_SHRINK_FACTOR),
+    requestImageByteHeadroom: z.number().min(Number.MIN_VALUE).max(1).default(DEFAULT_REQUEST_IMAGE_BYTE_HEADROOM),
     imageCompressionConcurrency: z.number().step(1).min(1).max(MAX_IMAGE_COMPRESSION_CONCURRENCY)
       .default(DEFAULT_IMAGE_COMPRESSION_CONCURRENCY),
   })
@@ -166,9 +176,12 @@ export class LocalAttachmentStore extends AttachmentStore {
   readonly normalizationPolicy: Readonly<NormalizationPolicy>
   /** Resolved instance-level compression limit. */
   readonly imageCompressionConcurrency: number
+  private readonly requestImageResizePolicy: Readonly<RequestImageResizePolicy>
   private readonly cacheRoot: string
   private readonly compression: CompressionLimiter
   private readonly requestInflight = new Map<string, SharedRequest<RequestImageAttachment>>()
+  private readonly lifecycle = new AbortController()
+  private readonly ownRequest: (operation: SharedRequest<RequestImageAttachment>) => () => void | Promise<void>
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
@@ -188,6 +201,15 @@ export class LocalAttachmentStore extends AttachmentStore {
       maxDimension: config.normalizedImageMaxDimension ?? DEFAULT_NORMALIZED_IMAGE_MAX_DIMENSION,
       maxBytes: config.normalizedImageMaxBytes ?? DEFAULT_NORMALIZED_IMAGE_MAX_BYTES,
     })
+    const minShrinkFactor = config.requestImageMinShrinkFactor ?? DEFAULT_REQUEST_IMAGE_MIN_SHRINK_FACTOR
+    const byteHeadroom = config.requestImageByteHeadroom ?? DEFAULT_REQUEST_IMAGE_BYTE_HEADROOM
+    if (!Number.isFinite(minShrinkFactor) || minShrinkFactor <= 1) {
+      throw new Error('attachment-local: requestImageMinShrinkFactor must be a finite number greater than one')
+    }
+    if (!Number.isFinite(byteHeadroom) || byteHeadroom <= 0 || byteHeadroom > 1) {
+      throw new Error('attachment-local: requestImageByteHeadroom must be a finite number in (0, 1]')
+    }
+    this.requestImageResizePolicy = Object.freeze({ minShrinkFactor, byteHeadroom })
     const compressionConcurrency = config.imageCompressionConcurrency ?? DEFAULT_IMAGE_COMPRESSION_CONCURRENCY
     if (!Number.isSafeInteger(compressionConcurrency)
       || compressionConcurrency < 1
@@ -198,6 +220,14 @@ export class LocalAttachmentStore extends AttachmentStore {
     }
     this.imageCompressionConcurrency = compressionConcurrency
     this.compression = new CompressionLimiter(compressionConcurrency)
+    ctx.effect(() => () => {
+      this.lifecycle.abort(new AttachmentError('Attachment image projection provider was unloaded. Retry with the mounted provider.', 'ATTACHMENT_PROJECTION_UNSUPPORTED'))
+    })
+    // Capture the provider owner; Service.ctx follows the calling consumer.
+    this.ownRequest = shared => ctx.effect(() => async () => {
+      shared.controller.abort(new AttachmentError('Attachment image projection provider was unloaded. Retry with the mounted provider.', 'ATTACHMENT_PROJECTION_UNSUPPORTED'))
+      await Promise.allSettled([shared.promise])
+    })
   }
 
   async validateImage(input: SaveImageAttachment): Promise<void> {
@@ -250,7 +280,10 @@ export class LocalAttachmentStore extends AttachmentStore {
     target: ImageRequestTarget,
     signal?: AbortSignal,
   ): Promise<RequestImageAttachment> {
-    return this.requestVersion(ref, target, undefined, signal)
+    // Request metadata is owned by this call before compression queues or I/O can yield.
+    const capturedRef = { ...ref }
+    if (ref.originalDimensions !== undefined) capturedRef.originalDimensions = { ...ref.originalDimensions }
+    return this.requestVersion(capturedRef, { ...target }, undefined, signal)
   }
 
   private requestVersion(
@@ -260,7 +293,8 @@ export class LocalAttachmentStore extends AttachmentStore {
     signal: AbortSignal | undefined,
   ): Promise<RequestImageAttachment> {
     signal?.throwIfAborted()
-    const variantId = requestImageVariantId(ref, target)
+    this.lifecycle.signal.throwIfAborted()
+    const variantId = requestImageVariantId(ref, target, this.requestImageResizePolicy)
     const key = String(variantId)
     let operation = this.requestInflight.get(key)
     if (operation?.controller.signal.aborted) {
@@ -274,16 +308,29 @@ export class LocalAttachmentStore extends AttachmentStore {
           stored ?? await this.readImage(ref, sharedSignal),
           target,
           sharedSignal,
+          this.requestImageResizePolicy,
         )
         return request
       }))
       operation = shared
       this.requestInflight.set(key, shared)
-      void shared.promise.finally(() => {
+      const dispose = this.ownRequest(shared)
+      const settle = (): void | Promise<void> => {
         if (this.requestInflight.get(key) === shared) this.requestInflight.delete(key)
-      }).catch(() => {})
+        // The operation is settled before its owning effect joins cleanup.
+        return dispose()
+      }
+      void shared.promise.then(settle, settle)
+        .catch((_error: unknown) => { /* Each waiter receives the shared operation failure. */ })
     }
-    return operation.wait(signal)
+    return operation.wait(signal).then((request) => {
+      const verified = request.attachment
+      if (ref.bytes !== verified.bytes || ref.mediaType !== verified.mediaType
+        || ref.width !== verified.width || ref.height !== verified.height) {
+        throw new AttachmentError('Stored attachment metadata does not match its reference.', 'ATTACHMENT_CORRUPT')
+      }
+      return { ...request, attachment: ref }
+    })
   }
 
 }

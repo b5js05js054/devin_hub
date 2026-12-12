@@ -15,6 +15,15 @@ import { MessageIconActions } from './MessageIconActions.tsx'
 import a11yCss from './accessibility.module.css'
 import css from './MessageItem.module.css'
 
+/** Divider after a fork's inherited history; the localized label remains readable at narrow widths. */
+export const InheritedHistoryNodeView = memo(function InheritedHistoryNodeView({ t }: ChatNodeViewProps<'inherited-history'>) {
+  return <div className={css.inheritedHistoryRow} role="separator" aria-label={t('message.inheritedHistory')}>
+    <span className={css.inheritedHistoryLine} aria-hidden />
+    <span>{t('message.inheritedHistory')}</span>
+    <span className={css.inheritedHistoryLine} aria-hidden />
+  </div>
+})
+
 const EMPTY_TEXT_FACTS: Readonly<Partial<UserTextFacts>> = {}
 const RETRY_ICON = <IconRefreshOutlineRegular />
 const RETRY_WARNING_ICON = <IconWarningOutlineRegular />

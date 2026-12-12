@@ -85,6 +85,12 @@ If the summary route returns `dsh_compaction_refused`, it manages compression fo
 
 If the provider rejects the summary itself with `session_turn_limit_exceeded`, the backend retries once. It keeps the agent’s session ID and sends the selected history as a single user transcript with system instructions and no callable tools. A fixed summary model handles both attempts. Otherwise the retry uses the most recent other model that replied in this session on the same provider, or the original model if there is none. A fork uses its own replies. After a shorter checkpoint lands, the conversation resumes on its selected model.
 
+### Switching to another model
+
+Automatic admission checks retained history against the next step's captured provider/model before a new request header or input is committed. It uses the destination model's context window, output reservation, and per-model pressure policy; an adapter-derived output cap from the previous route is not carried over. Summarization still uses the preceding conversation route unless a summary route is configured.
+
+If compaction fails or cannot reduce retained history below the destination threshold, the turn reports `MODEL_SWITCH_COMPACTION_FAILED` instead of sending oversized history to that model. The previous request header is preserved, and the driver returns unadmitted input to its original inbox list without automatically retrying. A committed prune or summary remains effective. The recorded `model/selection` also remains selected: retry the input or choose a model with a larger window; this failure does not roll back selection. Cancellation retains its own cancellation outcome.
+
 ### On-demand condensation with /compact
 
 With `dsh-command-compact` mounted, type `/compact` in a chat UI to condense immediately, even below the pressure threshold. The command reports how many history items were condensed and the estimated tokens saved. While the agent is mid-turn or condensation is already running, `/compact` reports that condensation is unavailable; prompts you send while it runs are accepted and start after it finishes.
@@ -116,7 +122,7 @@ The backend is built on four commitments:
 
 With `auto: true`, a serial `agent/pre-step` listener checks pressure before request derivation: it prices the latest durable routed request envelope through `ctx.tokenMeter`, and when pressure crosses the routed model's threshold it prunes, then summarizes the oldest balanced span while keeping a priced recent tail. Every selected range starts at the first surface node that is not a `system/message`, so a system prompt at surface node 0 is never shadowed; a later `system/message` appended by an in-history prompt update is ordinary history that the range may shadow, and the agent loop's projection then replaces node 0 with the current prompt when their text differs ([decision rule](../../core/agent-loop/README.md#understand-the-implementation)). The `agent/request-error` listener reacts to a provider-confirmed `CONTEXT_WINDOW_EXCEEDED`, including the exact `session_turn_limit_exceeded` provider error normalized by the adapter: it bypasses the normal threshold and retention policy, attempts one maximal balanced head reduction, and authorizes a retry only after the surface replacement generation advances. The same recovery applies to main and child agents with this backend mounted. Cancellation stays authoritative throughout.
 
-Pressure policy resolves capacity from the adapter that owns the durable route. Missing capacity, output plus headroom exhausting the window, or a retained budget at least as large as the threshold makes the manual pressure path throw a target-specific configuration error. The automatic listener warns once for that exact target and skips proactive compaction until its configuration is corrected; provider-confirmed overflow recovery remains available.
+Pressure policy resolves capacity from the adapter that owns the measured route. Missing capacity, output plus headroom exhausting the window, or a retained budget at least as large as the threshold makes the manual pressure path throw a target-specific configuration error. On an unchanged route, the automatic listener warns once for that exact target and skips proactive compaction until its configuration is corrected; provider-confirmed overflow recovery remains available. A route switch fails closed instead.
 
 ### Summarization mechanics
 
@@ -130,7 +136,7 @@ The transaction validates the surface span and the durable lock, appends `compac
 
 ### Config resolution
 
-`resolveConfig` validates and detaches defaults, `resolveTargetPolicy` merges exact provider/model overrides, and `resolveCompactSpec` requires explicit adapter capacity and routed output reservation to resolve the trigger and retained budget. The effective envelope’s `maxTokens` supplies that reservation, falling back to the adapter default and then zero. Model discovery (`listModels()`) is never consulted for policy; only the durable route's capacity matters.
+`resolveConfig` validates and detaches defaults, `resolveTargetPolicy` merges exact provider/model overrides, and `resolveCompactSpec` requires explicit adapter capacity and routed output reservation to resolve the trigger and retained budget. The effective envelope’s `maxTokens` supplies that reservation, falling back to the adapter default and then zero. Model discovery (`listModels()`) is never consulted for policy; only the measured route's capacity matters.
 
 ### Source map
 

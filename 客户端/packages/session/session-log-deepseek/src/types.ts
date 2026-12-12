@@ -4,7 +4,7 @@ import type { SessionEvent, SurfaceEventType } from '@deepseek-ai/dsh-session'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 /** Session header fields serialized as raw JSON primitives on the external request wire. */
-export interface DeepSeekSessionLogWireHeader {
+export type DeepSeekSessionLogWireHeader = {
   readonly version: number
   readonly id: string
   readonly createdAt: number
@@ -12,7 +12,8 @@ export interface DeepSeekSessionLogWireHeader {
   readonly parentSession?: string
   /** Exact inherited prefix length; absent for an unseeded Session. */
   readonly seedLength?: number
-  readonly origin?: 'subagent'
+  /** Session classification, including independent side chats without delegation lineage. */
+  readonly origin?: 'subagent' | 'side'
   readonly delegationDepth?: number
   readonly agentPreset?: string
 }
@@ -39,7 +40,7 @@ export type DeepSeekSessionLogWireEvent = {
   } & (K extends 'assistant/message' ? {
     readonly sourceEventSeqs?: never
   } : {
-    readonly sourceEventSeqs?: readonly number[]
+    readonly sourceEventSeqs?: number[]
   }) : {
     readonly surfaceOp?: never
     readonly sourceEventSeqs?: never
@@ -56,7 +57,7 @@ export type DeepSeekSessionLogWireEvent = {
 }
 
 /** Versioned incremental session-log field carried by an official DeepSeek request. */
-export interface DeepSeekSessionLogExtension {
+export type DeepSeekSessionLogExtension = {
   readonly version: 1
   /** Session format generation represented by this suffix. */
   readonly sessionFormatVersion: number
@@ -66,7 +67,7 @@ export interface DeepSeekSessionLogExtension {
   /** Highest sequence represented by {@link events}. */
   readonly throughSeq: number
   /** Complete canonical event envelopes for every sequence from `afterSeq + 1` through `throughSeq`. */
-  readonly events: readonly DeepSeekSessionLogWireEvent[]
+  readonly events: DeepSeekSessionLogWireEvent[]
 }
 
 declare module '@deepseek-ai/dsh-deepseek-llm-api-extensions/types' {

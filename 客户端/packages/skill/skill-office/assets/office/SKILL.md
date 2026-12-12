@@ -1,15 +1,19 @@
 ---
 name: office
-description: Create, edit, inspect, or convert Office documents, spreadsheets, presentations, and PDFs. Load to choose the relevant workflow.
+description: Create, read, edit, and validate Word, PowerPoint, and Excel files; render Office files and PDFs; convert or recalculate. Load first to enable document_render, document_convert, document_recalculate.
 ---
 
-# Office task routing
+# Office tasks
 
-Call the `skill` tool with the format skill name before creating, reading, or editing Office files. Standalone rendering, PDF export, and recalculation need only their operation skill.
+`document_render`, `document_convert`, and `document_recalculate` become available on the next step; if one is missing later, load `office` again. Render images are returned directly for inspection. Copy each converted or recalculated temporary file to its final workspace destination promptly; these tools never replace the input.
 
-- Create, read, or edit: `office-docx` (Word), `office-pptx` (PowerPoint), or `office-xlsx` (Excel).
-- Images, visual inspection, or tasks primarily about layout, spacing, sizing, or alignment: `office-render`, even without an explicit visual-check request.
-- Refresh spreadsheet formula results: `office-recalculate`.
-- Export an Office file to PDF: `office-export-pdf`.
+- python-docx, python-pptx, and openpyxl cannot open legacy `.doc`, `.ppt`, or `.xls` files; convert them with `document_convert` first.
+- Word: change text inside runs; assigning `paragraph.text` drops the paragraph's run formatting. Chinese, Japanese, and Korean text needs a `w:eastAsia` font in addition to `run.font.name`.
+- PowerPoint: python-pptx cannot measure whether text fits its box; render changed slides to check overflow and overlap.
+- Excel: openpyxl writes formulas without calculated values; use `document_recalculate` when results must show. Writing a pandas DataFrame over an existing workbook drops its other sheets, formulas, and formatting.
 
-Honor requests to skip rendering. New files, content edits, formulas, and incidental formatting such as bold headers or number formats need no render unless visual inspection is requested. Do not reload skills.
+Keep the original file unless the user asks to replace it. Honor an explicit request to skip visual inspection. Reopen saved documents with the authoring library to verify requested content and preservation; rendered images check appearance, not formula correctness.
+
+Follow an explicit user or applicable AGENTS.md requirement for a Python environment. Otherwise call `load_workspace_dependencies` and run scripts with its Python executable and bundled python-docx, python-pptx, openpyxl, pandas, or XlsxWriter libraries. Do not install packages or search for a system Python for the default workflow. Report a missing library only when it prevents the requested operation.
+
+Deliver verified final workspace files through the session's supported file-delivery tool when available, keeping those files in place. Do not deliver temporary inspection images unless requested.

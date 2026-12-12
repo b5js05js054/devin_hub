@@ -42,10 +42,7 @@
       "path": "../../llm/llm-deepseek-account"
     },
     {
-      "path": "../../credentials/credentials"
-    },
-    {
-      "path": "../../util/launch-environment"
+      "path": "../../account/deepseek-auth"
     }
   ]
 }

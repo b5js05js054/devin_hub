@@ -29,6 +29,8 @@ kind: "package-reference"
 
 ### 检查并导航 roster
 
+根会话提供**团队模式**开关，通过生成的 Team Remote 持久化根拥有的选择；后代会话展示该选择，但不能修改。请求尚未结束时开关禁用，失败显示在面板内。状态跟随权威的 Session 投影，不使用乐观本地值。关闭团队模式会保留 roster 与已有任务。
+
 面板沿本地子代理的父子关系找到 Lead Session，从共享 Session store 展示它的 roster 与任务板。普通会话分叉拥有自己的任务板。面板保持打开时，任务和成员更新会直接出现。打开面板时读取已缓存的团队投影。会话或 Session 列表正在加载时，面板显示加载提示；加载结束后仍无 Team 值时，显示不可用提示。
 
 Roster 行展示持久名称与阶段。provisioning 和 running 成员使用共享 ongoing loading，inactive 成员使用人物图标，failed 成员使用 error 红点。实时 Session 状态提供运行活动；共享 `modelSelection` 投影在可用时提供模型。当前会话带有“当前会话”标签且不可选择。在 teammate 会话中选择 Lead 会直接打开 Lead Session。选择 active teammate 会打开其普通 continuable 子会话地址。Host 在打开历史时校验 parent、child 与 mode；后续人类提示词使用同一 addressed-subagent 会话。
@@ -63,13 +65,13 @@ Roster 下方的“子智能体”分区列出 Lead 的直接 child 中不属于
 <details>
 <summary>实现细节——点击展开</summary>
 
-客户端入口通过 Cordis effect 注册语言字典和会话页头按钮。后台任务服务可用时，会激活一个会话作用域的子槽位。组件挂载期间调用 `jobs.watchRows(sessionId)`，通过渲染器绑定的选择器读取 `rows[sessionId]`。关闭面板或卸载服务会释放订阅。
+客户端入口先挂载生成的 Team Remote 贡献，再通过 Cordis effect 注册语言字典和会话页头按钮。拆除时先撤销控件，再释放 Remote 贡献。后台任务服务可用时，会激活一个会话作用域的子槽位。组件挂载期间调用 `jobs.watchRows(sessionId)`，通过渲染器绑定的选择器读取 `rows[sessionId]`。关闭面板或卸载服务会释放订阅。
 
-面板渲染在会话容器外，并保持在视口范围内。成员卡片在静止、选中和悬停状态下均使用共享 elevation 描边绘制轮廓。悬停触发按钮 150ms 后打开面板；指针离开触发按钮和面板后，经过 120ms 宽限关闭。点击触发按钮会固定面板并将焦点移入其中。点击外部或按 Escape 可关闭面板；仅当焦点原本位于面板内时，Escape 才将焦点返回触发按钮。页头较窄时触发按钮折叠为图标，只响应点击打开。组件从 `useSessions`、`useSessionStatus` 与 `useSession` 座位派生团队和子智能体行：Lead 身份来自当前 Session 的 subagent address 及共享列表中的祖先记录，Team 视图来自 `projectionsBySession[lead].values.agentTeam`，成员活动来自 Session 状态并以列表摘要为后备，model 来自 `projectionsBySession[member].values.modelSelection.next`。“子智能体”分区是 `projectionsBySession[lead].values.subagentCatalog` 去掉 roster 中的 Session id 后的结果；其各行使用相同的活动与 model 来源，并从列表摘要的 `subagentTiming` 投影值读取完成状态。每个 roster 行与子智能体行只选择自己的运行状态。两个注入回调通过当前与目标 Session 的 id 分别打开 roster Session 与普通 child Session；child 回调还携带 catalog mode。切换会话会关闭面板并清除导航失败。
+面板渲染在会话容器外，并保持在视口范围内。成员卡片在静止、选中和悬停状态下均使用共享 elevation 描边绘制轮廓。悬停触发按钮 150ms 后打开面板；指针离开触发按钮和面板后，经过 120ms 宽限关闭。点击触发按钮会固定面板并将焦点移入其中。点击外部或按 Escape 可关闭面板；仅当焦点原本位于面板内时，Escape 才将焦点返回触发按钮。页头较窄时触发按钮折叠为图标，只响应点击打开。组件从 `useSessions`、`useSessionStatus` 与 `useSession` 座位派生团队和子智能体行：Lead 身份来自当前 Session 的 subagent address 及共享列表中的祖先记录，Team 视图来自 `projectionsBySession[lead].values.agentTeam`，成员活动来自 Session 状态并以列表摘要为后备，model 来自 `projectionsBySession[member].values.modelSelection.next`。“子智能体”分区是 `projectionsBySession[lead].values.subagentCatalog` 去掉 roster 中的 Session id 后的结果；其各行使用相同的活动与 model 来源，并从列表摘要的 `subagentTiming` 投影值读取完成状态。每个 roster 行与子智能体行只选择自己的运行状态。两个注入回调通过当前与目标 Session 的 id 分别打开 roster Session 与普通 child Session；child 回调还携带 catalog mode。第三个回调通过类型化 Remote 修改根的 Team 选择。切换会话会关闭面板并清除导航失败。
 
 | 文件 | 职责 |
 |---|---|
-| [`src/client/mount.ts`](src/client/mount.ts) | locale、导航与 slot registration |
+| [`src/client/mount.ts`](src/client/mount.ts) | 生成 Remote 挂载、模式选择、导航、locale 与 slot registration |
 | [`src/client/TeamAction.tsx`](src/client/TeamAction.tsx) | 由投影派生的 roster 与任务板及面板交互状态 |
 | [`src/client/TeamJobs.tsx`](src/client/TeamJobs.tsx) | 当前会话及公共后台任务的只读行 |
 | [`src/client/locales.ts`](src/client/locales.ts) | 中英文 panel 文案 |

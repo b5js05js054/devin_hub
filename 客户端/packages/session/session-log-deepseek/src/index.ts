@@ -109,7 +109,8 @@ function wireEvent(event: SessionEvent): DeepSeekSessionLogWireEvent {
           ...opaque.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: opaque.sourceEventSeqs },
         }
       }
-      return { ...common, type: event.type }
+      // TypeScript does not expand this declaration-merged log-only tag union into its individual DTO members.
+      return { ...common, type: event.type } as Extract<DeepSeekSessionLogWireEvent, { type: typeof event.type }>
     }
   }
 }

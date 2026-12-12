@@ -1,3 +1,4 @@
+import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 /** Model discovery requires the API-key route's own credential. */
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
@@ -9,6 +10,7 @@ it.each([undefined, ''])('hides models without an API key: %j', async (key) => {
   const ctx = new Context()
   try {
     await ctx.plugin(LlmRuntime)
+  await ctx.plugin(DeepSeekAuth)
     await ctx.plugin(ApiKey, {})
     expect(await ctx.llm.listModels('deepseek-official')).toEqual([])
   } finally {
@@ -22,6 +24,7 @@ it('advertises configured models with an API key', async () => {
   const ctx = new Context()
   try {
     await ctx.plugin(LlmRuntime)
+  await ctx.plugin(DeepSeekAuth)
     await ctx.plugin(ApiKey, {})
     expect(await ctx.llm.listModels('deepseek-official')).toEqual(expect.arrayContaining([
       expect.objectContaining({ provider: 'deepseek-official', id: 'deepseek-flash' }),
@@ -37,6 +40,7 @@ it('reports malformed credentials during discovery', async () => {
   const ctx = new Context()
   try {
     await ctx.plugin(LlmRuntime)
+  await ctx.plugin(DeepSeekAuth)
     await ctx.plugin(ApiKey, {})
     await expect(ctx.llm.listModels('deepseek-official')).rejects.toMatchObject({ code: 'INVALID_CREDENTIAL' })
   } finally {

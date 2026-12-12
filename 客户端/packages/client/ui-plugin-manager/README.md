@@ -74,6 +74,10 @@ A bundle's page shows its full package name under the title. Its **Source** sect
 
 A row's switch on the bundle's page calls `pluginManager.setPluginEnabled`, which records the row's enablement in the profile's `cordis.patch.yml` under the [toggle rules](../../boot/plugin-manager/README.md#use-this-package). The tree recomposes at once on a profile with HMR, so the row's host half unmounts or mounts while the rest of the bundle keeps running, and the page follows the client module graph without reloading. Rows use the shared status marker for their Host fiber phase: pending and disabled are idle, loading and unloading are ongoing, active is done, and failed is error. The switch appears only on a bundle that is on; a row without a live entry, or one the Host will not address through the profile patch, is locked with the Host's reason. A list longer than ten rows gets a filter over localized titles, descriptions, row ids, and module names.
 
+### Long descriptions
+
+Bundle details read localized `meta.detail`, then README, through the [Host description reader](../../boot/plugin-manager/README.md). Markdown uses the shared renderer, with loading, missing-document, and retry states; changing the interface language reads that language independently. Package-local images use the owner-authorized detail-file route. No package is installed and no model is called to display a description. Remote catalogs and CDN descriptions are not fetched by this reader.
+
 ### Configuration pages
 
 A plugin that carries its own configuration renders it on this page rather than in Settings, through three slots the page declares: `plugins.item` (list) for an official plugin, listed in Built-in plugin settings by its `label`; `plugins.bundle.config` (keyed by the bundle's package name) for a bundle's own configuration, shown on the bundle's page between its description and its rows; and `plugins.row.config` (keyed by `<package name>#<row id>`) for one row's configuration, which gives that row a **Configure** control opening the row's page. The page renders `view: 'page'` for forms with their own save controls. Official plugin cards also render `view: 'summary'` under the title; a row's detail page uses that view only when its package description is absent. Only a save writes: the page draws the title, icon, and crumb, and the entry's form drops its staged edits when the page is left. The four host-plane pages the installation ships — the shell executor, the agent loop, Subagent, and the DeepSeek search provider — come from one companion package each, [ui-settings-shell](../ui-settings-shell/README.md), [ui-settings-agent-loop](../ui-settings-agent-loop/README.md), [ui-settings-subagent](../ui-settings-subagent/README.md), and [ui-settings-web-search](../ui-settings-web-search/README.md), registered while the Host serves their namespaces. A bundle's browser half registers the same way:
@@ -87,6 +91,8 @@ ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
 ```
 
 The bundle's patch must declare the row under that id, and the registration exists while the bundle is on, so a bundle that is off shows no configure control.
+
+When the profile removes the legacy Settings Plugins owner, `unifiedConfiguration: true` on both halves makes Plugins own `settings.plugins.tab`. Existing inventory and effective-configuration contributors render inside its Configuration tab without duplicating their form state. The default is false: do not enable it while the legacy owner is mounted.
 
 ### Detail page extension points
 

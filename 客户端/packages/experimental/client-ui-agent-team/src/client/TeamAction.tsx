@@ -8,7 +8,7 @@ import type {
 import type { SessionProjectionMap, SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
   IconChevronDownOutlineRegular,
-  IconUserOutlineRegular, IconUsersOutlineRegular, StateDot, Tag, Tooltip,
+  IconUserOutlineRegular, IconUsersOutlineRegular, StateDot, Switch, Tag, Tooltip,
   useAnchoredPosition, useDismissOnOutsidePointer, type StateDotState,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
@@ -27,6 +27,8 @@ export type TeamSubagentMode = NonNullable<SessionSnapshot['subagent']>['address
 
 /** Business actions injected by the browser plugin. */
 export interface TeamActionInjected {
+  /** Persist Team mode for the displayed root without changing its board. */
+  selectMode: (sessionId: SessionId, enabled: boolean) => Promise<void>
   /** Open a roster Session from the current conversation. */
   openTeammate: (sessionId: SessionId, childSessionId: SessionId) => void
   /** Open an ordinary subagent Session of the Lead with the mode its catalog entry records. */
@@ -282,7 +284,7 @@ function TaskCard({ task, t }: { task: TeamTask; t: TranslateNS<typeof NS> }) {
  */
 export function SharedTasks({ sessionId, useSession, useSessions, t }: PropsRuntime<'conversation.session.panel.section'> & PropsLocale<typeof NS>) {
   const parentId = useSession(snapshot => snapshot.subagent?.address.parentSessionId)
-  const team = useSessions(state => {
+  const team = useSessions((state) => {
     const leadId = teamRoot(state, parentId ?? sessionId)
     return leadId === undefined ? undefined : state.projectionsBySession[leadId]?.values.agentTeam
   })
@@ -299,10 +301,13 @@ export function SharedTasks({ sessionId, useSession, useSessions, t }: PropsRunt
 
 /** Render the Lead's roster, subagents and task board alongside the current conversation's jobs. */
 export function TeamAction({
-  sessionId, useSession, useSessions, useSessionStatus, openTeammate, openSubagent, renderSlot, renderFactorySlot, t,
+  sessionId, useSession, useSessions, useSessionStatus, openTeammate, openSubagent, selectMode, renderSlot, renderFactorySlot, t,
 }: TeamActionProps) {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [selectingMode, setSelectingMode] = useState(false)
+  const modeOwner = useRef<{ sessionId: SessionId; pending: boolean }>({ sessionId, pending: false })
+  if (modeOwner.current.sessionId !== sessionId) modeOwner.current = { sessionId, pending: false }
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const triggerLabelRef = useRef<HTMLSpanElement>(null)
@@ -339,6 +344,14 @@ export function TeamAction({
     pinnedRef.current = false
     setOpen(false)
     setError(null)
+    setSelectingMode(false)
+  }, [sessionId])
+
+  useEffect(() => {
+    const owner = modeOwner.current
+    return () => {
+      if (modeOwner.current === owner) modeOwner.current = { sessionId, pending: false }
+    }
   }, [sessionId])
 
   useEffect(() => cancelHoverChange, [])
@@ -448,6 +461,25 @@ export function TeamAction({
                 {team.failure !== undefined && (
                   <div className={css.error} role="alert"><StateDot state="error" />{t('failure', { message: team.failure })}</div>
                 )}
+                <div className={css.mode}>
+                  <span>{t('mode')}</span>
+                  <Switch checked={team.enabled === true} label={t('mode')}
+                    disabled={selectingMode || leadSessionId !== sessionId || team.failure !== undefined}
+                    onChange={(enabled) => {
+                      const owner = modeOwner.current
+                      if (owner.pending || leadSessionId !== sessionId) return
+                      owner.pending = true
+                      setSelectingMode(true)
+                      setError(null)
+                      void selectMode(sessionId, enabled).catch((reason: unknown) => {
+                        if (modeOwner.current === owner) setError(t('modeFailure', { message: String(reason) }))
+                      }).finally(() => {
+                        if (modeOwner.current !== owner) return
+                        owner.pending = false
+                        setSelectingMode(false)
+                      })
+                    }} />
+                </div>
                 {leadSessionId !== sessionId && <p className={css.emptyNotice}>{t('teamScope')}</p>}
                 <section>
                   <h3>

@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/core/session-store/README.md
+/:
+  en: 15d81fdaff06095c
+  zh: 9550b998b1d9f466
+/deepseek-ai-dsh-session-store:
+  en: 132cc3496f816988
+  zh: 4543500733af301b
+/deepseek-ai-dsh-session-store/summary:
+  en: c07e71d52bf9e73f
+  zh: 7e7199dac335022a
+/deepseek-ai-dsh-session-store/use-this-package:
+  en: 0daee15abfaaca5a
+  zh: 3371cfa3384d509e
+/deepseek-ai-dsh-session-store/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-session-store/model-experience/session-publication:
+  en: cea937adf481f7e7
+  zh: bc7d2eaa0fa711ce
+/deepseek-ai-dsh-session-store/model-experience/session-publication/what-the-model-sees:
+  en: 66559a0517fa26ee
+  zh: d102eb40777230f2
+/deepseek-ai-dsh-session-store/model-experience/session-publication/token-effect:
+  en: f7d1eb359afe1932
+  zh: 8df0175351bd1d83
+/deepseek-ai-dsh-session-store/model-experience/session-publication/kv-cache-effect:
+  en: bc13aa7d5e1a15d6
+  zh: 91796307fff63d48
+/deepseek-ai-dsh-session-store/known-limitations-and-deferred-work:
+  en: 4010c7e8cbb4459e
+  zh: e7f75bc31d4b4bae

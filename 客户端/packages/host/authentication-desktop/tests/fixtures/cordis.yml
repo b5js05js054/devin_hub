@@ -1,0 +1,8 @@
+- id: connection
+  name: cordis:connection
+  config:
+    authentication: external
+- id: desktop
+  name: cordis:desktop
+  config:
+    readSecret: !!js () => 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'

@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/cua-mcp/README.md
+/:
+  en: 8986e7845ed49892
+  zh: 24e65b0cefc89d48
+/deepseek-ai-dsh-experimental-cua-mcp:
+  en: 1f42d78c18275e99
+  zh: f2b0f98a101d0986
+/deepseek-ai-dsh-experimental-cua-mcp/summary:
+  en: 00ca011de3a57d2b
+  zh: 16e7d9a9c4ac4652
+/deepseek-ai-dsh-experimental-cua-mcp/use-this-package:
+  en: 8a5ba0b8c009f5db
+  zh: caf84c8d166fdd28
+/deepseek-ai-dsh-experimental-cua-mcp/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-experimental-cua-mcp/model-experience/external-mcp-tools:
+  en: 4d64b46524c998af
+  zh: 2923b264a64b3aac
+/deepseek-ai-dsh-experimental-cua-mcp/model-experience/external-mcp-tools/what-the-model-sees:
+  en: 31cad8ae82a12176
+  zh: e5404fb748cd5287
+/deepseek-ai-dsh-experimental-cua-mcp/model-experience/external-mcp-tools/token-effect:
+  en: 976043ac2c870c54
+  zh: 011e518d9c99eb65
+/deepseek-ai-dsh-experimental-cua-mcp/model-experience/external-mcp-tools/kv-cache-effect:
+  en: 54a1ff6b3c5889af
+  zh: 62566fe1f6bbeabb
+/deepseek-ai-dsh-experimental-cua-mcp/known-limitations-and-deferred-work:
+  en: 599e678de9f16b71
+  zh: 9bbe34b3404f4f6b

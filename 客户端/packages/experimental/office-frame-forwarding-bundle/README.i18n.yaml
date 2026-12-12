@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/office-frame-forwarding-bundle/README.md
+/:
+  en: 279e0a77e084a4e4
+  zh: 1ac532621478b6cd
+/deepseek-ai-dsh-office-frame-forwarding-bundle:
+  en: a00a3e2c1c5bb544
+  zh: 4ee03ebdea4d994c
+/deepseek-ai-dsh-office-frame-forwarding-bundle/summary:
+  en: ae36ec240ae93eca
+  zh: e3f2912bd58503a8
+/deepseek-ai-dsh-office-frame-forwarding-bundle/model-experience:
+  en: ce48bd4e8544aca5
+  zh: e117ccba4ebe160f
+/deepseek-ai-dsh-office-frame-forwarding-bundle/model-experience/kv-cache-effect:
+  en: 7461d010e98772ce
+  zh: cf6e363b628baadc
+/deepseek-ai-dsh-office-frame-forwarding-bundle/known-limitations-and-deferred-work:
+  en: e83efd74627259b6
+  zh: 6a91d7f6c600b866

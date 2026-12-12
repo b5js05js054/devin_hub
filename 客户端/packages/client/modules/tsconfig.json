@@ -8,10 +8,15 @@
   },
   "include": ["src"],
   "references": [
+    {"path": "../../../vendor/schemastery"},
     {"path": "../../../vendor/cordis"},
     {"path": "../../../vendor/loader"},
     {"path": "../../host/webserver"},
     {"path": "../../util/package-manifest"},
-    {"path": "../store"}
+    {"path": "../store"},
+    {"path": "../config"},
+    {"path": "../script-realm"},
+    {"path": "../../util/values"},
+    {"path": "../../typert/protocol"}
   ]
 }

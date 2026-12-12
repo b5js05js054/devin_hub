@@ -89,6 +89,8 @@ interface WebBootGraph {
 
 `release` 把本包版本与 client 构建固化进 Host 构建产物的源码 commit 配成一对，不计入图 revision。只有 Host 提供页面启动时的 release，页面才应用图和 rebuilt 帧；其他 release 要等页面刷新（[Host release 变化](../../packages/client/modules/README.zh.md#host-release-changes)）。
 
+[Client 包检查器](../../scripts/verify-client-packages.ts)以 Client 构建面及 tsdown 上下文调用各配置，等待异步结果后检查共享预设标记，由此发现静态 Client 包。检查器仅允许 iframe 提供者对 `script-realm/client` 的精确请求，以共享同一个错误类；功能包导入、缺失提供者、未使用的请求和循环仍被拒绝。
+
 ## 扫描
 
 包加入这张表的方式，是在自己的 package.json 中声明 `dsh.client`（`platform: 'web'`、可选的 `inject` 边、可选的 `immediately`），并在 `exports["./client"]` 导出构建好的 bundle。每个 live row 都从自己的 Loader specifier 与所属 tree `baseUrl` 解析；若 `loader.internal.resolveSync` 可用，则使用 Host face import 所用的同一个实现。最近归属的 package manifest 提供浏览器模块 id，因此相对 source 与 built overlay 仍保留包身份。若不同的 active Loader source 解析到同一包名，组合会失败；一个来源卸载后，仍存活的来源无需重启 fiber 即可提供该 row。

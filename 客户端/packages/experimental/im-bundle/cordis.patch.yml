@@ -1,0 +1,34 @@
+# Installed explicitly; no bot adapter starts before a user stores a bot.
+- insert:
+    - id: im-http
+      name: '@deepseek-ai/cordis-plugin-http'
+      isolate:
+        http: im
+      config:
+        timeout: 120000
+    - id: im-core
+      name: '@deepseek-ai/cordis-plugin-im-core'
+      isolate:
+        http: im
+    - id: im-markdown
+      name: '@deepseek-ai/cordis-plugin-im-markdown'
+    - id: im
+      name: '@deepseek-ai/dsh-im'
+      isolate:
+        http: im
+    - id: im-session-commands
+      name: '@deepseek-ai/dsh-im-session-commands'
+    - id: im-connector
+      name: '@deepseek-ai/dsh-im-connector'
+      isolate:
+        http: im
+    - id: im-connector-ui
+      name: '@deepseek-ai/dsh-client-ui-im-connector'
+    - id: im-connector-lark
+      name: '@deepseek-ai/dsh-im-connector-lark'
+      isolate:
+        http: im
+    - id: im-connector-qq
+      name: '@deepseek-ai/dsh-im-connector-qq'
+      isolate:
+        http: im

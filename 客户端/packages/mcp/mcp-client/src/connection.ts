@@ -17,11 +17,17 @@
 
 import { Client, type Transport } from '@modelcontextprotocol/client'
 import type { Context } from '@deepseek-ai/cordis'
-import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
+import { assertNever, deepEqualJson, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ServerContext } from './server-context.ts'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { createTransport } from './transport.ts'
 import { syncTools } from './tools.ts'
+import { McpToolLoader } from './tool-loading.ts'
+import type { McpStatusCell } from './status.ts'
+import { McpTemplateBinding } from './credentials.ts'
+import { McpOAuthCredentials } from './oauth-credentials.ts'
+import { McpAuthorizationRequired } from './diagnostic.ts'
+import { MissingTemplateValue } from './templates.ts'
 import type { ToolBridgeOptions, ToolDisposers } from './tools.ts'
 import type { Config } from './index.ts'
 
@@ -124,10 +130,15 @@ export interface ConnectionHandle extends ServerContext {
  * @param policy - Resolved reconnect policy from {@link resolveReconnectPolicy}.
  * @returns Handle with a `ready` promise for startup-await and a `dispose` for teardown.
  */
-export function startConnection(ctx: Context, config: Config, policy: ResolvedReconnectPolicy): ConnectionHandle {
+export function startConnection(ctx: Context, config: Config, policy: ResolvedReconnectPolicy, status?: McpStatusCell): ConnectionHandle {
   const label = `mcp-client(${config.serverName})`
+  const lifetime = new AbortController()
+  const binding = new McpTemplateBinding(ctx, config)
   const incompleteDisposalMessage = `${label}: transport closure could not be confirmed during disposal — server shutdown may be incomplete`
+  const loader = config.toolLoading === 'on-demand' ? new McpToolLoader(ctx, config.serverName) : undefined
   const opts: ToolBridgeOptions = {
+    ...(loader === undefined ? {} : { loader }),
+    legacyDeferral: config.toolLoading === undefined,
     registrationFailure: 'contain',
     serverName: config.serverName,
     toolCallTimeoutMs: config.toolCallTimeoutMs,
@@ -156,6 +167,9 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
   let connectedAt: number | undefined
   /** The real error from the first connection attempt, for startup-await diagnostics. */
   let firstAttemptError: unknown
+  let bindingValue: { config: Config; grantId?: string } | undefined
+  let checkingCredentials: Promise<void> | undefined
+  let credentialsDirty = false
 
   /** A generation may act only while it is the current one on a live plugin. */
   const isCurrent = (generation: Client): boolean => !disposed && client === generation
@@ -213,7 +227,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
   /** Wait for the transport-owned close signal without letting a broken transport wedge teardown forever. */
   function waitForClose(closed: Promise<void>): Promise<boolean> {
     return new Promise((resolve) => {
-      const timeout = setTimeout(() => { resolve(false) }, GENERATION_CLOSE_TIMEOUT_MS)
+      const timeout = setTimeout(() => { resolve(false) }, config.closeTimeoutMs ?? GENERATION_CLOSE_TIMEOUT_MS)
       timeout.unref()
       void closed.then(() => {
         clearTimeout(timeout)
@@ -289,6 +303,8 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     let transport: Transport | undefined
     const hasClosed = (): boolean => closeObserved
     client = generation
+    status?.opened()
+    status?.update({ state: 'connecting', attempt: failedAttempts })
     closeClient = closeGeneration
     generation.onclose = () => {
       closeObserved = true
@@ -305,7 +321,9 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       } catch (_error) {
         if (!attached) return hasClosed()
       }
-      return !attached || hasClosed() || await waitForClose(closed.promise)
+      const confirmed = !attached || hasClosed() || await waitForClose(closed.promise)
+      status?.recordClosure({ closeConfirmed: confirmed, ...(confirmed ? {} : { cleanupError: 'MCP transport cleanup incomplete; restart Host' }) })
+      return confirmed
     }
     async function refreshTools(): Promise<void> {
       if (!isCurrent(generation)) return
@@ -318,8 +336,17 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     }
     let instructions: string
     try {
-      transport = createTransport(config)
-      await generation.connect(transport)
+      const resolved = await binding.resolve(lifetime.signal)
+      const oauth = resolved.transport === 'streamable-http' && resolved.oauth !== undefined
+        ? new McpOAuthCredentials(ctx, resolved.oauth) : undefined
+      const grant = oauth !== undefined && resolved.transport === 'streamable-http'
+        ? await oauth.read(new URL(resolved.url).href, lifetime.signal) : undefined
+      bindingValue = { config: resolved, ...grant === undefined ? {} : { grantId: grant.id } }
+      if (grant !== undefined) binding.remember(grant.tokens.access_token)
+      const auth = oauth !== undefined && grant !== undefined
+        ? oauth.transport(grant, lifetime.signal, globalThis.fetch) : undefined
+      transport = createTransport(resolved, auth?.fetch, auth?.authProvider)
+      await generation.connect(transport, { signal: lifetime.signal, ...(config.startupTimeoutMs === undefined ? {} : { timeout: config.startupTimeoutMs }) })
       if (hasClosed()) {
         attemptSettled = true
         generationDown(generation)
@@ -339,10 +366,18 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       if (firstAttemptError === undefined) firstAttemptError = error
       // Disposal clears current ownership before it closes the generation, so
       // only a live supervisor reports an attempt failure.
-      if (isCurrent(generation)) ctx.logger.warn(`${label}: connection attempt failed: ${String(error)}`)
+      if (isCurrent(generation)) ctx.logger.warn(binding.diagnostic(error, 'connection attempt'))
       const quiesced = await closeGeneration()
       attemptSettled = true
-      settleFailedGeneration(generation, quiesced)
+      if (error instanceof McpAuthorizationRequired) {
+        client = undefined
+        closeClient = undefined
+        status?.update({ state: 'waiting-authorization', reason: error.reason, lastError: error.message })
+      } else if (error instanceof MissingTemplateValue) {
+        client = undefined
+        closeClient = undefined
+        status?.update({ state: 'waiting-credentials', lastError: binding.diagnostic(error, 'template resolution') })
+      } else settleFailedGeneration(generation, quiesced)
       return
     }
     attemptSettled = true
@@ -353,6 +388,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     if (!isCurrent(generation)) return
     serverInstructions = instructions
     connectedAt = Date.now()
+    status?.update({ state: 'connected', toolCount: disposers.size, connectedAt })
     if (failedAttempts > 0) ctx.logger.info(`${label}: reconnected and re-synced tools (attempt ${failedAttempts}/${policy.maxAttempts})`)
   }
 
@@ -362,6 +398,50 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
   // The ready promise settles when the first attempt finishes (regardless of
   // success). If the first attempt fails and reconnect is enabled, the
   // supervisor is already scheduling a retry — ready just reports the outcome.
+  function requestCredentialRefresh(): void {
+    credentialsDirty = true
+    if (disposed || checkingCredentials !== undefined) return
+    checkingCredentials = (async () => {
+      while (credentialsDirty && !disposed) {
+        credentialsDirty = false
+        await settling
+        if (disposed) return
+        let next: typeof bindingValue
+        try {
+          const resolved = await binding.resolve(lifetime.signal)
+          const oauth = resolved.transport === 'streamable-http' && resolved.oauth !== undefined ? new McpOAuthCredentials(ctx, resolved.oauth) : undefined
+          const grant = oauth === undefined || resolved.transport !== 'streamable-http' ? undefined : await oauth.read(new URL(resolved.url).href, lifetime.signal)
+          next = { config: resolved, ...grant === undefined ? {} : { grantId: grant.id } }
+        } catch (error) {
+          if (!(error instanceof MissingTemplateValue) && !(error instanceof McpAuthorizationRequired)) throw error
+        }
+        if (disposed || bindingValue !== undefined && deepEqualJson(next, bindingValue)) continue
+        if (reconnectTimer !== undefined) clearTimeout(reconnectTimer)
+        reconnectTimer = undefined
+        const close = closeClient
+        client = undefined
+        closeClient = undefined
+        if (close !== undefined && !await close()) throw new Error(incompleteDisposalMessage)
+        await syncChain
+        for (const dispose of disposers.values()) dispose()
+        disposers = new Map()
+        serverInstructions = ''
+        connectedAt = undefined
+        failedAttempts = 0
+        bindingValue = next
+        if (!disposed) await (settling = connectGeneration(false))
+      }
+    })().catch(error => { if (!disposed) ctx.logger.error(binding.diagnostic(error, 'credential reload')) }).finally(() => {
+      checkingCredentials = undefined
+      if (credentialsDirty && !disposed) requestCredentialRefresh()
+    })
+  }
+  if (binding.refs.size > 0) ctx.on('credentials/reference-updated', ref => { if (binding.refs.has(ref)) requestCredentialRefresh() })
+  if (config.transport === 'streamable-http' && config.oauth !== undefined) {
+    const key = config.oauth.credentialKey
+    ctx.on('credentials/record-updated', changed => { if (changed === key) requestCredentialRefresh() })
+  }
+
   const ready: Promise<ConnectionOutcome> = settling.then(() => {
     // After settling: if client is set the initial connect+sync succeeded.
     // If not, the supervisor either scheduled a retry (error logged) or gave
@@ -401,6 +481,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     },
     async dispose(): Promise<void> {
       disposed = true
+      lifetime.abort()
       serverInstructions = ''
       if (reconnectTimer !== undefined) {
         clearTimeout(reconnectTimer)
@@ -414,10 +495,13 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       }
       // Quiesce, don't just request it: the in-flight attempt enqueues its
       // sync before settling, so awaiting both leaves `disposers` final.
+      await checkingCredentials
       await settling
       await syncChain
       for (const dispose of disposers.values()) dispose()
       disposers = new Map()
+      if (status?.closure().closeConfirmed !== false) status?.recordClosure({ closeConfirmed: true })
+      status?.update({ state: 'closed', result: status.closure() })
     },
   }
 }

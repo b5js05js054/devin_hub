@@ -73,6 +73,9 @@
     },
     {
       "path": "../ui-deliverables/tsconfig.host.json"
-    }
+    },
+    { "path": "../ui-context-menu" },
+    { "path": "../ui-file-actions" },
+    { "path": "../ui-file-drag" }
   ]
 }

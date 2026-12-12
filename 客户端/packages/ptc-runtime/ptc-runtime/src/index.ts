@@ -92,6 +92,14 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     ptcRuntime: PtcRuntime
   }
+  interface Events {
+    /**
+     * A previously usable retained environment became unavailable and cannot be reused.
+     * @mode emit
+     * @param loss - Provider identity and the exact object owning the lost environment.
+     */
+    'ptc-runtime/state-lost'(loss: { runtime: PtcRuntime; owner: object }): void
+  }
 }
 
 /**
@@ -122,7 +130,16 @@ export abstract class PtcRuntime extends Service {
   abstract readonly isolation: string
 
   /** Source evaluation form, independent of whether the provider retains state for an owner. */
-  get programFormat(): 'function-body' | 'repl' { return 'function-body' }
+  get programFormat(): 'function-body' | 'repl' | 'scoped-repl' | 'script' { return 'function-body' }
+
+  /** Whether repeated calls with the same owner retain program memory. */
+  get retainsState(): boolean { return false }
+
+  /** @param owner - Exact owner of the invalidated environment. */
+  protected readonly reportStateLoss = (owner: object): void => {
+    try { this.ctx.emit('ptc-runtime/state-lost', { runtime: this, owner }) }
+    catch (error: unknown) { this.ctx.logger.warn(`PTC state-loss listener failed: ${error instanceof Error ? error.message : String(error)}`) }
+  }
 
   /**
    * Release an owner's retained environment and await its execution resources.

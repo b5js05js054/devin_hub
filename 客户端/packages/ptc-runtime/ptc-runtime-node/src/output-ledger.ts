@@ -1,66 +1,58 @@
-/** Combined byte accounting for retained program output. */
+/** Combined byte accounting for ordered captured text and terminal data. @module */
 import type { PtcJsonValue, PtcRunFailure, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 import { jsonStringBytesUpTo, jsonValueBytesUpTo, truncateJsonStringBytes } from './output-json.ts'
 
-/** One run's combined outer-output ledger; binding values never enter it. */
+/** One run's output ledger; captured text truncation never stops program execution. */
 export class OutputLedger {
-  private bytes = 2 // JSON serialization of the empty logs array: []
+  private bytes = 2
   private entries = 0
+  truncated = false
 
   constructor(private readonly maxBytes: number, private readonly overflowMessage?: string) {}
 
-  /** Admit one exact log entry, or report that the hard cap was crossed. */
+  /** @param text - Next emitted text. @param sink - Ordered retained prefix. @returns Whether the complete entry fitted. */
   admit(text: string, sink: string[]): boolean {
-    const separatorBytes = this.entries > 0 ? 1 : 0
-    const stringBytes = jsonStringBytesUpTo(text, this.maxBytes - this.bytes - separatorBytes)
-    if (stringBytes === undefined) return false
-    this.bytes += stringBytes + separatorBytes
+    if (this.truncated) return false
+    const separator = this.entries > 0 ? 1 : 0
+    const remaining = this.maxBytes - this.bytes - separator
+    const size = jsonStringBytesUpTo(text, remaining)
+    if (size === undefined) {
+      this.truncated = true
+      const prefix = truncateJsonStringBytes(text, remaining)
+      if (prefix.length > 0) sink.push(prefix)
+      return false
+    }
+    this.bytes += size + separator
     this.entries += 1
     sink.push(text)
     return true
   }
 
-  /** Finalize a successful absent-or-JSON completion against the combined cap. */
+  /** @param logs - Retained output. @param value - Requested completion; absent preserves only logs. @returns Bounded success or an oversized-completion failure. */
   success(logs: string[], value?: PtcJsonValue): PtcRunResult {
-    if (value !== undefined && jsonValueBytesUpTo(value, this.maxBytes - this.bytes) === undefined) return this.limit(logs)
-    return { logs, ...value !== undefined ? { value } : {} }
+    const size = value === undefined ? 0 : jsonValueBytesUpTo(value, this.maxBytes - 2)
+    if (size === undefined) return this.limit(logs)
+    return { ...this.retain(logs, size), ...value === undefined ? {} : { value } }
   }
 
-  /** Finalize a failure diagnostic, with output-limit taking precedence when combined bytes exceed the cap. */
+  /** @param logs - Retained output. @param error - Actual terminal failure. @returns Its original kind with bounded text. */
   failure(logs: string[], error: PtcRunFailure): PtcRunResult {
-    if (jsonStringBytesUpTo(error.message, this.maxBytes - this.bytes) === undefined) return this.limit(logs)
-    return { logs, error }
+    const message = truncateJsonStringBytes(error.message, this.maxBytes - 2)
+    this.truncated ||= message !== error.message
+    return { ...this.retain(logs, Buffer.byteLength(JSON.stringify(message))), error: { ...error, message } }
   }
 
-  /** Build the explicit output-limit failure while retaining a fitting prefix of the final log. */
+  /** @param logs - Retained output. @returns Explicit failure for an oversized requested completion. */
   limit(logs: string[]): PtcRunResult {
-    const fullMessage = this.overflowMessage ?? `outer output exceeded ${this.maxBytes} bytes`
-    // The fixed diagnostic is ASCII, so every character is one byte plus the quotes.
-    const messageBytes = fullMessage.length + 2
+    this.truncated = true
+    return this.failure(logs, { kind: 'output-limit', message: this.overflowMessage ?? `completion value exceeded ${this.maxBytes} bytes` })
+  }
+
+  private retain(logs: string[], terminalBytes: number): Pick<PtcRunResult, 'logs' | 'outputTruncated'> {
     const retained: string[] = []
-    let retainedBytes = 2
-    const logBudget = this.maxBytes - messageBytes
-    for (const text of logs) {
-      const separatorBytes = retained.length > 0 ? 1 : 0
-      const availableBytes = logBudget - retainedBytes - separatorBytes
-      const stringBytes = jsonStringBytesUpTo(text, availableBytes)
-      if (stringBytes !== undefined) {
-        retained.push(text)
-        retainedBytes += stringBytes + separatorBytes
-        continue
-      }
-      const prefix = truncateJsonStringBytes(text, availableBytes)
-      if (prefix.length > 0) {
-        const prefixBytes = jsonStringBytesUpTo(prefix, availableBytes)
-        /* v8 ignore next -- truncateJsonStringBytes guarantees its returned prefix fits the same budget. */
-        if (prefixBytes === undefined) throw new Error('output ledger produced an oversized log prefix')
-        retained.push(prefix)
-        retainedBytes += prefixBytes + separatorBytes
-      }
-      break
-    }
-    const availableMessageBytes = this.maxBytes - retainedBytes
-    const message = truncateJsonStringBytes(fullMessage, availableMessageBytes)
-    return { logs: retained, error: { kind: 'output-limit', message } }
+    const ledger = new OutputLedger(this.maxBytes - terminalBytes)
+    for (const text of logs) if (!ledger.admit(text, retained)) break
+    this.truncated ||= ledger.truncated
+    return { logs: retained, ...this.truncated ? { outputTruncated: true } : {} }
   }
 }

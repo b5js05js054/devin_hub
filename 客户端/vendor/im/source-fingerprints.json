@@ -1,0 +1,1533 @@
+{
+  "algorithm": "sha256",
+  "encoding": "Original UTF-8 file bytes; source bytes are hashed before copying.",
+  "sourceDirectory": "deepseek-harness-dsh-v0.2.3-alpha.4/deepseek-harness-dsh-v0.2.3-alpha.4",
+  "sourceSnapshot": "dsh-v0.2.3-alpha.4",
+  "satoriSourceCommit": "662c3daff128b4b610ebbc393bac388679e60010",
+  "sourceGitCaution": "The enclosing source checkout reports the client repository HEAD; it is not an independent alpha.4 commit fingerprint. The file hashes identify the supplied snapshot.",
+  "omitted": [
+    "vendor/im/adapter-telegram/tests/live/**",
+    "vendor/im/adapter-telegram/vitest.live.config.ts",
+    "**/lib/**",
+    "**/node_modules/**"
+  ],
+  "packages": [
+    {
+      "directory": "vendor/im/core",
+      "files": [
+        {
+          "path": "vendor/im/core/LICENSE",
+          "sha256": "e60d87e606797ace86cbb510df9f75a9b858b5cc9f9dcfebfe47b31961a7c559",
+          "bytes": 1071
+        },
+        {
+          "path": "vendor/im/core/package.json",
+          "sha256": "caf88ef444a6ec038fd440b667082631bcccc9cefc14156e8d888b3b9cffd5e7",
+          "bytes": 1693
+        },
+        {
+          "path": "vendor/im/core/src/bot.ts",
+          "sha256": "0e3f90e573688347ffa5a9c90e999dff315d968eb20955f746116c1997309a7a",
+          "bytes": 47071
+        },
+        {
+          "path": "vendor/im/core/src/contributions.ts",
+          "sha256": "a9ba434711f3fe52059dd5872709e93ff71b08191f01ed3b59612e5f3436f762",
+          "bytes": 2394
+        },
+        {
+          "path": "vendor/im/core/src/degradation.ts",
+          "sha256": "4b4c6b57b8dc7687013118b280569bb84d805b0175e3953892677964c9c0b663",
+          "bytes": 5135
+        },
+        {
+          "path": "vendor/im/core/src/directives.ts",
+          "sha256": "da37c11a215291c25c9aed6def563b506cb122b954080ef2323c1dd7e726bf19",
+          "bytes": 5875
+        },
+        {
+          "path": "vendor/im/core/src/errors.ts",
+          "sha256": "0e6ca0a9308c55214649aa1c1d80ab2cce80972cf710ca9778d2cffa1109daf7",
+          "bytes": 3651
+        },
+        {
+          "path": "vendor/im/core/src/fallback.ts",
+          "sha256": "092149689e7e67c299045e87e645278c1788486dc87ab1c5f4caae19422fc7ad",
+          "bytes": 22877
+        },
+        {
+          "path": "vendor/im/core/src/index.ts",
+          "sha256": "de2205564049b2400af4b2d90264ed8563a775863879d80a30e3c0b91714a2bf",
+          "bytes": 9926
+        },
+        {
+          "path": "vendor/im/core/src/internal.ts",
+          "sha256": "70da29f3059e8ea0097ee31fd846578fbbc47cb86dc8c81dec82967f43da0aa8",
+          "bytes": 3636
+        },
+        {
+          "path": "vendor/im/core/src/mode.ts",
+          "sha256": "fdd779b625de5c1f194fc78edfe2033792e964da397096f44d9c063c09f42aa6",
+          "bytes": 5541
+        },
+        {
+          "path": "vendor/im/core/src/protocol.ts",
+          "sha256": "8bd8f028c0993257c068d1113ab8058b40b0dacfbc9603aacc0cae04db4b465e",
+          "bytes": 5651
+        },
+        {
+          "path": "vendor/im/core/src/registry.ts",
+          "sha256": "af05077c5116a7eaf2152154c57edec2c1edad7fd51bd8e8241699560520df49",
+          "bytes": 27778
+        },
+        {
+          "path": "vendor/im/core/src/resource.ts",
+          "sha256": "0f552fa9f6fbbc3d7845135891a0830c55c715207d5879c28c61e55b4c394a0e",
+          "bytes": 20960
+        },
+        {
+          "path": "vendor/im/core/src/session.ts",
+          "sha256": "0bea6f2fd4ffb97330b00f17c3a654d2ef311388edf1c48dece2a677049eab91",
+          "bytes": 7303
+        },
+        {
+          "path": "vendor/im/core/src/stream.ts",
+          "sha256": "8f2f81656bb0c15cae09eb4454846bf77f508082194068bb998873f5080fa2f5",
+          "bytes": 41214
+        },
+        {
+          "path": "vendor/im/core/src/testing/conformance.ts",
+          "sha256": "4c46efcc104b5f60ce422fd829269e93860bf5b5a10ed68b58a813bebbb8c947",
+          "bytes": 14162
+        },
+        {
+          "path": "vendor/im/core/src/testing/corpus.ts",
+          "sha256": "473245e41df93ad4765e6bcba644f643ed413facd51f97cc17954d474c7d84c6",
+          "bytes": 24474
+        },
+        {
+          "path": "vendor/im/core/src/testing/fake.ts",
+          "sha256": "5a03307130b3a7f89a2f7c9b7d95993c8ea767405a279cae82284513bd98b2e5",
+          "bytes": 15740
+        },
+        {
+          "path": "vendor/im/core/src/testing/golden.ts",
+          "sha256": "cef35323fe65c0c06cb84ebb926ad034cb0d8e3d8be2d664339f9ffb59e80323",
+          "bytes": 3614
+        },
+        {
+          "path": "vendor/im/core/src/testing/mode.ts",
+          "sha256": "74b67c3181dc5796652e34fc40d1248330ba006212ee78b1d9c68c206703934b",
+          "bytes": 3799
+        },
+        {
+          "path": "vendor/im/core/src/testing/pipeline.ts",
+          "sha256": "9348322a6e68de746f3b52ba6dd820b1e9ecc22c2aff4eb26bb020b860dc38be",
+          "bytes": 3197
+        },
+        {
+          "path": "vendor/im/core/src/testing.ts",
+          "sha256": "78e393246439776e76eede3d586134ff536ba7c92b291f4e6b98d384fffb927f",
+          "bytes": 1864
+        },
+        {
+          "path": "vendor/im/core/src/transform.ts",
+          "sha256": "abe6c146b498774dc437a4d49f85fc9756b95ef586893880ea0821da1ee6b740",
+          "bytes": 3675
+        },
+        {
+          "path": "vendor/im/core/src/ws.ts",
+          "sha256": "3cece3874b324766138a0e9719d6bf2a91046bd414c91d1ab2fc11475defc67b",
+          "bytes": 5117
+        },
+        {
+          "path": "vendor/im/core/tests/bot.spec.ts",
+          "sha256": "e40be822d21816a71961871756db7c9721bd0fb477734da3addc63657ff473f9",
+          "bytes": 36123
+        },
+        {
+          "path": "vendor/im/core/tests/degradation.spec.ts",
+          "sha256": "d550328bbf3eae7edd197af0612ef64f7b2fcdd8ff4a68bc62f5646c5d3b0583",
+          "bytes": 3024
+        },
+        {
+          "path": "vendor/im/core/tests/fallback.spec.ts",
+          "sha256": "026076972dbd075742d4c3c582bc230b69589ce1ff923f7ed11ad1ee61ff5551",
+          "bytes": 16920
+        },
+        {
+          "path": "vendor/im/core/tests/registry.spec.ts",
+          "sha256": "4ab4dcde2bcfd431b21325d797f865265c3f007e55aab16f55329738d92af789",
+          "bytes": 26000
+        },
+        {
+          "path": "vendor/im/core/tests/resource.spec.ts",
+          "sha256": "e993f17b9866769b4ca1b00fd702d1682de16ec1555a3513779bc097788a9575",
+          "bytes": 31482
+        },
+        {
+          "path": "vendor/im/core/tests/session.spec.ts",
+          "sha256": "b683dfd5e72cb84b05da2cba8933e661984d1045c08b076309b2898aab0c88ec",
+          "bytes": 16424
+        },
+        {
+          "path": "vendor/im/core/tests/stream.spec.ts",
+          "sha256": "cac341966b2b245f249e9fcf1eb6878cf18462d6f495fba556782ac35898e512",
+          "bytes": 40540
+        },
+        {
+          "path": "vendor/im/core/tests/testing.spec.ts",
+          "sha256": "7238fcaade078efa5e6d1d360b4cb76441f7a0083b70e64ed125314c15a7fece",
+          "bytes": 24703
+        },
+        {
+          "path": "vendor/im/core/tests/types.spec.ts",
+          "sha256": "563bb5511f25387836c5f277dbc98755db4a5259fe4cdaec565fccb02647972b",
+          "bytes": 6240
+        },
+        {
+          "path": "vendor/im/core/tsconfig.json",
+          "sha256": "e7940a64307a9985d0c52cd63002805bf2b353d4d6b90055318366e06d020924",
+          "bytes": 591
+        },
+        {
+          "path": "vendor/im/core/tsdown.config.ts",
+          "sha256": "d9baac82b2d46256f10001ea54508b7d833bc450fabd6697683cad886ec27069",
+          "bytes": 638
+        }
+      ]
+    },
+    {
+      "directory": "vendor/im/element",
+      "files": [
+        {
+          "path": "vendor/im/element/LICENSE",
+          "sha256": "e60d87e606797ace86cbb510df9f75a9b858b5cc9f9dcfebfe47b31961a7c559",
+          "bytes": 1071
+        },
+        {
+          "path": "vendor/im/element/package.json",
+          "sha256": "9f0002909af4512ee1eeac38961017ed414666cbbc51fa51826458d4ab0f7030",
+          "bytes": 1299
+        },
+        {
+          "path": "vendor/im/element/src/elements.ts",
+          "sha256": "042993f87d5581ef2a86d62ae25f5c7ba0fcc62f017187c5224eddafc2ec144f",
+          "bytes": 6429
+        },
+        {
+          "path": "vendor/im/element/src/factory.ts",
+          "sha256": "082d1c9c661b20e85183225c73f3736b6d31b5b2514517f8b5d972957bcf8acc",
+          "bytes": 7137
+        },
+        {
+          "path": "vendor/im/element/src/index.ts",
+          "sha256": "1484dc8bab042fea7d0b098d850258556e6bd4e8ac3e861810ebd642106bafbd",
+          "bytes": 633
+        },
+        {
+          "path": "vendor/im/element/src/normalize.ts",
+          "sha256": "60f28fdc270932dfc0bc53c7c881e94f11109b8468529b45e2f3a4fbc36cdb72",
+          "bytes": 17786
+        },
+        {
+          "path": "vendor/im/element/src/text.ts",
+          "sha256": "9bda377fdc0d27b2759ec88d32fc21adfe3219ddd8a3ca3ed438b4d3c2f52712",
+          "bytes": 6468
+        },
+        {
+          "path": "vendor/im/element/src/variants.ts",
+          "sha256": "358078f0d76dc9065c68c898112a3ce3806e5529183a5d7184ee65b816013587",
+          "bytes": 4122
+        },
+        {
+          "path": "vendor/im/element/src/vocabulary.ts",
+          "sha256": "2e73cff66fc55be990407443f29c20786e582ab8c53fa3c591be2e5470385017",
+          "bytes": 11882
+        },
+        {
+          "path": "vendor/im/element/tests/factory.spec.ts",
+          "sha256": "01eac9d58c85fdc044c857fe6c8034360c20279f166ce14abf39d930f4cb3e64",
+          "bytes": 6289
+        },
+        {
+          "path": "vendor/im/element/tests/jsx.spec.tsx",
+          "sha256": "f5f9e2e88c6884ebb1462f93172a60b4b4a1118021dd6beac5f6a35692bc3675",
+          "bytes": 1264
+        },
+        {
+          "path": "vendor/im/element/tests/normalize.spec.ts",
+          "sha256": "44acf3b39f593f7c4426c9d6081916e5e217521cb8f09a00e8ae5b71d2841dde",
+          "bytes": 16560
+        },
+        {
+          "path": "vendor/im/element/tests/smoke.spec.ts",
+          "sha256": "9e54b6038574bbf7c754d420650729493710688a1155a2fc70e25ef5e86bb543",
+          "bytes": 623
+        },
+        {
+          "path": "vendor/im/element/tests/text.spec.ts",
+          "sha256": "1ed4ab1c1699e52ab773ee9f4367c332bf5a2748fda2f28dbd9e516b87551ddd",
+          "bytes": 5156
+        },
+        {
+          "path": "vendor/im/element/tests/variants.spec.ts",
+          "sha256": "8ed0863c621677e75c75fb0242d4f3e9a4fd957855eb5a43d98ec26341573834",
+          "bytes": 4457
+        },
+        {
+          "path": "vendor/im/element/tsconfig.json",
+          "sha256": "7fc3d8c4df643a6bdb65c1ba6146c50910fedf778c208b6b28bfcd61bd58d58e",
+          "bytes": 437
+        }
+      ]
+    },
+    {
+      "directory": "vendor/im/markdown",
+      "files": [
+        {
+          "path": "vendor/im/markdown/LICENSE",
+          "sha256": "e60d87e606797ace86cbb510df9f75a9b858b5cc9f9dcfebfe47b31961a7c559",
+          "bytes": 1071
+        },
+        {
+          "path": "vendor/im/markdown/package.json",
+          "sha256": "4651198b824818ec0a27cd3208b435c4ac4fad6d9029ab2b59038f18104056e6",
+          "bytes": 1634
+        },
+        {
+          "path": "vendor/im/markdown/src/convert.ts",
+          "sha256": "b91ad47dcc060ce948c85add39754901b91e3eb7f0361a072d869cbf0c1dc857",
+          "bytes": 20262
+        },
+        {
+          "path": "vendor/im/markdown/src/index.ts",
+          "sha256": "916cbcde3025b77ab3c3831eaa114f83a1ed7f84f352fc3aeda46bd01c7555c7",
+          "bytes": 3693
+        },
+        {
+          "path": "vendor/im/markdown/tests/convert.spec.ts",
+          "sha256": "deee27312750100cc39d84b6b85e88dc087c26d8b870b3ff5fc50ac9895f6ee7",
+          "bytes": 19555
+        },
+        {
+          "path": "vendor/im/markdown/tests/element.spec.ts",
+          "sha256": "69dc6a83b00c6aab90cb03b7830b09908c5ef22d79508fdb3e61f8b7775815d7",
+          "bytes": 5716
+        },
+        {
+          "path": "vendor/im/markdown/tsconfig.json",
+          "sha256": "6e23e0906f451e58c4e907cfc1d8a3a664611204874281069f8491fd77d38fb7",
+          "bytes": 294
+        }
+      ]
+    },
+    {
+      "directory": "vendor/im/adapter-lark",
+      "files": [
+        {
+          "path": "vendor/im/adapter-lark/LICENSE",
+          "sha256": "e60d87e606797ace86cbb510df9f75a9b858b5cc9f9dcfebfe47b31961a7c559",
+          "bytes": 1071
+        },
+        {
+          "path": "vendor/im/adapter-lark/package.json",
+          "sha256": "aa32028bbe7e77306338b02f2221d1423d70f449f6b55ddffecac356198d7ac5",
+          "bytes": 1801
+        },
+        {
+          "path": "vendor/im/adapter-lark/README.md",
+          "sha256": "5b958e1835ff64b706e102fd897a8edf4220dc5e7a383ea2bb636698233e04c8",
+          "bytes": 213
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/api/client.ts",
+          "sha256": "08aec0aa33eba7c7fdddb06113bee61fa4ef0325c21e3fee3c11271bf94a53bf",
+          "bytes": 24810
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/api/events.ts",
+          "sha256": "d7222c29287ab9dd365efda246c5fb27ddbc5eebc5be52a966afd335a2ab0d9a",
+          "bytes": 12728
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/api/index.ts",
+          "sha256": "2b69f271bdda7f15eafe8cb224a0e66ad8d6b0c885fbecf88b592273d6ea5759",
+          "bytes": 265
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/api/token.ts",
+          "sha256": "4bf6539857ad2843fa6fc0cae14dfb720b573a4afa92b1fcbf79dfb3057e6845",
+          "bytes": 7540
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/bot.ts",
+          "sha256": "51ed5e38ce549f8d1c500dcb126fa152b632a2a51947b8002dc8fba19666e319",
+          "bytes": 22634
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/config.ts",
+          "sha256": "769bb33335b95c87f0432598a892e8706258e7da54b5a509eccb775ec306f589",
+          "bytes": 6071
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/decode.ts",
+          "sha256": "9f8ee4c154e3d115e0a46280c222b451c88ea629978edd87ee7afeeab6fe7d65",
+          "bytes": 41503
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/errors.ts",
+          "sha256": "92d286f638bb0b8d4d389daf6261075e8cac02084b0cadb201b856c49c7420a8",
+          "bytes": 12986
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/index.ts",
+          "sha256": "dda7a2da942fc4e3b89bfde7cb07ab67bf6217d7de555fd9f25791c0a1ad0d41",
+          "bytes": 862
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/internal.ts",
+          "sha256": "24142635a15add6355fd350fd6d273fa1afb79871510bdf2254db6a30ee3c256",
+          "bytes": 6956
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/modes/card-markdown.ts",
+          "sha256": "49c9912d49c7a89ea16a419e17d653e2bec97cee3c6f861dd24881098140e869",
+          "bytes": 16622
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/modes/card.ts",
+          "sha256": "4f274738df59df90d0db7ba0a5f869bb5adab9f866e1e8f165231e362a8469e3",
+          "bytes": 55184
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/modes/post.ts",
+          "sha256": "a2b88fa168ef21f7dbb42c97096d0e2f6e61850fb6a80ac1287f7339038c5603",
+          "bytes": 28858
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/modes/shared.ts",
+          "sha256": "e0cc937129e9467be4843e15bd1e591962b1ccb376bd41ed74804ded8a847052",
+          "bytes": 6794
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/prepare.ts",
+          "sha256": "e37f984c9a9eb7d26a1af737d96ed4713052eef528b3bbc1a6f9b5f825dd4e82",
+          "bytes": 11446
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/send.ts",
+          "sha256": "c3e634839f464ceafb42b83292104d9b064ab13b2bc4449aba3a3f3375ccb971",
+          "bytes": 16387
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/types/auth.ts",
+          "sha256": "6612ec212a20788911bf88606ddd089ba4abc5962f4ff6bade85579499f5ce3c",
+          "bytes": 4014
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/types/contact.ts",
+          "sha256": "44b4b99f8b036429d6bf33366419974fad43ba5bb0dd117ea2654c10ff055c30",
+          "bytes": 58135
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/types/im.ts",
+          "sha256": "25feab85386cc5b393ffe2cdb36b3a36defa6759a437b2ea3644299166d6a645",
+          "bytes": 62796
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/types/index.ts",
+          "sha256": "dc7bfa1f6a34b7e8c0bf26156968187b71d0bd494705e1d031e9cf886702507b",
+          "bytes": 20940
+        },
+        {
+          "path": "vendor/im/adapter-lark/src/ws.ts",
+          "sha256": "c13f34a27c95ccf03b65f61314c651af5f4843369793bb5c91ba384865087034",
+          "bytes": 22128
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/bot.spec.ts",
+          "sha256": "8fa40c61b81e1b6fec8d02a26548cb22eb5a146c0010fbac7f83823e36fc1fc2",
+          "bytes": 26034
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/card.spec.ts",
+          "sha256": "5626a4176b92fcb0430fa4bd86595d167a1a3abbd4ee0dc9e866c719c658e68b",
+          "bytes": 29251
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/decode.spec.ts",
+          "sha256": "6fd9cceef64727040a58711d811ca3ee2aaf469849fe8332edd444d344e5209d",
+          "bytes": 23779
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/errors.spec.ts",
+          "sha256": "c6d32a1cd401108e2f6a617e96f36033118019f57fd589b815e0d929c448b951",
+          "bytes": 7945
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/audio.json",
+          "sha256": "a390278561a73cb6572eff554bd5982734b6473eef9beb4a2d7c6dfc8555a4c1",
+          "bytes": 577
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/empty-text.json",
+          "sha256": "fa60ffcb9dd56af842ca858e89c8604183ea469f5bc5e69af213dbe0c7f2459d",
+          "bytes": 541
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/file.json",
+          "sha256": "f589ed790bc3fc2f75d31a53285b5b4454d85ca3f30b15e464d055d89d57852e",
+          "bytes": 586
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/harness.ts",
+          "sha256": "3e01c30ae4f5fccf63940c5cf494492f663cbe7bd10664d587a70fa4387412f9",
+          "bytes": 4850
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/image.json",
+          "sha256": "1dad9e977ebc5720ea7ad863f47abf9c5ab1dc93fa3771e05f1f45dd994db2fa",
+          "bytes": 559
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/interactive-card-json.json",
+          "sha256": "fcf5227c2657b71bc06f499d43491a012be975257d336613137a531f4a316254",
+          "bytes": 918
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/interactive.json",
+          "sha256": "5f0fc24db3b2053aeb8742400fd64c7c45d346d361da756d0abbe3e7624f4b0c",
+          "bytes": 1151
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/media.json",
+          "sha256": "cc80a05d7e2f136a67b21c2353737e82359cddca3487e522e0171dc1a25261f6",
+          "bytes": 635
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/merge-forward.json",
+          "sha256": "0e028f7047ccae2c76050f1322c980f5c7154d372f1175c333b2ef21b748d5fd",
+          "bytes": 579
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/post-content-v2.json",
+          "sha256": "1a7fdb5b94a6343a46b93d46f14c63de722a7faed822fb4b30e56e843bb8200d",
+          "bytes": 680
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/post.json",
+          "sha256": "3590ef54449890e44476f2799834b358904a8757c6e33b9f2633ef948cbd6b3c",
+          "bytes": 1245
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/reaction.json",
+          "sha256": "358716bb572aa47731c501de950cd599e9cd347f1413943bd05efcde1bca5c04",
+          "bytes": 461
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/recalled.json",
+          "sha256": "6212496e1b6863d579793f902e5c17077f5e2280f33a08d3e39552e371119c07",
+          "bytes": 321
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/sticker.json",
+          "sha256": "1be3e7a5e8c556fe52ae27461cbaadfa932baab41c1f063e2a6e82deb193377f",
+          "bytes": 567
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/text-mentions.json",
+          "sha256": "cc6377c82416a45dbc7126ca01436ade038bd69a8952736dee14380451a9dc5c",
+          "bytes": 940
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/text-thread.json",
+          "sha256": "5c0f5deb6d53062236306eeaad921610e7c85dba4997c3f2d0d7bc3d64bd9efe",
+          "bytes": 649
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/fixtures/unknown-location.json",
+          "sha256": "9b99359d4dd97856ace5178a03dd6c4acac6d68e49a588915e778e0d2d47f8bb",
+          "bytes": 612
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/at-all.json",
+          "sha256": "6e8b93bbb1493a37b6390f91b58d1a22ea5e3df337040fb99d140b37588e939d",
+          "bytes": 585
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/at-here.json",
+          "sha256": "ea078c7257fb3178def260affcd340d3fffd360f5891cf1d63814e92b2ddda94",
+          "bytes": 714
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/at-role.json",
+          "sha256": "9aba687f289facd90248a442078c255bc2fd84f8ae9a462dd5b54000f04207a6",
+          "bytes": 698
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/at-user.json",
+          "sha256": "daa92b93995ab661695152f447981b5616725edee16fb004e7d381708b55eaad",
+          "bytes": 587
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/blockquote.json",
+          "sha256": "d7a4c705960870bc72cd41f4813924582b5a65bb646d8c889332efe9631d51b4",
+          "bytes": 604
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/button-inline.json",
+          "sha256": "8b976f83524bac31793c08917503120488ff54792b49a0b6b509dc97c1890b42",
+          "bytes": 720
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/button-theme.json",
+          "sha256": "0ed4bf3bf500d8f4cbd51a59602ed54a0054df6daaccb772224782b1286e36b3",
+          "bytes": 938
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/buttons.json",
+          "sha256": "b777134177e8ecec54f7b739e93efec0574c44c785d8618846f746e9045b4bae",
+          "bytes": 1836
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/channel.json",
+          "sha256": "a844ac24d76d64abeee800b63fd1560ae880dace61afcfbe9cb4f7fc37880495",
+          "bytes": 694
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/code-block-plain.json",
+          "sha256": "148e46d0208a008152b5049f68690997e991c66b2573f1ec528b229f90f17ce9",
+          "bytes": 587
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/code-block.json",
+          "sha256": "dc002b661b98ba5785c2e1685defa5ea39a86806c48657aca2dd76d6e7fc12cc",
+          "bytes": 598
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/details.json",
+          "sha256": "25b838a6e6c36d51ba02616b885a0a69f6f73e9c5a1596953a8fd01b683c7e50",
+          "bytes": 1392
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/divider.json",
+          "sha256": "f1268fc4baeef4bf88b6e0bd62f7aa0ae7f799f5ea756b1ed34d14e052c292a2",
+          "bytes": 853
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/emoji.json",
+          "sha256": "75344bfabfe51fc4c9b36baaad7e8e25836ea214dfbe83814b7442de10d2f363",
+          "bytes": 674
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/everything.json",
+          "sha256": "c3fd84c33a8c6a51580c42e8ee51522bf0d83ac5f7cda533fadfad2e4e4a3247",
+          "bytes": 10727
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/fallback.json",
+          "sha256": "f4378690ebdc36d47e140a24d625485c3bcd14e0a31fd8171a1159f47ab35d28",
+          "bytes": 603
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/form.json",
+          "sha256": "945c9e09a401848ab915ef09e264f6d71370f5abe321a43978c981bf3c73ddb7",
+          "bytes": 3965
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/forward.json",
+          "sha256": "09e0fa066f5a61da3e00ca9886aee09a9a0b47003586e145b233346c6c1ca34d",
+          "bytes": 697
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/headings.json",
+          "sha256": "966222c13eca4a9aa2e2e64f20a164e6b932788c99503779801eb6b1b44ed16a",
+          "bytes": 665
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/image-inline.json",
+          "sha256": "231a788407715d326349f0b8d6720159973f8d2968ce5c57045e1c27f48b6cb7",
+          "bytes": 621
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/image.json",
+          "sha256": "b141d51924b0e1bf37ccb5177503ce824ba57f9fd8efbe2e666d2f954b7b8581",
+          "bytes": 689
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/inline-marks.json",
+          "sha256": "f04c6c9dc7c2e554e1eaac3bde09df6adeb75cdf1f8fae1772744141cbd06387",
+          "bytes": 706
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/line-break.json",
+          "sha256": "f07ab95f65179070c56c0e83553e926cbfd4865905caa42794abc7e63f3d8661",
+          "bytes": 573
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/link.json",
+          "sha256": "7f252974efb0d293b5b742de114e8780ce4d99d660c645132491c395ac3ac30c",
+          "bytes": 609
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/list-checked.json",
+          "sha256": "14c527007abdddb6a413bb5c20c3dc464eaac59ce9cf879a2f393b9f940cbc2a",
+          "bytes": 580
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/list-nested.json",
+          "sha256": "f2d96e7db6a67d5ae5d7372c705b3a9f31d493935854a1aac2de9b0cf4d302e1",
+          "bytes": 599
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/list-ordered.json",
+          "sha256": "bbea20434454de6cef533f74aa4070fc37df9e24c4eeee45435116944e5f4e71",
+          "bytes": 577
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/list-unordered.json",
+          "sha256": "d406cb80a626f837bc63b7f78731a27217aecbc68b5df11177768d98ce4b6428",
+          "bytes": 589
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/long-cjk.json",
+          "sha256": "8d6075503f31f2e7c3303cb3b9f25407e3062bf401f940fb5a0dd49cb74646a5",
+          "bytes": 825
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/markdown-input.json",
+          "sha256": "da273ca960f9d3bfba71f5ae574439c6ffd1986c84d0fb45149962c8bea78dd6",
+          "bytes": 614
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/media.json",
+          "sha256": "f0d78e08d47e1291abc2a9312b61133fed572f8246ca7dd480ea393eddc0d03a",
+          "bytes": 518
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/quote.json",
+          "sha256": "63303ff114eb0e50684aa882f872e20d929f9507ac8fe5adf7b5cf71d545aeef",
+          "bytes": 582
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/raw.json",
+          "sha256": "e7503368100f20c8d932a4fc5ece41a33cd1ee750e858ee012aa16e18bcecc4a",
+          "bytes": 661
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/small.json",
+          "sha256": "e5b162e208533c07f75a4c037159986f80fbd261714cfcf4aa06c4d07ad48de7",
+          "bytes": 602
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/span-color.json",
+          "sha256": "0f7882a4cac8f20d026d6264b956734cce8800462fd38f28052b78acac061ba0",
+          "bytes": 587
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/spoiler.json",
+          "sha256": "d6d3c14e5056c26df14386efc58611d569b2d7eefa94186dbcb5fdb99194ed9e",
+          "bytes": 684
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/table-cells.json",
+          "sha256": "9d11438b6d8e70e9e42c538d885377dd3b5d327d75a0eac708de15a22281232d",
+          "bytes": 628
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/table.json",
+          "sha256": "d88d125cdd53922cbe6ca3e00d84cf550f744ce4bf4bc46dda4e0281d51a22cc",
+          "bytes": 629
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/text.json",
+          "sha256": "700d1f58a7b412590b9b6bdc6ca7f38930accb717b449b817e2be356efe540e1",
+          "bytes": 609
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/title-and-quote.json",
+          "sha256": "d2a0bf98facdb17182919fe81a02206e3cdb17b95a54a857ba9d54c92256520f",
+          "bytes": 823
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/card/title.json",
+          "sha256": "0dbd30871532c3176ffc82efa6c8b51c68751b3ff4488f92085fd88d5b9dfdfc",
+          "bytes": 819
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/at-all.json",
+          "sha256": "f726b52f792eb624b646f4a0ae8d4bfbb94e49f7b49d0e1b22f0eb85219a110a",
+          "bytes": 265
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/at-here.json",
+          "sha256": "14a2409359ccd43c0eee8fec6004211978d596b01769964686ece039e6bd3df4",
+          "bytes": 256
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/at-role.json",
+          "sha256": "e3b7147b87a4f99b11b074ed4147048c17ecfca1a388c712f7a3edcfddff4460",
+          "bytes": 240
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/at-user.json",
+          "sha256": "3bb5745ed99f2e5774ac38608607e80845860876ac4c0a66533ac1b948bc0813",
+          "bytes": 272
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/blockquote.json",
+          "sha256": "3d4417a444caddc8fd896988ab274b6803165c425d33822c0074002ade2908e3",
+          "bytes": 277
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/button-inline.json",
+          "sha256": "22b1d8945e1a6c3b511134b7b7b275aee19bc978dfd823c17641036b99b8a774",
+          "bytes": 248
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/button-theme.json",
+          "sha256": "1f7e0c35065312198b05180281b2aee1129b33494b811f402714d29613163c45",
+          "bytes": 242
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/buttons.json",
+          "sha256": "b97fa691df886bda67d5ccd5148908b3936788d6d5fdc5c0fc418bf5479cd343",
+          "bytes": 281
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/channel.json",
+          "sha256": "9cf861dc99e877386d767ea210a16465d132a6c8db21cfcb0d452f51c7f8af41",
+          "bytes": 253
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/code-block-plain.json",
+          "sha256": "2a62c495f11f186565ee2d8e9c08518734a888948d6c6335adf1461640d9c103",
+          "bytes": 258
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/code-block.json",
+          "sha256": "b35e8cf8905170cd503846ea651458911f735477617afa338b2a9c1784bf85d7",
+          "bytes": 269
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/details.json",
+          "sha256": "45eadfdd70ad76ae5e2fa80807f6ff13a35bc39d22afaa45f8f1e066e016fcae",
+          "bytes": 364
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/divider.json",
+          "sha256": "a665f9d588ed87160f3b70441d1293c1aa67e178ab6f0633bbf2f7730956ad7e",
+          "bytes": 431
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/emoji.json",
+          "sha256": "c9483ed3479512185acf6be5226c1906f84ecec571fd386c72572d0259c643a5",
+          "bytes": 237
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/everything.json",
+          "sha256": "86d1829815c40e8001601637f33ed142fcf9ba0f08fc6ed6fbd10b6ae6637c1c",
+          "bytes": 4540
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/fallback.json",
+          "sha256": "7ee2008c237090211307ca163401e1b62bff446e62a8b04bf467dc5cb381bb7b",
+          "bytes": 375
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/form.json",
+          "sha256": "afd87d5de8802b577064213d089a2422d3747141a2b1dbb425348ffbc707ae20",
+          "bytes": 722
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/forward.json",
+          "sha256": "5b023108c9ab7a6b8b222a17a483509a2abdddb6a159131fe0293b5f4da5d53b",
+          "bytes": 367
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/headings.json",
+          "sha256": "d3f85a2deb9e936e36c7370d45ad06a4d19196ea4cafd43e83b20c4c2218c491",
+          "bytes": 841
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/image-inline.json",
+          "sha256": "01c935e9a15d5e28b36613f0afaf39afaa6b8713bb91749da2af2740928a36bf",
+          "bytes": 491
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/image.json",
+          "sha256": "037ca19c01c0c12545f9e7dbe0c5079dab8e2aecc9b45d7ba97863bb8cc57a39",
+          "bytes": 258
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/inline-marks.json",
+          "sha256": "01efbcb329ba380f05abea7f2c7fb40d7726093f479eb4f88197841af267ff6c",
+          "bytes": 284
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/line-break.json",
+          "sha256": "8bd069fd99fc7b6b1c5c32e293fdc013f3fcfc2f6df61b6092c6378b8d703343",
+          "bytes": 244
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/link.json",
+          "sha256": "5e25c775dcbfd21cc45e686a7a90ee5f942336d08e9188058bdbc3cde1394e51",
+          "bytes": 280
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/list-checked.json",
+          "sha256": "8ee316439f6faa5f05893a435b8d62511a69463c07818d371790e67bc12856d8",
+          "bytes": 251
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/list-nested.json",
+          "sha256": "2a6ab2ff48d0b52e0385cdde9061b0e0f441394e86aed783331f4fd90a77adbc",
+          "bytes": 266
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/list-ordered.json",
+          "sha256": "e383e00dfdba57781db6c5c5bc2bd02dc53342b084d0d810c83784b4cce05939",
+          "bytes": 248
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/list-unordered.json",
+          "sha256": "5b118bacd91713b411bb17f02c0a871daadeff20662b649525a30f8c81208c9c",
+          "bytes": 260
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/long-cjk.json",
+          "sha256": "c5f9bf06253d639a0581367c29831d25bd14edb06d4f65b56fd69bf54aca5ea5",
+          "bytes": 496
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/markdown-input.json",
+          "sha256": "ab5b52e3409ebfe979c8e3c21c3af3aa97324c93d64328f86bc058a6867eb07a",
+          "bytes": 487
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/media.json",
+          "sha256": "a5e9398730a051bdbcf3304d71e225ad2b4c8f3b50237c111110767e7e07a0c4",
+          "bytes": 334
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/quote.json",
+          "sha256": "2d94ecbe97359f11cd8f6d6701c040260adf7fa0d8b1da5c01a5b58133d2ecf0",
+          "bytes": 253
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/raw.json",
+          "sha256": "15f8f43772f3ff5d36318956fe51564f911e25c394bb0be3d3b28ac4985b970b",
+          "bytes": 236
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/small.json",
+          "sha256": "43e03aca0a003478467ee10d843bc9400e35badc35c9d9fe44c3b778c180a090",
+          "bytes": 238
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/span-color.json",
+          "sha256": "a2b9327237ddd49db2617c2c74d8cb4e1138e32d743c7def092641021c023c2e",
+          "bytes": 233
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/spoiler.json",
+          "sha256": "20338af1dfde8e9a6ace3754e97b3d6918771df8779434cf8a09efc2774c8f99",
+          "bytes": 243
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/table-cells.json",
+          "sha256": "2ad2ecd336ac3d9faf634c2024474ce0f91484ab6ce1ade84510266c2aaa222e",
+          "bytes": 296
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/table.json",
+          "sha256": "42871c4006c137e3826d6e06e51b54c96e7f89c13fe8da4179718df1ff618687",
+          "bytes": 297
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/text.json",
+          "sha256": "6c3124edfd7ef8e737bba4b9ef4c1a5cfb50f071dc99beed733a61ddb8fc27ca",
+          "bytes": 280
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/title-and-quote.json",
+          "sha256": "ed4d4718bb479dc03f12fb2b01cad4d14a8d39c1294328bb3cb98eaa2ec05116",
+          "bytes": 403
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/goldens/post/title.json",
+          "sha256": "cd904a5e5ebf038f5a64f1200d81a407e45a4dfc212055e9c03b38d2f27c0b58",
+          "bytes": 399
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/post.spec.ts",
+          "sha256": "25113dc624a6736c6ef7f5770b8a41a72025a230b03cf199d6d4695647099c32",
+          "bytes": 22499
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/prepare.spec.ts",
+          "sha256": "645671075ed9dd5d33786d0b0bdfc4885b1b3081e92dba60eb951a754aef884e",
+          "bytes": 15280
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/send.spec.ts",
+          "sha256": "cfc3905cbaf4345d72177725fae3580982b112acbadedef490319c9f2227ae6a",
+          "bytes": 22541
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/stream.spec.ts",
+          "sha256": "0e613567c313fa440647b44e777c0bd393b25840b790818d9442eadaba468fc7",
+          "bytes": 10577
+        },
+        {
+          "path": "vendor/im/adapter-lark/tests/ws.spec.ts",
+          "sha256": "7d15f20e83099f34a3d34a85a4c18b7610ed1569e2232f7d2634297a497b867b",
+          "bytes": 30108
+        },
+        {
+          "path": "vendor/im/adapter-lark/tsconfig.json",
+          "sha256": "d5221e4b3bf14225f6564b2c29f29730bd3ef49f3e2f38b682a5f91679192b31",
+          "bytes": 466
+        }
+      ]
+    },
+    {
+      "directory": "vendor/im/adapter-qq",
+      "files": [
+        {
+          "path": "vendor/im/adapter-qq/LICENSE",
+          "sha256": "e60d87e606797ace86cbb510df9f75a9b858b5cc9f9dcfebfe47b31961a7c559",
+          "bytes": 1071
+        },
+        {
+          "path": "vendor/im/adapter-qq/package.json",
+          "sha256": "dda82b7e028200c175ce5181728109dfddcd2a35d6255ad1a6bad63e7dd5b966",
+          "bytes": 1451
+        },
+        {
+          "path": "vendor/im/adapter-qq/README.md",
+          "sha256": "d8cd9c0f1f2d4bcf4659098362dc5c16ae20c4f125250d380a2b58370eedc55e",
+          "bytes": 945
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/api.ts",
+          "sha256": "92e45f5fe845da7b0beee5afbf115067e0ef5b1a1d4fe3035923931846ec3076",
+          "bytes": 17980
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/bot.ts",
+          "sha256": "2d7912990b4a09e2ea0b62b6414d2da8cb9e05d984aa5c7d7aaaafbe5882f75b",
+          "bytes": 14654
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/config.ts",
+          "sha256": "11a5010313007fcbc96a09e121d6f2a9f3f21a438a0c08e300b3ea09df024490",
+          "bytes": 5748
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/decode.ts",
+          "sha256": "17b2929167e62cd6c7449a36ee3d4f8386c02acdaafc1f67eaae52d872868324",
+          "bytes": 31423
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/errors.ts",
+          "sha256": "3b73e86b1d21249da5cd1434683001c08234c87645638bae0f527e604ddb23f1",
+          "bytes": 11902
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/forward.ts",
+          "sha256": "233033e0fe31d514c7a10fa0b9b59ef7d64e38b28f4d20bcc42d5593f74f21c5",
+          "bytes": 16585
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/index.ts",
+          "sha256": "efcd48ac9feab30709f4bd17890b5fa12b478310ab18b1f9c5ddc75d2ecf6b2b",
+          "bytes": 586
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/keyboard.ts",
+          "sha256": "1e8dfd73169d9c0a66b37a24ae2b8524ccc3bd5970b03d08d67ba2bacb21f0a1",
+          "bytes": 5801
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/modes/index.ts",
+          "sha256": "479f6cbce42f291516053ef02cee59021814ee784a42da9be0fb0bc60128e4a4",
+          "bytes": 1111
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/modes/markdown.ts",
+          "sha256": "04964ac38f401240335bda2846f57d0bb40cbfa57b7190c41fb108113efeff85",
+          "bytes": 7964
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/modes/shared.ts",
+          "sha256": "405fd4897d29849cd587e4f4b3b591e9cb5f6459d65bde452206aee94c68286f",
+          "bytes": 24063
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/modes/text.ts",
+          "sha256": "19ea1ef72587eba140330b7960a4ab646d6fd2bf202beaf16d818eeda265c765",
+          "bytes": 1988
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/passive.ts",
+          "sha256": "0215d265896a95d3c97b5e93d79aeff551c3a93d0ae025b3f366f1ad611cd3ac",
+          "bytes": 13554
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/prepare.ts",
+          "sha256": "c28d5a989f6408143136d091bc97c9549b24ca8ec1771ea4ffc3d12144ec65d9",
+          "bytes": 7961
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/send.ts",
+          "sha256": "a10b37d6c9eb8826c76eae18692c5a2db00ce479d402d4c7384cbd35d1e64a56",
+          "bytes": 13873
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/stream.ts",
+          "sha256": "da22a190bfbd9149bb136b6bba3d3a1564e90e511060a3008e5d41c1adda725d",
+          "bytes": 22500
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/token.ts",
+          "sha256": "56b03e03f317a88c42a19f06e80625cbe9f062bf5128a511de6c120aeec73c10",
+          "bytes": 6696
+        },
+        {
+          "path": "vendor/im/adapter-qq/src/ws.ts",
+          "sha256": "c2d6b0ac2db45b88715dbbcf4ed6632832056b1a1b30658a8d6c810885280e36",
+          "bytes": 15376
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/api.spec.ts",
+          "sha256": "b46b02e5f024e2a415a9848a6d632d0f55fd56a9745eed882389c98481264ccd",
+          "bytes": 11422
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/bot.spec.ts",
+          "sha256": "8edcb4717e1af995ba0fafd9ff606b783fd12a0275440410386fe0021bf8d133",
+          "bytes": 6243
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/config.spec.ts",
+          "sha256": "274e571d1b12d1c3aafa8315071c3a962a533a62bc1ead501fe95812412e3e4e",
+          "bytes": 2649
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/decode.spec.ts",
+          "sha256": "eb5042e0a1cb912ac45af6e46ff3632f54af23e1ad32443f37d4f53998113562",
+          "bytes": 24867
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/errors.spec.ts",
+          "sha256": "8fe96f61e20946e9ece67e4d41b3641f456fa5f72b7f0ab97ecab8f126b6cf33",
+          "bytes": 6748
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/fixtures/c2c-ark.json",
+          "sha256": "55e85bf8142bd7eb04a5a7c0233840ad4212cd1e6569fa2a46375b5fa92a4cb0",
+          "bytes": 1266
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/fixtures/c2c-message.json",
+          "sha256": "91c27f35206d3f2349222173526cfa2662513516af8f39e1c8673fe1644ee730",
+          "bytes": 679
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/fixtures/c2c-quote.json",
+          "sha256": "f9271acfd3ef4ccff35484d48b8bc6e26fbcd4dae8a2e2adf77f37e7cd2e9969",
+          "bytes": 935
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/fixtures/empty-message.json",
+          "sha256": "56a0942840f3a804c1d82496c0e6b7b16052d9c30e965b7c2728d332271e12c1",
+          "bytes": 771
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/fixtures/group-add-robot.json",
+          "sha256": "41ede00c8995e0a4ad18a07b993e68e06fe2400913c31d7c60acf11ce8d90350",
+          "bytes": 271
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/fixtures/group-at-message-media.json",
+          "sha256": "5614611df91bb5c69b65c8c37b778e350175aa5b74093b01b56ef94c5d9df64b",
+          "bytes": 1667
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/fixtures/group-at-message-quote.json",
+          "sha256": "83decd72b85a084f1fa4c26548cd665025ccae0f7d2ccb4de62b6dad07e1945f",
+          "bytes": 1104
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/fixtures/group-at-message.json",
+          "sha256": "217df1d7d109ef48d7d0450697e15e36f893a587141dc27fd7309a6848b1ed6a",
+          "bytes": 788
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/fixtures/interaction-button-c2c.json",
+          "sha256": "af7592ed05821d0e53a75488656581c91f8a285fa302de9dbfed1c3495ba8402",
+          "bytes": 537
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/fixtures/interaction-button-group.json",
+          "sha256": "dca45f34d40c67a4392715f2056f3776959c64985b7d59396f8b3c2c953627c7",
+          "bytes": 583
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/fixtures/interaction-feedback.json",
+          "sha256": "0b07b6cd419ec7a2e9c33b302d55fff93fd2135141976f6fecb720b152de5220",
+          "bytes": 586
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/forward.spec.ts",
+          "sha256": "dab079bdcff2953b60524ebf39ce6e36f83b280a52923b9d14a01b445ce40f07",
+          "bytes": 14727
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/goldens/markdown-keyboard.json",
+          "sha256": "cfa5b3bb349f4b2171e8ab4f7aadf92a59360c53d132e10a06bf644e12766478",
+          "bytes": 17978
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/goldens/markdown.json",
+          "sha256": "9a3e2b1462f29947a035320354f66727d68cfd1189f8d25287f0a3c57f0831dd",
+          "bytes": 10255
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/goldens/text.json",
+          "sha256": "d23f5c943c48fa4270931e3f453de05eda3ee126d831718eb6d8a73b50b8b301",
+          "bytes": 8561
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/keyboard.spec.ts",
+          "sha256": "257fcebe07a62d686348be19b99819f5c8fd66b249bbc36fa001349e1cdb4a64",
+          "bytes": 5761
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/markdown.spec.ts",
+          "sha256": "4f331d3f98235599f091c0ecaca58ea58a1efc04b939cceadcd2913a73f98770",
+          "bytes": 7900
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/mount.ts",
+          "sha256": "3dfd8ff7fee1db57e1fd0499c36334bdc2768c59df0e67ec28e9a13f0ab32526",
+          "bytes": 1516
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/passive.spec.ts",
+          "sha256": "a149ce0619ff4c118d10ca3c09c2e7f08c0f59c1bd1dd0ccd759e2ecf2dbc619",
+          "bytes": 11732
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/prepare.spec.ts",
+          "sha256": "38a90286859203fdfa8017918247b2ebe5f93d292bcb016b1b69024b1d2fd8e1",
+          "bytes": 8784
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/send.spec.ts",
+          "sha256": "d8428390e43cb989f879686fba8fc717706de3b556aa307cbd0c53b017cf5856",
+          "bytes": 18884
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/stream.spec.ts",
+          "sha256": "aa3856c948f7e35b7decb1ad80ad5dafe191fd77a357ffeb67ab73ea5050f4e0",
+          "bytes": 25182
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/text.spec.ts",
+          "sha256": "417a401b346b32270ecb2e8f3389d88cbc12dd336a3c3cda82d835704608a85d",
+          "bytes": 3348
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/token.spec.ts",
+          "sha256": "9247bc5adce65dd4e1a4ce1e9b70040f0f406a623681154d83bd5dffb9d45de1",
+          "bytes": 8534
+        },
+        {
+          "path": "vendor/im/adapter-qq/tests/ws.spec.ts",
+          "sha256": "7976d1563b3c68db68709bc327d91747b6b01d10014c81203c1f2c837881a900",
+          "bytes": 18018
+        },
+        {
+          "path": "vendor/im/adapter-qq/tsconfig.json",
+          "sha256": "74d180b06e6053674a5eb9838b5fb270493165589b25d78b94efab860d984979",
+          "bytes": 381
+        }
+      ]
+    },
+    {
+      "directory": "vendor/im/adapter-telegram",
+      "files": [
+        {
+          "path": "vendor/im/adapter-telegram/LICENSE",
+          "sha256": "e60d87e606797ace86cbb510df9f75a9b858b5cc9f9dcfebfe47b31961a7c559",
+          "bytes": 1071
+        },
+        {
+          "path": "vendor/im/adapter-telegram/package.json",
+          "sha256": "13aa773048843c526c8dc8530cafcb6aeac2b9594f0ec89738e0b73cd3bc5e31",
+          "bytes": 1533
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/bot.ts",
+          "sha256": "a004a50b01d059587e14e8e284e4c028d0020d567cf1a0c7af48cb825b29c39e",
+          "bytes": 23907
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/callback.ts",
+          "sha256": "e0c9072b44be462397fbdce66bd97b3b2b76c99bb20b8867e2e51b5d3c1a9204",
+          "bytes": 2480
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/config.ts",
+          "sha256": "bc2cec083a35094c3d33391557120446d94df80020983045c186f4d30083533e",
+          "bytes": 6067
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/decode.ts",
+          "sha256": "35f6f369c25f9b10b16c4f7121e70757c59e8344265739a469d8d06e7eb9a786",
+          "bytes": 12944
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/errors.ts",
+          "sha256": "a14b3536257d3feb9856d0ef0601ac2cc8c0bd11740f8bfcedbf3431fbb7ed48",
+          "bytes": 6308
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/index.ts",
+          "sha256": "3db75d948c6ca2526f478b38b730ad4a0668b582ba1519f664e9e0e1c919c338",
+          "bytes": 702
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/modes/rich.ts",
+          "sha256": "2adf7e8e6a23f022a4184526bb41309db6cb1f1cf3ee277d4fece0414c6c8643",
+          "bytes": 21592
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/modes/shared.ts",
+          "sha256": "939058c13fdcda16460ae9b26192c5cc0e02186cc828c6925c0366a18f3f39ec",
+          "bytes": 7710
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/modes/text.ts",
+          "sha256": "7c5edf7c3f53c6b9596f0c339e1849ceac92f01f8f3ef7d7811f86adeb209226",
+          "bytes": 20990
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/prepare.ts",
+          "sha256": "a73a9983fec18857a1f7ff2c2ac73f01c6641c50a22dd4a04c92709242358999",
+          "bytes": 2860
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/runtime.ts",
+          "sha256": "65cc94fbecb83065dfe6256303b7d7f6d6281687d0914ce949152074b2e6581d",
+          "bytes": 4587
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/send.ts",
+          "sha256": "aa9cae2d67b1bcd3a8211dbf92e11ecfe7b6e219266b0038f65d6cb9e253171d",
+          "bytes": 11712
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/storage.ts",
+          "sha256": "a3a73667d00218b539b9194b246ac746bbed65805bb3ed99b3beffcf686e34b5",
+          "bytes": 16683
+        },
+        {
+          "path": "vendor/im/adapter-telegram/src/stream.ts",
+          "sha256": "9dbac1b7cfdf885051d56ca5e38dfa98e982d5fc441516192e3b529afc057070",
+          "bytes": 11332
+        },
+        {
+          "path": "vendor/im/adapter-telegram/tests/bot.spec.ts",
+          "sha256": "2e8e901eb6013a44a3a62db83d05e8cb051db88d4b71af2b5b06cc2be27450a7",
+          "bytes": 11682
+        },
+        {
+          "path": "vendor/im/adapter-telegram/tests/callback.spec.ts",
+          "sha256": "b33080df1183648c28eb95b3396045097ce8b83c4eae1de82b048fd189ca1180",
+          "bytes": 4518
+        },
+        {
+          "path": "vendor/im/adapter-telegram/tests/decode.spec.ts",
+          "sha256": "d456aecb09404218af3b4c4e172367dd70f067565561fa5bd6ba2b285730c828",
+          "bytes": 6321
+        },
+        {
+          "path": "vendor/im/adapter-telegram/tests/fixtures/fake.ts",
+          "sha256": "f8f43a23870ffa45d82c1f4309212d3a99d529d44724840a461270eb8f4f5230",
+          "bytes": 10628
+        },
+        {
+          "path": "vendor/im/adapter-telegram/tests/rich.spec.ts",
+          "sha256": "73e215b30fdb1b3e5d4399821c2824f692b6d640c3c4e17d4de82a257914897d",
+          "bytes": 8630
+        },
+        {
+          "path": "vendor/im/adapter-telegram/tests/send.spec.ts",
+          "sha256": "f1aa772e022a35c2790f4eaac7683524abcfe2d7511689a7e935aa615c64147b",
+          "bytes": 7335
+        },
+        {
+          "path": "vendor/im/adapter-telegram/tests/storage.spec.ts",
+          "sha256": "ade6dc0785e0b60b3a26754f51b2649dee07290f6ca2e1d644bbd2f4de6a781d",
+          "bytes": 9127
+        },
+        {
+          "path": "vendor/im/adapter-telegram/tests/stream.spec.ts",
+          "sha256": "a6925cd69ea7ed0945651027945a9d7de72957d1c9a019404353a1b4f56f0f80",
+          "bytes": 7508
+        },
+        {
+          "path": "vendor/im/adapter-telegram/tests/text.spec.ts",
+          "sha256": "f9a9732614bf171288328b71bc568d024873f0f0a487ed89e2a45f47e6c048b7",
+          "bytes": 8992
+        },
+        {
+          "path": "vendor/im/adapter-telegram/tsconfig.json",
+          "sha256": "74d180b06e6053674a5eb9838b5fb270493165589b25d78b94efab860d984979",
+          "bytes": 381
+        }
+      ]
+    },
+    {
+      "directory": "vendor/element",
+      "files": [
+        {
+          "path": "vendor/element/LICENSE",
+          "sha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+          "bytes": 1071
+        },
+        {
+          "path": "vendor/element/package.json",
+          "sha256": "ce6bf6b44d3a28975fc36254e1b3e7ddaf144c69d26301d259213a3282fe7e0b",
+          "bytes": 1211
+        },
+        {
+          "path": "vendor/element/README.md",
+          "sha256": "89e4f78af5081e2040bd4276c4ce097e0a486e9e3943ec494610eeb240aab8ce",
+          "bytes": 20
+        },
+        {
+          "path": "vendor/element/src/index.ts",
+          "sha256": "b222a82667154868dce0c2df89365795e57217b2ff912ba28d24ecd5fbea1d22",
+          "bytes": 14272
+        },
+        {
+          "path": "vendor/element/tsconfig.json",
+          "sha256": "0006a6d0ff7021f7d7f89b6f66806f5abbe247f944424970982c733515dfc01c",
+          "bytes": 416
+        }
+      ]
+    },
+    {
+      "directory": "vendor/http",
+      "files": [
+        {
+          "path": "vendor/http/LICENSE",
+          "sha256": "58c80144e4c5506a1b16f12193ab60d654267362d0152120c1c39afe8bc25385",
+          "bytes": 1071
+        },
+        {
+          "path": "vendor/http/package.json",
+          "sha256": "8161e1e7132e00f9982eb106ed20a7196cffff47654c1118ea315c8c2a2564ae",
+          "bytes": 1507
+        },
+        {
+          "path": "vendor/http/README.md",
+          "sha256": "1884487dc15adee81b9d4e0e59b259609d6fcf8cb81909345b0ecf07bbc50d8f",
+          "bytes": 3977
+        },
+        {
+          "path": "vendor/http/src/index.ts",
+          "sha256": "79bc22496b836424d7b7d3f96e7b5e40fe1a6193198eb514304385636dd2d894",
+          "bytes": 16946
+        },
+        {
+          "path": "vendor/http/tsconfig.json",
+          "sha256": "0d937092a5b07f1d6a987b5a2dbf44337af43958806631b1479a07465d8de289",
+          "bytes": 589
+        }
+      ]
+    },
+    {
+      "directory": "vendor/fetch-file",
+      "files": [
+        {
+          "path": "vendor/fetch-file/LICENSE",
+          "sha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+          "bytes": 1071
+        },
+        {
+          "path": "vendor/fetch-file/package.json",
+          "sha256": "1c377a3da43a10661186ce192c89a703323f2078a7850f1e448a6ef38452865f",
+          "bytes": 1146
+        },
+        {
+          "path": "vendor/fetch-file/README.md",
+          "sha256": "4b7918e4d139b9098f2df4fd18f4c3eb2984fdcd924912c6ff94b0f979c4fbc0",
+          "bytes": 292
+        },
+        {
+          "path": "vendor/fetch-file/src/browser.ts",
+          "sha256": "21046f31a2701142349325dc150c9af8a1cfd2ff4bf807688735893d5b092790",
+          "bytes": 116
+        },
+        {
+          "path": "vendor/fetch-file/src/node.ts",
+          "sha256": "2f420a414aeb1f1d14c25a1ebe8783910316b8173ff97823672d4a5a144bd830",
+          "bytes": 3058
+        },
+        {
+          "path": "vendor/fetch-file/tests/node.spec.ts",
+          "sha256": "16c94167b392230eed4aacb3e04fde82c0891a1dd0d5d7cb15f2ad9ba052082e",
+          "bytes": 2447
+        },
+        {
+          "path": "vendor/fetch-file/tsconfig.json",
+          "sha256": "43de9a87ea5589b090e2680e86e74f6c6765b16278418b1a1e7ee525aa783a12",
+          "bytes": 388
+        },
+        {
+          "path": "vendor/fetch-file/tsdown.config.ts",
+          "sha256": "46a793220f68f1085184b4d4824264189a7db488912810bb31509010899c6812",
+          "bytes": 422
+        }
+      ]
+    }
+  ],
+  "upstreamLog": {
+    "source": "vendor/im/README.md",
+    "retainedAs": "vendor/im/UPSTREAM.md",
+    "sha256": "3a84aef82e4f3ac0684a22567d54f1344c5e6ef8fbdff6e06700a64ce76c8229",
+    "bytes": 41690
+  },
+  "retainedReadmes": [
+    {
+      "source": "vendor/im/README.md",
+      "local": "vendor/im/UPSTREAM.md"
+    },
+    {
+      "source": "vendor/im/adapter-lark/README.md",
+      "local": "vendor/im/adapter-lark/UPSTREAM.md"
+    },
+    {
+      "source": "vendor/im/adapter-qq/README.md",
+      "local": "vendor/im/adapter-qq/UPSTREAM.md"
+    },
+    {
+      "source": "vendor/element/README.md",
+      "local": "vendor/element/UPSTREAM.md"
+    },
+    {
+      "source": "vendor/http/README.md",
+      "local": "vendor/http/UPSTREAM.md"
+    },
+    {
+      "source": "vendor/fetch-file/README.md",
+      "local": "vendor/fetch-file/UPSTREAM.md"
+    }
+  ]
+}

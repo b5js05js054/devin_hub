@@ -8,11 +8,11 @@ import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { CompactionEngine, isCompactionRefused, ManualCompactionError } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
-import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
+import type { EpochHeader, Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import { agentEvents, type Agent, type PreStepDecision } from '@deepseek-ai/dsh-agent'
+import { agentEvents, type Agent, type ModelSelection, type PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
 // Type-only: makes the optional sibling service available to `ctx.get()`.
 import type {} from '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -47,6 +47,18 @@ export type {
   ResolvedTargetPolicy,
 } from './types.ts'
 
+/** Proposed request envelope for a route change, without adapter-derived defaults. */
+function switchedHeader(previous: EpochHeader | undefined, selection: Readonly<ModelSelection> | undefined): EpochHeader | undefined {
+  if (previous === undefined || selection === undefined
+    || (previous.config.provider === selection.provider && previous.config.model === selection.model)) return undefined
+  const config: LlmCallConfig = { ...previous.config, ...selection }
+  if (selection.reasoningEffort === undefined) delete config.reasoningEffort
+  if (previous.adapterDefaults?.maxTokens === true) delete config.maxTokens
+  const header: EpochHeader = { ...previous, config }
+  delete header.adapterDefaults
+  return header
+}
+
 /** Resolve the exact provider/model durably routed for the latest request. */
 function routedTarget(
   session: Session,
@@ -64,8 +76,8 @@ function routedTarget(
  * the adapter's per-request default, which the adapter materializes when that
  * envelope omits one. No declared cap means no reservation.
  */
-function reservedCompletionTokens(agent: Agent, defaultMaxTokens: number | undefined): number {
-  const configured = agent.session.requestHeader()?.config.maxTokens
+function reservedCompletionTokens(header: EpochHeader, defaultMaxTokens: number | undefined): number {
+  const configured = header.config.maxTokens
   return configured ?? defaultMaxTokens ?? 0
 }
 
@@ -145,9 +157,9 @@ export class BasicCompactionEngine extends CompactionEngine {
   }
 
   /**
-   * Register automatic between-step pressure and model-request overflow
-   * recovery. `compactIfNeeded` stays dynamically dispatched so subclass
-   * overrides are honored at event time.
+   * Register automatic pressure, target-window switch admission, and overflow recovery.
+   * Unchanged routes and overflow use `compactIfNeeded`; switches require retained
+   * history below the target threshold before input admission.
    */
   private _registerAutomaticCompaction(): void {
     const { ctx } = this
@@ -160,14 +172,27 @@ export class BasicCompactionEngine extends CompactionEngine {
     }
 
     ctx.on('agent/pre-step', async (
-      { agent, signal },
+      { agent, signal, modelSelection },
       next,
     ): Promise<PreStepDecision> => {
       if (!signal.aborted) {
+        const switched = switchedHeader(agent.session.requestHeader(), modelSelection)
         try {
-          const result = await this.compactIfNeeded(agent, 'pressure', signal)
+          const result = switched === undefined
+            ? await this.compactIfNeeded(agent, 'pressure', signal)
+            : await this.compactPressure(agent, switched, signal, true)
           if (result !== null) logResult(result, 'step pressure')
         } catch (error: unknown) {
+          if (switched !== undefined) {
+            signal.throwIfAborted()
+            const message = error instanceof Error ? error.message : String(error)
+            throw new LlmError(
+              `Cannot switch to ${switched.config.provider}/${switched.config.model}: context compaction failed: ${message}. `
+              + 'The previous request model is preserved; retry or select a model with a larger context window.',
+              'MODEL_SWITCH_COMPACTION_FAILED',
+              { cause: error },
+            )
+          }
           if (error instanceof TargetPressureConfigError) {
             if (this.warnedPressureConfigTargets.has(error.targetKey)) return next()
             this.warnedPressureConfigTargets.add(error.targetKey)
@@ -279,36 +304,36 @@ export class BasicCompactionEngine extends CompactionEngine {
     trigger: CompactionTrigger,
     signal: AbortSignal,
   ): Promise<CompactionResult | null> {
-    const target = routedTarget(agent.session)
-    if (target === undefined) return null
-    const policy = resolveTargetPolicy(this.config, target)
-    const meter = this.ctx.tokenMeter
-    let measurement = meter.measure(agent.session)
+    const header = agent.session.requestHeader()
+    if (header === undefined || routedTarget(agent.session) === undefined) return null
     switch (trigger) {
-      case 'context-overflow':
-        break
       case 'pressure':
-        break
+        return this.compactPressure(agent, header, signal)
+      case 'context-overflow': {
+        this.ctx.get('toolResultPruner')?.pruneSession(agent.session)
+        const measurement = this.ctx.tokenMeter.measure(agent.session)
+        const range = selectCompactableRange(agent.session, measurement, 0)
+        if (range === null) return null
+        return this.compactSupportedRegion(range, agent, signal)
+      }
       /* v8 ignore next -- closed-union exhaustiveness guard */
       default:
         assertNever(trigger, 'compaction trigger')
     }
+  }
 
-    // Pruning is optional so compaction-basic remains independently composable.
-    // Overflow always qualifies; pressure first resolves the routed model's
-    // capacity and checks its target-specific threshold.
+  /** Price the retained history under the proposed request envelope without committing it. */
+  private async compactPressure(
+    agent: Agent,
+    header: EpochHeader,
+    signal: AbortSignal,
+    requireBelowThreshold = false,
+  ): Promise<CompactionResult | null> {
+    const target = header.config
+    const policy = resolveTargetPolicy(this.config, target)
+    const meter = this.ctx.tokenMeter
+    let measurement = meter.measure(agent.session, header)
     const prune = this.ctx.get('toolResultPruner')
-
-    if (trigger === 'context-overflow') {
-      if (prune !== undefined) {
-        prune.pruneSession(agent.session)
-        measurement = meter.measure(agent.session)
-      }
-      const range = selectCompactableRange(agent.session, measurement, 0)
-      if (range === null) return null
-      return this.compactSupportedRegion(range, agent, signal)
-    }
-
     const info = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
     assertNoActiveCompaction(agent.session, 'automatic pressure compaction')
     const targetKey = `${target.provider}/${target.model}`
@@ -322,7 +347,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     const spec = resolveCompactSpec(
       policy,
       info.context.contextWindow,
-      reservedCompletionTokens(agent, info.defaultMaxTokens),
+      reservedCompletionTokens(header, info.defaultMaxTokens),
     )
     if (measurement.totalTokens < spec.thresholdTokens) return null
 
@@ -330,7 +355,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     // summary range, then remeasure through the singleton replay fold.
     if (prune !== undefined) {
       prune.pruneSession(agent.session)
-      measurement = meter.measure(agent.session)
+      measurement = meter.measure(agent.session, header)
     }
     if (measurement.totalTokens < spec.thresholdTokens) return null
 
@@ -339,14 +364,18 @@ export class BasicCompactionEngine extends CompactionEngine {
       const range = selectCompactableRange(agent.session, measurement, spec.retainTokens)
       if (range === null) {
         /* v8 ignore else -- concrete replacement preserves a compactable checkpoint; subclass hooks cannot mutate it. */
-        if (result === null) return null
+        if (result === null && !requireBelowThreshold) return null
+        if (requireBelowThreshold) throw new Error('no safe compaction range can reduce context below the target threshold')
         /* v8 ignore next -- paired with the defensive post-success branch above. */
         break
       }
       const compacted = await this.compactSupportedRegion(range, agent, signal)
-      if (compacted === null) return result
+      if (compacted === null) {
+        if (requireBelowThreshold) throw new Error('the summary route cannot reduce context below the target threshold')
+        return result
+      }
       result = compacted
-      measurement = meter.measure(agent.session)
+      measurement = meter.measure(agent.session, header)
       if (measurement.totalTokens < spec.thresholdTokens) return result
     }
 

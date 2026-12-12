@@ -6,6 +6,7 @@
 
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 
 /** Internal exported basis for the public `TerminalSessionId` type/value pair. */
 export type TerminalSessionIdValue = Branded<'TerminalSessionId'>
@@ -58,6 +59,8 @@ export interface TerminalBackendSpawnSpec extends TerminalSpawnRequest {
   owner: Agent
   /** Cancellation of unpublished backend setup. */
   signal?: AbortSignal
+  /** Active guarded execution; absent for trusted callers that do not select execution worlds. */
+  exec?: ToolExecution
 }
 
 /** Input for one line-oriented terminal interaction. */
@@ -158,8 +161,13 @@ export interface TerminalBackendSession {
   signal(signal: TerminalSignal): Promise<TerminalSignalResult>
   /** Observe top-level process status. */
   status(): TerminalSessionStatus
-  /** Idempotently close the captured owned process tree and await quiescence. */
+  /** Model-authorized close; rejection must retain the session and never report successful closure. */
   close(reason: string): Promise<void>
+  /**
+   * Release backend-owned operations during rollback or owner/service teardown.
+   * Omission uses close; a transferred process must retain an independent lifecycle owner.
+   */
+  dispose?(reason: string): Promise<void>
 }
 
 /** Replaceable provider for one PTY session type. */

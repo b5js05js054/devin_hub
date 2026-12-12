@@ -1,0 +1,12 @@
+/** Typed bilingual copy for the optional connector tab and server editor. */
+import type {} from '@deepseek-ai/dsh-client-ui-slots'
+export const en = { title: 'Connectors', install: 'Install', open: 'Manage', enable: 'Enable', disable: 'Disable', add: 'Add MCP server', custom: 'Custom MCP servers', edit: 'Edit', remove: 'Remove', restart: 'Restart', probe: 'Test connection',
+  save: 'Save', cancel: 'Cancel', close: 'Close', name: 'Server name', url: 'Server URL', command: 'Command', args: 'Arguments (one per line)', cwd: 'Working directory', headers: 'Headers', env: 'Environment variables', key: 'Key', value: 'Value', secret: 'Secret', addRow: 'Add row',
+  http: 'Remote HTTP', stdio: 'Local stdio', auth: 'Authentication', none: 'None', token: 'Bearer token', oauth: 'OAuth', clientId: 'Client ID (optional)', scope: 'Scopes (optional)', loading: 'Loading', unavailable: 'Custom servers need one profile-owned MCP manager.', failed: 'The action did not finish. Reload and try again.', disabledHint: 'New servers stay disabled until you enable them.',
+  feishu: 'Feishu', wecom: 'WeCom', dingtalk: 'DingTalk', 'tencent-meeting': 'Tencent Meeting', notion: 'Notion', 'tencent-docs': 'Tencent Docs', linear: 'Linear', confirmRemove: 'Remove this server? Saved credentials are retained.', required: 'Check the required fields.', probeOk: 'Connection test completed', }
+export type ConnectorsKey = keyof typeof en
+export const zh: Record<ConnectorsKey, string> = { title: '连接器', install: '安装', open: '管理', enable: '启用', disable: '停用', add: '添加 MCP 服务器', custom: '自定义 MCP 服务器', edit: '编辑', remove: '移除', restart: '重启', probe: '测试连接',
+  save: '保存', cancel: '取消', close: '关闭', name: '服务器名称', url: '服务器 URL', command: '命令', args: '参数（每行一个）', cwd: '工作目录', headers: '请求标头', env: '环境变量', key: '键', value: '值', secret: '秘密值', addRow: '添加一行',
+  http: '远程 HTTP', stdio: '本地 stdio', auth: '身份验证', none: '无', token: 'Bearer 令牌', oauth: 'OAuth', clientId: '客户端 ID（可选）', scope: '权限（可选）', loading: '加载中', unavailable: '自定义服务器需要一个由 profile 管理的 MCP 管理器。', failed: '操作未完成，请重新加载后重试。', disabledHint: '新服务器保持停用，直到你明确启用。',
+  feishu: '飞书', wecom: '企业微信', dingtalk: '钉钉', 'tencent-meeting': '腾讯会议', notion: 'Notion', 'tencent-docs': '腾讯文档', linear: 'Linear', confirmRemove: '移除此服务器？已保存的凭据会保留。', required: '请检查必填字段。', probeOk: '连接测试已完成', }
+declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { connectors: ConnectorsKey } }

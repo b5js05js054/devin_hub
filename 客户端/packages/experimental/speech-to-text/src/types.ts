@@ -46,6 +46,7 @@ export interface SpeechDownloadFailure {
 /** Host-owned preparation state; byte totals describe downloads, never estimated installation percentages. */
 export type SpeechPreparationState = (
   | { readonly phase: 'unprepared' | 'ready' | 'standby' | 'cancelled' }
+  | { readonly phase: 'unavailable'; readonly reason: 'sign-in-required' }
   | { readonly phase: 'downloading'; readonly resource: string; readonly completedBytes: number; readonly totalBytes?: number }
   | { readonly phase: 'checking' | 'loading' | 'waking' | 'cancelling'; readonly startedAt: number }
   | { readonly phase: 'failed'; readonly message: string; readonly download?: SpeechDownloadFailure }
@@ -61,13 +62,15 @@ export interface SpeechProviderView extends SpeechProviderInfo {
 
 /** Host-persisted default selection captured when a recording starts. */
 export interface SpeechSelection {
+  /** Present for automatic routing; omission retains legacy explicit selection. */
+  readonly mode?: 'auto' | 'explicit'
   readonly providerId: SpeechProviderId
   readonly language: string
 }
 
 /** User intent updates only the preference fields explicitly changed. */
 export interface SpeechSelectionPatch {
-  readonly providerId?: SpeechProviderId
+  readonly providerId?: SpeechProviderId | 'auto'
   readonly language?: string
 }
 
@@ -127,11 +130,18 @@ export interface SpeechProvider {
 /** Caller selection before composition defaults are resolved. */
 export interface SpeechRequest {
   readonly audio: Uint8Array
-  readonly providerId?: SpeechProviderId
+  /** Exact provider, or `auto` for readiness ordering and a ready local fallback; omitted uses the saved choice. */
+  readonly providerId?: SpeechProviderId | 'auto'
   readonly language?: string
 }
 
 /** Resolved selection pins the exact registered provider, including its lifetime. */
 export interface SpeechSpec extends SpeechInput {
   readonly provider: SpeechProvider
+  /** Automatic cloud selection alone may use these captured local recognizers after a classified failure. */
+  readonly localFallbacks?: readonly { readonly provider: SpeechProvider; readonly language: string }[]
 }
+
+/** Recognition failure classes localized by the browser without parsing diagnostic text. */
+export type SpeechFailureCode = 'sign-in-required' | 'api-key-invalid' | 'rate-limited' | 'quota-exceeded'
+  | 'service-unavailable' | 'invalid-audio' | 'timeout' | 'service-error'

@@ -74,3 +74,11 @@ it('preserves cancellation and reports recognizer failures', async () => {
   recognize.mockRejectedValueOnce('failed')
   await expect(api.transcribe({ audioBase64: recording() }, new AbortController().signal)).rejects.toMatchObject({ message: 'failed' })
 })
+
+it('carries stable cloud failure codes to localized consumers without parsing diagnostics', async () => {
+  const { SpeechTranscriptionError } = await import('@deepseek-ai/dsh-experimental-speech-to-text')
+  const { api, recognize } = fixture()
+  recognize.mockRejectedValueOnce(new SpeechTranscriptionError('quota-exceeded', 'balance'))
+  await expect(api.transcribe({ audioBase64: recording() }, new AbortController().signal))
+    .rejects.toMatchObject({ code: 'speech/transcription-failed', details: { code: 'quota-exceeded' } })
+})

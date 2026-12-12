@@ -32,5 +32,8 @@
 - id: tool-jobs
   name: '@deepseek-ai/dsh-tool-jobs'
 
+- id: execution-world
+  name: '@deepseek-ai/dsh-execution-world'
+
 - id: tool-pwsh
   name: '@deepseek-ai/dsh-tool-pwsh'

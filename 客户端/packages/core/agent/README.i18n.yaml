@@ -20,6 +20,9 @@
 /deepseek-ai-dsh-agent/use-this-package/create-or-resume-an-agent:
   en: e305441a5a4a9b44
   zh: 3e997b12ce0ce04c
+/deepseek-ai-dsh-agent/use-this-package/select-a-model-for-future-steps:
+  en: d50e1f561260cfbd
+  zh: 822a793324bc3512
 /deepseek-ai-dsh-agent/use-this-package/drive-an-agent-s-conversation:
   en: 71e258897e2e7d73
   zh: abf0991012faa17e
@@ -42,8 +45,8 @@
   en: f6802c7f94f623b3
   zh: cc3885db80765970
 /deepseek-ai-dsh-agent/understand-the-implementation/source-map:
-  en: 7e09b94c79dc97ca
-  zh: 3f9c5455c4dc563a
+  en: 18336799d9b1f56f
+  zh: 57639563d6af47aa
 /deepseek-ai-dsh-agent/understand-the-implementation/registry-and-lifecycle:
   en: df92e97cedd0d02e
   zh: f6040c145bffd933
@@ -78,8 +81,8 @@
   en: b5b852c65612624b
   zh: 9b0c14232a83d63b
 /deepseek-ai-dsh-agent/model-experience/agent-scoped-request-composition/token-effect:
-  en: dfebf42b629656d9
-  zh: 9369ace52f58a579
+  en: 00fb0b2c3150d20d
+  zh: b4ce4773d5acc5ae
 /deepseek-ai-dsh-agent/model-experience/agent-scoped-request-composition/kv-cache-effect:
   en: 07a408b32e49ecaf
   zh: 9684b80cb3c0e75c

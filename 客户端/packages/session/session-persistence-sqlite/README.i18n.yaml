@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/session/session-persistence-sqlite/README.md
+/:
+  en: 85aa4bc7e682e064
+  zh: 5801bf4f6eac5af2
+/deepseek-ai-dsh-session-persistence-sqlite:
+  en: 22cf683fb8ec6976
+  zh: c4c0244b1b7340bd
+/deepseek-ai-dsh-session-persistence-sqlite/summary:
+  en: e1fa1c5596e0720b
+  zh: a09b0b01adede647
+/deepseek-ai-dsh-session-persistence-sqlite/use-this-package:
+  en: 9a5dd2452313c60c
+  zh: 2fd6cd73de6dba5e
+/deepseek-ai-dsh-session-persistence-sqlite/use-this-package/storage-and-compatibility:
+  en: 2932ffb7b6d283b4
+  zh: f1b6a1c6aa13d15b
+/deepseek-ai-dsh-session-persistence-sqlite/use-this-package/sql-inspection:
+  en: 24000e9f4a57788e
+  zh: 38c7ce966cabac81
+/deepseek-ai-dsh-session-persistence-sqlite/use-this-package/durability-and-teardown:
+  en: ff56f83012bd1295
+  zh: f15df580aac1a75e
+/deepseek-ai-dsh-session-persistence-sqlite/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-session-persistence-sqlite/model-experience/durable-history:
+  en: bf57a1fa95520292
+  zh: eb13aa825ffb94cf
+/deepseek-ai-dsh-session-persistence-sqlite/model-experience/durable-history/what-the-model-sees:
+  en: c6e27a532dca92de
+  zh: 184f6d370826c92b
+/deepseek-ai-dsh-session-persistence-sqlite/model-experience/durable-history/token-effect:
+  en: 3a0299fe0b2bcff5
+  zh: c4d891a93b64c726
+/deepseek-ai-dsh-session-persistence-sqlite/model-experience/durable-history/kv-cache-effect:
+  en: 3302c8d3f8c95f2a
+  zh: 80fb9884410cb22f
+/deepseek-ai-dsh-session-persistence-sqlite/known-limitations-and-deferred-work:
+  en: ec1037e93703f25a
+  zh: 54324a53ff236303

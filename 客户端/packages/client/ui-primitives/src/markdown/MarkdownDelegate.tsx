@@ -9,7 +9,19 @@ import type { ImageLightboxLabels } from '../ImageLightbox.tsx'
  */
 export type MarkdownExternalLinkHandler = (href: string) => void
 
-/** Navigation capabilities supplied by the nearest Markdown owner. */
+/** One nonempty language fence passed to its Markdown owner's renderer. */
+export interface MarkdownDelegateFenceInfo {
+  /** Leading letters, digits, `_`, and `-` from the language word, lowercased. */
+  readonly lang: string
+  /** Authored body without the fence's closing newline. */
+  readonly code: string
+  /** The document is still streaming, so the body may grow. */
+  readonly streaming: boolean
+  /** Authored info text after the language word. */
+  readonly meta?: string | undefined
+}
+
+/** Navigation and fence rendering supplied by the nearest Markdown owner. */
 export interface MarkdownDelegate {
   /** Image previews for decoded local paths in this owner's workspace. */
   readonly fileImages?: {
@@ -24,6 +36,13 @@ export interface MarkdownDelegate {
    * @param options - First line to reveal when the destination specifies a line or range.
    */
   readonly openFile?: ((path: string, options?: { line?: number }) => void) | undefined
+  /**
+   * Render every nonempty language fence, including math, diff, and patch.
+   * Without a renderer, built-in code and settled math blocks remain active.
+   * @param fence - Normalized language, authored body and metadata, and streaming state.
+   * @returns The fence content; the document owns its surrounding spacing.
+   */
+  readonly renderCode?: ((fence: MarkdownDelegateFenceInfo) => ReactNode) | undefined
 }
 
 const MarkdownDelegateContext = createContext<MarkdownDelegate>({})
@@ -36,7 +55,7 @@ export interface MarkdownDelegateProviderProps extends MarkdownDelegate {
 /**
  * Scope Markdown navigation without threading callbacks through renderers.
  * Nested providers replace the enclosing capabilities. Handler changes reach cached links.
- * @param props - Child tree and its file and HTTP(S) link handlers.
+ * @param props - Child tree, navigation handlers, and optional fence renderer.
  * @returns the scoped child tree.
  */
 export function MarkdownDelegateProvider({
@@ -44,8 +63,10 @@ export function MarkdownDelegateProvider({
   openExternalLink,
   openFile,
   fileImages,
+  renderCode,
 }: MarkdownDelegateProviderProps): ReactNode {
-  const delegate = useMemo(() => ({ openExternalLink, openFile, fileImages }), [openExternalLink, openFile, fileImages])
+  const delegate = useMemo(() => ({ openExternalLink, openFile, fileImages, renderCode }),
+    [openExternalLink, openFile, fileImages, renderCode])
   return (
     <MarkdownDelegateContext.Provider value={delegate}>
       {children}

@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/liveshare/README.md
+/:
+  en: d25ba67feae6f54a
+  zh: 250722b047b104a0
+/deepseek-ai-dsh-experimental-liveshare:
+  en: d922aebfcdd341f4
+  zh: 92b631fd849b6d03
+/deepseek-ai-dsh-experimental-liveshare/summary:
+  en: 7fd10be37a8578df
+  zh: 6b76b6c635e5e9ce
+/deepseek-ai-dsh-experimental-liveshare/configuration:
+  en: 2ebe4dfc41b467c4
+  zh: 9220bcc8f752c9e3
+/deepseek-ai-dsh-experimental-liveshare/execution-and-lifecycle:
+  en: 136575320d0b7b3e
+  zh: 03f89c402060f65a
+/deepseek-ai-dsh-experimental-liveshare/client-projection:
+  en: b22504f832464a0d
+  zh: a8419c4e5fcdb7db
+/deepseek-ai-dsh-experimental-liveshare/browser-controls:
+  en: 986ed647254627fd
+  zh: aa7bedd7c39b8aa9
+/deepseek-ai-dsh-experimental-liveshare/model-experience:
+  en: 6dfea342dc959834
+  zh: 18bf52bd4b49e024
+/deepseek-ai-dsh-experimental-liveshare/model-experience/kv-cache-effect:
+  en: 3fa9c58deae6aadb
+  zh: 522d2070d06728bb
+/deepseek-ai-dsh-experimental-liveshare/known-limitations-and-deferred-work:
+  en: e8974eb0fdd58458
+  zh: abfd2a33f9f862e6

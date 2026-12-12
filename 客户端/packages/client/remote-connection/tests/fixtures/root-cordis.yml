@@ -1,0 +1,27 @@
+- id: credentials
+  name: cordis:credentials-local
+  config:
+    path: CREDENTIAL_FILE
+    watch: false
+- id: server
+  name: cordis:webserver
+  config:
+    host: 127.0.0.1
+    port: 0
+- id: connection
+  name: cordis:connection
+  config:
+    authentication: AUTH_MODE
+    trustedHosts: [remote.invalid]
+- id: desktop
+  name: cordis:desktop
+  config:
+    readSecret: !!js () => 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+- id: remote
+  name: cordis:remote-connection
+  config:
+    publicUrl: http://remote.invalid/
+- id: frontend
+  name: cordis:frontend
+  config:
+    distIndex: INDEX_FILE

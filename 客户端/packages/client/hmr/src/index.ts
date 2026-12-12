@@ -8,11 +8,12 @@
  * a development rebuild watcher also supplies bundle changes.
  */
 import { statSync } from 'node:fs'
-import type { ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 // Type imports carry the clientModules/webServer Context merges.
-import type { ClientArtifactBaseline } from '@deepseek-ai/dsh-client-modules'
+import type { ClientArtifactBaseline, WebBootGraph } from '@deepseek-ai/dsh-client-modules'
+import type { PeerAdmission, PeerScope } from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { PluginsEventFrame } from './events.ts'
 import { EVENTS_ENDPOINT } from './events.ts'
@@ -40,6 +41,8 @@ export const Config: z<Config> = z.object({
 function sseData(frame: PluginsEventFrame): string {
   return `data: ${JSON.stringify(frame)}\n\n`
 }
+
+type AdmittedRequest = Extract<PeerAdmission, { readonly peer: PeerScope }>
 
 type WatchedBundleStat = Omit<ClientArtifactBaseline, 'path'>
 
@@ -155,26 +158,85 @@ export function apply(ctx: Context, config: Config): void {
     }
   }, 'client-hmr: bundle watches')
 
-  // --- /plugins/events SSE channel ----------------------------------------
-  const connections = new Set<ServerResponse>()
-
-  const publishGraph = (): void => {
-    const line = sseData({ type: 'graph', graph: ctx.clientModules.graph() })
-    for (const res of connections) res.write(line)
+  const graphFor = (admission: AdmittedRequest | undefined): WebBootGraph => {
+    if (admission === undefined || admission.purpose === 'api') return ctx.clientModules.graph()
+    return ctx.clientModules.graphForPrincipal(admission.peer.principal)
   }
 
-  const connect = (res: ServerResponse): void => {
+  // Only the current authenticated request can replace the safe bootstrap graph.
+  ctx.on('webserver/index-inject', (table, request) => {
+    if (request === undefined) return
+    const admission = ctx.get('connection')?.admit(request)
+    if (admission === undefined || 'rejection' in admission || admission.peer.signal.aborted) return
+    for (const row of table) {
+      if (row.kind !== 'global' || row.name !== '__DSH_BOOT__') continue
+      row.value = graphFor(admission)
+      return
+    }
+  })
+
+  // --- /plugins/events SSE channel ----------------------------------------
+  const connections = new Map<ServerResponse, {
+    readonly request: IncomingMessage
+    readonly peer: PeerScope | undefined
+    readonly detach: () => void
+  }>()
+
+  const retire = (res: ServerResponse): void => {
+    const state = connections.get(res)
+    if (state === undefined) return
+    state.detach()
+    if (!res.destroyed && !res.writableEnded) res.end(sseData({ type: 'graph', graph: ctx.clientModules.graph() }))
+  }
+
+  const current = (res: ServerResponse): AdmittedRequest | undefined | false => {
+    const state = connections.get(res)
+    if (state === undefined) return false
+    const connection = ctx.get('connection')
+    if (state.peer === undefined && connection === undefined) return undefined
+    const admission = connection?.admit(state.request)
+    if (admission === undefined || 'rejection' in admission || admission.peer.signal.aborted
+      || admission.peer.id !== state.peer?.id) {
+      retire(res)
+      return false
+    }
+    return admission
+  }
+
+  const publishGraph = (): void => {
+    for (const res of connections.keys()) {
+      const admission = current(res)
+      if (admission === false) continue
+      res.write(sseData({ type: 'graph', graph: graphFor(admission) }))
+    }
+  }
+
+  const connect = (req: IncomingMessage, res: ServerResponse): void => {
+    const admission = ctx.get('connection')?.admit(req)
+    if (admission !== undefined && 'rejection' in admission) {
+      res.writeHead(admission.rejection, { 'cache-control': 'no-store' })
+      res.end(admission.rejection === 401 ? 'unauthorized' : 'forbidden')
+      return
+    }
+    const peer = admission?.peer
     res.writeHead(200, {
       'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
+      'cache-control': 'no-store',
       'connection': 'keep-alive',
     })
-    // Comment line on open so clients/proxies see a live channel even when
-    // no rebuild ever happens; EventSource frame parsing skips it naturally.
+    // Comment lines flush the channel without creating a client event.
     res.write(': connected\n\n')
-    connections.add(res)
-    res.write(sseData({ type: 'graph', graph: ctx.clientModules.graph() }))
-    res.on('close', () => { connections.delete(res) })
+    const revoked = (): void => { retire(res) }
+    const detach = (): void => {
+      connections.delete(res)
+      peer?.signal.removeEventListener('abort', revoked)
+      res.off('close', detach)
+    }
+    connections.set(res, { request: req, peer, detach })
+    res.on('close', detach)
+    peer?.signal.addEventListener('abort', revoked, { once: true })
+    if (peer?.signal.aborted) { retire(res); return }
+    res.write(sseData({ type: 'graph', graph: graphFor(admission) }))
   }
 
   ctx.effect(() => {
@@ -189,19 +251,19 @@ export function apply(ctx: Context, config: Config): void {
           res.end()
           return
         }
-        connect(res)
+        connect(req, res)
       },
     })
     const unsubscribeGraph = ctx.clientModules.onGraphChanged(publishGraph)
     const unsubscribe = ctx.clientModules.onRebuilt((id, rev) => {
       const line = sseData({ type: 'rebuilt', id, rev })
-      for (const res of connections) res.write(line)
+      for (const res of connections.keys()) if (current(res) !== false) res.write(line)
     })
     return () => {
       unsubscribeGraph()
       unsubscribe()
       disposeRoute()
-      for (const res of connections) res.destroy()
+      for (const [res, state] of connections) { state.detach(); res.destroy() }
       connections.clear()
     }
   }, 'client-hmr: /plugins/events channel')

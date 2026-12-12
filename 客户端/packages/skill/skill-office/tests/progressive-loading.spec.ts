@@ -40,7 +40,7 @@ async function setup(mode: 'native' | 'ptc', names: string[]) {
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(SkillRegistry)
   await ctx.plugin(ToolSkill)
-  await ctx.plugin(SkillOffice)
+  await ctx.plugin(SkillOffice, { legacySkills: true })
   if (mode === 'ptc') await ctx.plugin(SkillProgram)
   const adapter = new MockAdapter([
     ...names.map((name, index) => mode === 'native'
@@ -58,15 +58,15 @@ async function send(agent: Agent, text = 'Continue the task'): Promise<void> {
   await agent.whenIdle()
 }
 
-it.each(['native', 'ptc'] as const)('loads the router and authoring body in %s; resume and fork retain those instructions', async (mode) => {
+it.each(['native', 'ptc'] as const)('loads the unified entry and compatible authoring body in %s; resume and fork retain those instructions', async (mode) => {
   const { ctx, agent, adapter } = await setup(mode, ['office', 'office-docx'])
   await send(agent, 'Edit the Word document text.')
   expect(adapter.requests).toHaveLength(3)
   const requests = adapter.requests.map(request => JSON.stringify(request))
-  expect(requests[0]).toContain('Create, edit, inspect, or convert Office')
+  expect(requests[0]).toContain('Create, read, edit, and validate Word')
   expect(requests[0]).toContain('office-docx')
-  expect(requests[1]).toContain('Office task routing')
-  expect(requests[1]).not.toContain('python-docx')
+  expect(requests[1]).toContain('Office tasks')
+  expect(requests[1]).toContain('document_render')
   expect(requests[2]).toContain('python-docx')
   if (mode === 'ptc') {
     expect(agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source.kind === 'skill-invocation')).toEqual([])

@@ -8,7 +8,10 @@
   "references": [
     { "path": "../../client/ui-subagent" },
     { "path": "../../../vendor/cordis" },
+    { "path": "../../team/agent-team" },
     { "path": "../agent-team" },
+    { "path": "../../api/remotes/tsconfig.client.json" },
+    { "path": "../../typert/protocol" },
     { "path": "../../api/job-controller/tsconfig.client.json" },
     { "path": "../../api/session-controller/tsconfig.client.json" },
     { "path": "../../client/locale/tsconfig.client.json" },

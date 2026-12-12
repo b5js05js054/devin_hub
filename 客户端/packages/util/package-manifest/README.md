@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use `DshPackageManifest` for package metadata, `DshManifest` for the public fields under `dsh`, and member types such as `DshClientManifest` for one domain. Each reader owns JSON parsing, validation, and default resolution.
+Use `DshPackageManifest` for package metadata, including `dependencies`, `optionalDependencies`, and `peerDependencies`; use `DshManifest` for the public fields under `dsh`, and member types such as `DshClientManifest` for one domain. Each reader owns JSON parsing, validation, and default resolution.
 
 ## Table of Contents
 
@@ -49,6 +49,7 @@ The following metadata fields are optional. Omitting them leaves the format vers
 
 | Field | Meaning |
 |---|---|
+| `dsh.bundle.listedByDefault` | `false` hides an installation-provided bundle from discovery until the profile selects or declares it; omitted or `true` leaves it listed. It does not enable the bundle. |
 | `dsh.manifestVersion` | Manifest format identifier; the declared format is `1`, independent of the npm package version and Session format version. |
 | `engines.dsh` | Author-declared compatible DSH versions as a SemVer range, including exact prerelease versions. This field sits beside `engines.node` and `engines.npm`; an engines object may omit `dsh`. |
 

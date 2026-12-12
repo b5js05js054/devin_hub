@@ -58,15 +58,14 @@ export function resolveChildDepth(parent: Agent, maxDepth: number | undefined): 
 }
 
 /**
- * Resolve the parent values inherited by a child. The latest request header
- * owns provider, model, and reasoning effort after request-time selection;
- * creation options remain the fallback before the first request and retain
- * the configured output-token limit.
+ * Resolve the parent values inherited by a child. Pending Agent model selection
+ * takes precedence over the latest request header and creation route. Non-route
+ * creation controls, including the output-token limit, remain inherited.
  * @param parent - delegating parent Agent.
  * @returns detached Agent options for child-option merging.
  */
 export function parentAgentOptionsForDelegation(parent: Agent): AgentOptions {
-  const requestConfig = parent.session.requestHeader()?.config
+  const requestConfig = parent.model?.current() ?? parent.session.requestHeader()?.config
   if (requestConfig === undefined) return { ...parent.options }
   const {
     provider: _createdProvider,

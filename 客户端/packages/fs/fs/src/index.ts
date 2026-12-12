@@ -11,7 +11,10 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { FsError } from './types.ts'
+import type { PatchHunk } from '@deepseek-ai/dsh-fs-patch'
 import type {
+  FsDeleteOutcome,
+  FsMoveOutcome,
   FsDirEntry,
   FsEditOutcome,
   FsEditRequest,
@@ -22,14 +25,18 @@ import type {
   FsVersion,
   FsWriteIntent,
   FsWriteOutcome,
+  FsBytesWriteOutcome,
 } from './types.ts'
 
 export {
   FsError,
+  FsPatchError,
   FsTargetKey,
   FsVersion,
 } from './types.ts'
 export type {
+  FsDeleteOutcome,
+  FsMoveOutcome,
   FsEditOutcome,
   FsEditRequest,
   FsEditStep,
@@ -41,6 +48,7 @@ export type {
   FsTarget,
   FsWriteIntent,
   FsWriteOutcome,
+  FsBytesWriteOutcome,
 } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -273,6 +281,26 @@ export abstract class FileSystem extends Service {
   ): Promise<FsWriteOutcome>
 
   /**
+   * Atomically create or replace exact bytes without decoding or retaining a BOM. Unsupported providers refuse.
+   * @param target - resolved destination.
+   * @param content - complete bytes, captured before asynchronous work begins.
+   * @param expected - optional create or version guard; omission permits replacement.
+   * @param signal - cancellation before publication.
+   * @param sandboxPolicy - per-call confinement; omission uses the provider default.
+   * @returns operation and resulting version, without text diff fields.
+   */
+  writeBytes(
+    target: FsTarget, content: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal,
+    sandboxPolicy?: SandboxExecutionPolicy,
+  ): Promise<FsBytesWriteOutcome> {
+    void content
+    void expected
+    void signal
+    void sandboxPolicy
+    return Promise.reject(new FsError(`cannot write bytes to "${target.displayPath}": not supported by this provider`, 'FS_IO_ERROR'))
+  }
+
+  /**
    * Create one directory whose parent already exists. Providers that cannot
    * create directories keep this default refusal.
    * @param target - the resolved, absent directory target.
@@ -335,6 +363,86 @@ export abstract class FileSystem extends Service {
     signal?: AbortSignal,
     sandboxPolicy?: SandboxExecutionPolicy,
   ): Promise<FsEditOutcome>
+
+  /**
+   * Atomically apply parsed hunks to the LF-normalized text and restore the
+   * stored line-ending style. A missing or stale target reports
+   * `FS_STALE_VERSION`; an unmatched hunk reports `FS_PATCH_MISMATCH`.
+   * Providers without patch support reject with `FS_IO_ERROR` before any mutation.
+   * @param target - the resolved regular file to patch.
+   * @param hunks - ordered hunks from `parsePatch`.
+   * @param expected - the version guard; omit for an unconditional patch.
+   * @param signal - aborts before atomic publication takes effect.
+   * @param sandboxPolicy - the per-call mode and workspace root this patch runs
+   *   under; a sandboxing backend fences the patch by it, the bare backend
+   *   ignores it. Omit to leave the backend its own default.
+   * @returns the outcome, including the version the patch produced.
+   */
+  patchText(
+    target: FsTarget,
+    hunks: readonly PatchHunk[],
+    expected?: { version: FsVersion },
+    signal?: AbortSignal,
+    sandboxPolicy?: SandboxExecutionPolicy,
+  ): Promise<FsEditOutcome> {
+    void hunks; void expected; void signal; void sandboxPolicy
+    return Promise.reject(new FsError(`cannot patch "${target.displayPath}": not supported by this provider`, 'FS_IO_ERROR'))
+  }
+
+  /**
+   * Remove a regular file. A missing or stale target reports `FS_STALE_VERSION`;
+   * a directory or other non-file reports `FS_NOT_REGULAR_FILE`. Resolution has
+   * already followed symlinks, so the target is the real file. Providers without
+   * removal support reject with `FS_IO_ERROR` before any mutation.
+   * @param target - the resolved file to remove.
+   * @param expected - the version guard; omit for an unconditional removal.
+   * @param signal - aborts before removal.
+   * @param sandboxPolicy - the per-call mode and workspace root this removal
+   *   runs under; a sandboxing backend fences it, the bare backend ignores it.
+   *   Omit to leave the backend its own default.
+   * @returns the bounded LF-normalized removed text, or null when no basis is available.
+   */
+  deleteFile(
+    target: FsTarget,
+    expected?: { version: FsVersion },
+    signal?: AbortSignal,
+    sandboxPolicy?: SandboxExecutionPolicy,
+  ): Promise<FsDeleteOutcome> {
+    void expected; void signal; void sandboxPolicy
+    return Promise.reject(new FsError(`cannot delete "${target.displayPath}": not supported by this provider`, 'FS_IO_ERROR'))
+  }
+
+  /**
+   * Publish the source text, optionally patched, at the destination, then remove
+   * the source. Both targets stay locked in canonical order. Identical targets
+   * report `FS_SAME_TARGET`; the source guard follows `patchText` and the
+   * destination guard follows `writeText`. The two effects are separate: a
+   * published destination with a retained source is a final outcome reported
+   * through `sourceDeleted: false`. Providers without move support reject with
+   * `FS_IO_ERROR` before any mutation.
+   * @param source - the resolved regular source; its line-ending style carries over.
+   * @param destination - the resolved destination within the same provider.
+   * @param options - optional hunks and the source/destination guards; an omitted guard is unconditional.
+   * @param signal - checked before destination staging; the commit then completes both effects.
+   * @param sandboxPolicy - the per-call mode and workspace root both paths run
+   *   under; a sandboxing backend fences them, the bare backend ignores it.
+   *   Omit to leave the backend its own default.
+   * @returns the bounded LF source basis, the destination outcome, and the source-removal status.
+   */
+  moveFile(
+    source: FsTarget,
+    destination: FsTarget,
+    options: {
+      hunks?: readonly PatchHunk[]
+      expectedSource?: { version: FsVersion }
+      expectedDestination?: FsWriteIntent
+    },
+    signal?: AbortSignal,
+    sandboxPolicy?: SandboxExecutionPolicy,
+  ): Promise<FsMoveOutcome> {
+    void destination; void options; void signal; void sandboxPolicy
+    return Promise.reject(new FsError(`cannot move "${source.displayPath}": not supported by this provider`, 'FS_IO_ERROR'))
+  }
 }
 
 export default FileSystem

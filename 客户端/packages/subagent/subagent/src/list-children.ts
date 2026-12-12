@@ -8,6 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubagentListEntry } from './control-types.ts'
 import { SubagentError } from './error.ts'
+import { joinAgentPath } from './names.ts'
 import type { SubagentCatalogEntry } from './projection-types.ts'
 
 export type { SubagentListEntry } from './control-types.ts'
@@ -18,6 +19,8 @@ export type SubagentDescendantListEntry = SubagentListEntry & {
   readonly parentId: SessionId
   /** Edge distance from the requested root; direct children are `1`. */
   readonly depth: number
+  /** Slash-separated named path; absent when any historical link is unnamed. */
+  readonly path?: string
 }
 
 /**
@@ -86,12 +89,12 @@ export async function listDescendants(
     return children
   }
   const stack = (await readChildren(rootSessionId))
-    .map(entry => ({ entry, parentId: rootSessionId, depth: 1 }))
+    .map(entry => ({ entry, parentId: rootSessionId, depth: 1, path: joinAgentPath('', entry.name) }))
     .reverse()
   const visited = new Set<SessionId>([rootSessionId])
   const result: SubagentDescendantListEntry[] = []
   for (let position = stack.pop(); position !== undefined; position = stack.pop()) {
-    const { entry, parentId, depth } = position
+    const { entry, parentId, depth, path } = position
     if (visited.has(entry.id)) continue
     visited.add(entry.id)
     let children: SubagentCatalogEntry[]
@@ -112,14 +115,14 @@ export async function listDescendants(
     } else {
       const { createdAt: _createdAt, ...identity } = entry
       result.push({
-        ...identity, kind: 'child', parentId, depth,
+        ...identity, kind: 'child', parentId, depth, ...(path === undefined ? {} : { path }),
         activity: sessions.get(entry.id) === undefined ? 'inactive' : 'running',
         hasChildren: children.length > 0,
       })
     }
     // Catalog event order defines siblings; the stack visits the first one next.
     for (const child of [...children].reverse()) {
-      stack.push({ entry: child, parentId: entry.id, depth: depth + 1 })
+      stack.push({ entry: child, parentId: entry.id, depth: depth + 1, path: joinAgentPath(path, child.name) })
     }
   }
   return result

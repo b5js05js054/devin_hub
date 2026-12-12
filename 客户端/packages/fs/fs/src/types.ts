@@ -7,6 +7,7 @@
 
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { HunkApplyFailure } from '@deepseek-ai/dsh-fs-patch'
 
 /**
  * Opaque key for stale guards and target lookup. The local backend uses a
@@ -124,6 +125,14 @@ export type FsWriteIntent =
   | { kind: 'createIfAbsent' }
   | { kind: 'replaceIfVersion'; version: FsVersion }
 
+/** Outcome of an exact binary write; no decoded diff content is produced. */
+export interface FsBytesWriteOutcome {
+  /** Whether a new file was created or an existing file replaced. */
+  operation: 'create' | 'update'
+  /** Opaque version after atomic publication. */
+  version: FsVersion
+}
+
 /** Outcome of a full-file write. */
 export interface FsWriteOutcome {
   /** Whether the write created a new file or replaced an existing one. */
@@ -176,6 +185,19 @@ export interface FsEditOutcome {
   after: string
 }
 
+/** Removed file's bounded LF-normalized text, or null when no diff basis is available. */
+export interface FsDeleteOutcome { before: string | null }
+
+/** Destination publication and the independently settled source removal. */
+export type FsMoveOutcome =
+  | { sourceBefore: string | null; destination: FsWriteOutcome; sourceDeleted: true }
+  | {
+    sourceBefore: string | null
+    destination: FsWriteOutcome
+    sourceDeleted: false
+    sourceFailure: { code: FsErrorCode; message: string }
+  }
+
 /**
  * Stable, machine-routable codes for filesystem failures. Carried on
  * {@link FsError}; the tool registry exposes `{ name, code }` on `isError`
@@ -195,6 +217,8 @@ export type FsErrorCode =
   | 'FS_AMBIGUOUS_EDIT'
   | 'FS_EDIT_NOT_FOUND'
   | 'FS_ABORTED'
+  | 'FS_PATCH_MISMATCH'
+  | 'FS_SAME_TARGET'
 
 /**
  * Typed filesystem error. Extends {@link HarnessError} so it carries a stable
@@ -208,5 +232,13 @@ export class FsError extends HarnessError {
   constructor(message: string, code: FsErrorCode, options?: ErrorOptions) {
     super(message, code, options)
     this.code = code
+  }
+}
+
+/** Hunk mismatch; the provider has not published any change. */
+export class FsPatchError extends FsError {
+  constructor(path: string, readonly failure: HunkApplyFailure) {
+    super(`cannot patch "${path}": hunk at patch line ${failure.hunkLineNumber} (${failure.stage}) does not match`, 'FS_PATCH_MISMATCH')
+    this.name = 'FsPatchError'
   }
 }

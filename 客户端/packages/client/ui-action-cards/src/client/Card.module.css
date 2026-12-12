@@ -1,0 +1,5 @@
+.card { margin-block: 12px; padding: 16px; border: 0; border-radius: 12px; box-shadow: var(--dsw-elevation-panel); color: var(--dsw-alias-text-primary); background: var(--dsw-alias-bg-base); min-width: 0; overflow-wrap: anywhere; }
+.card h3 { margin: 0 0 8px; font-size: var(--dsw-font-size-base); line-height: 1.5; }
+.card p { white-space: pre-wrap; }
+.card summary { cursor: pointer; }
+.actions { border: 0; padding: 0; margin: 12px 0 0; display: flex; gap: 8px; flex-wrap: wrap; min-width: 0; }

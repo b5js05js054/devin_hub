@@ -53,9 +53,7 @@ export function ConversationMainPanel(props: ConversationSlotProps) {
         }, {
           slots: CONTENT_SLOTS,
         })}
-        {sessionId === undefined ? null : (
-          <div className={css.sessionPanel}>{renderSlot('conversation.session.panel', {})}</div>
-        )}
+
       </div>
     </div>
   )

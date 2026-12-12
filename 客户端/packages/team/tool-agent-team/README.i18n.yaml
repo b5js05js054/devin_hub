@@ -1,0 +1,73 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/team/tool-agent-team/README.md
+/:
+  en: 5567250e2613ef42
+  zh: 6d7c2546ed55a397
+/deepseek-ai-dsh-tool-agent-team:
+  en: 533f0cbcca7f6d2e
+  zh: df480f25b4808b57
+/deepseek-ai-dsh-tool-agent-team/summary:
+  en: a1a8c7b28f21408c
+  zh: 9d0b7309c1222b6b
+/deepseek-ai-dsh-tool-agent-team/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-tool-agent-team/use-this-package:
+  en: cae3426c4bada724
+  zh: 66ec6b43705fe5e4
+/deepseek-ai-dsh-tool-agent-team/use-this-package/when-to-choose-it:
+  en: 1838acc56fc48347
+  zh: 69503cc9106db6be
+/deepseek-ai-dsh-tool-agent-team/use-this-package/smallest-working-example:
+  en: 57a05c4ef9e50807
+  zh: 698017db36a629d1
+/deepseek-ai-dsh-tool-agent-team/use-this-package/child-model-and-preset-selection:
+  en: 6d9ba0db067bfbe8
+  zh: 9cd2d2bc6b83e6ac
+/deepseek-ai-dsh-tool-agent-team/use-this-package/what-the-model-can-do:
+  en: 1fc3670d2ea01c2c
+  zh: ecc676bc8bf7da11
+/deepseek-ai-dsh-tool-agent-team/use-this-package/what-success-and-failure-look-like:
+  en: 299290513a857be1
+  zh: d754136eb7dcbfde
+/deepseek-ai-dsh-tool-agent-team/understand-the-implementation:
+  en: 3952eb1d9de1f988
+  zh: 789d51b88f41b710
+/deepseek-ai-dsh-tool-agent-team/understand-the-implementation/design-philosophy:
+  en: 445806c13f887a09
+  zh: 8b2b67044abfd65a
+/deepseek-ai-dsh-tool-agent-team/understand-the-implementation/source-map:
+  en: bea3378a18234a32
+  zh: 3ab343a24c684c7c
+/deepseek-ai-dsh-tool-agent-team/understand-the-implementation/policy-and-tools:
+  en: 403614cc1600f471
+  zh: e9f9beb8cf45d8b0
+/deepseek-ai-dsh-tool-agent-team/understand-the-implementation/scoped-registration-and-teardown:
+  en: 81253072db5ef4f0
+  zh: 444148410ec51fe5
+/deepseek-ai-dsh-tool-agent-team/further-exploration:
+  en: c38816f55613892f
+  zh: 973022e4e612be01
+/deepseek-ai-dsh-tool-agent-team/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-agent-team/model-experience/team-policy-and-tools:
+  en: 8e1e365ff3b0dfb2
+  zh: c6c91fbf1e1df934
+/deepseek-ai-dsh-tool-agent-team/model-experience/team-policy-and-tools/what-the-model-sees:
+  en: 3ebf0bf95b1f175f
+  zh: be1af86990f24583
+/deepseek-ai-dsh-tool-agent-team/model-experience/team-policy-and-tools/token-effect:
+  en: b10ff5f723c17f21
+  zh: b50c007e69923135
+/deepseek-ai-dsh-tool-agent-team/model-experience/team-policy-and-tools/kv-cache-effect:
+  en: 2ba143e89873e768
+  zh: 4f09446c0fb13cdb
+/deepseek-ai-dsh-tool-agent-team/known-limitations-and-deferred-work:
+  en: 886f35a5ec2fe1ec
+  zh: 198b9c9322132f13
+/deepseek-ai-dsh-tool-agent-team/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98

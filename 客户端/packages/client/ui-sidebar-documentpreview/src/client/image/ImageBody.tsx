@@ -1,6 +1,9 @@
 /** Complete image bytes rendered in a shared zoom viewport. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import type { PreviewImageDrag, PreviewImageDragSource } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { FileDragService } from '@deepseek-ai/dsh-client-ui-file-drag/types'
+import type { ContextMenuBindings } from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import { NativeImageExport } from './NativeImageExport.tsx'
 import { IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRenderFactories, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ReviewArtifact } from '@deepseek-ai/dsh-client-ui-deliverables/types'
@@ -44,6 +47,8 @@ function matchesRasterType(data: Uint8Array, mediaType: ImageMediaType): boolean
 
 /** Image view retention and authorized original-file reads. */
 export interface ImageInjected extends ZoomInjected {
+  /** External export preparation, absent outside native Desktop. */
+  readonly prepareExport?: FileDragService['prepare'] | undefined
   /** Recheck the displayed source through the same authorized complete-file reader. */
   readonly readOriginal: ReadDocumentBytes
   /**
@@ -136,7 +141,8 @@ export function ImageBody(props: ImageBodyProps): ReactNode {
     onPreference={setPreference} labels={labels} signal={tab.signal}
     scrollportRef={props.scrollportRef} t={t} renderFactorySlot={renderFactorySlot}
     file={file} data={source.data} readOriginal={canCopy ? props.readOriginal : undefined}
-    version={version} dragType={dragType} beginImageDrag={canCopy && file.sessionId === sessionId ? props.beginImageDrag : undefined}
+    version={version} prepareExport={props.prepareExport} menu={props.useContextMenu?.()} mediaType={mediaType} dragType={dragType}
+    beginImageDrag={canCopy && file.sessionId === sessionId ? props.beginImageDrag : undefined}
     feedbackArtifact={feedbackEligible ? { kind: 'screenshot', sessionId, address: resourceAddress, path, mediaType: source.mediaType, bytes: source.data } : undefined} />
 }
 
@@ -156,13 +162,17 @@ type LoadedImageProps = PropsRenderFactories & {
   readonly version: string | undefined
   readonly dragType: ImageMediaType | undefined
   readonly beginImageDrag: ImageInjected['beginImageDrag']
+  readonly prepareExport: ImageInjected['prepareExport']
+  readonly menu: ContextMenuBindings | undefined
+  readonly mediaType: string
 }
 
 /** SVG stays in the browser's static image mode because its bytes only reach an img Blob URL. */
 function LoadedImage({
   url, name, preference, onPreference, labels, signal, scrollportRef, t, renderFactorySlot, feedbackArtifact,
-  file, data, readOriginal, version, dragType, beginImageDrag,
+  file, data, readOriginal, version, dragType, beginImageDrag, prepareExport, menu, mediaType,
 }: LoadedImageProps): ReactNode {
+  const imageMenu = menu?.getTriggerProps({ kind: 'image', value: { sessionId: file.sessionId, path: file.path, url, name, mediaType } })
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [width, setWidth] = useState<number>()
   const image = useRef<HTMLImageElement>(null)
@@ -218,6 +228,7 @@ function LoadedImage({
           <div className={`${css.surface} ${zoomSurfaceClass}`} data-document-zoom-surface
             style={{ '--document-zoom-width': `${width ?? 0}px` } as CSSProperties} hidden={state !== 'ready'}>
             <img
+              {...imageMenu}
               ref={image}
               className={css.image}
               src={url}
@@ -234,6 +245,10 @@ function LoadedImage({
           </div>
         </div>
       </ZoomViewport>
+      {state === 'ready' && readOriginal !== undefined && version !== undefined && prepareExport !== undefined && <div className={css.export}>
+        <NativeImageExport file={file} data={data} version={version} mediaType={mediaType} read={readOriginal}
+          prepare={prepareExport} signal={signal} t={t} />
+      </div>}
       {state === 'ready' && readOriginal !== undefined && <CopyImage file={file} data={data} image={image}
         read={readOriginal} signal={signal} t={t} />}
       {dragFailure && <Toast text={t('imageDragUnavailable')} icon={<IconWarningOutlineRegular />} onDone={() => { setDragFailure(false) }} />}

@@ -1,0 +1,28 @@
+[
+  {
+    "input": "/compact",
+    "finalResponse": "compacted",
+    "finishReason": "completed",
+    "eventTypes": [
+      "command/run",
+      "command/done"
+    ],
+    "treeSessionIds": [
+      "main"
+    ]
+  },
+  {
+    "input": " original\n",
+    "finalResponse": "reply: original\n",
+    "finishReason": "completed",
+    "eventTypes": [
+      "agent/inbox/spliced",
+      "assistant/message",
+      "turn/end"
+    ],
+    "treeSessionIds": [
+      "child",
+      "main"
+    ]
+  }
+]

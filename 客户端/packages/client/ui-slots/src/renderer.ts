@@ -149,12 +149,12 @@ export interface SlotRendererHost {
   /**
    * Snapshot the registered entries for a key (stable reference between mutations).
    * @param key - slot key.
-   * @returns entries in registration (list: order) sequence.
+   * @returns entries in priority order, with list/Hoc order breaking ties.
    */
   entriesOf(key: string): readonly StoredEntry[]
   /**
    * Shadowing winners per cell for a key — the render read for single/keyed/
-   * list dispatch: the first live (non-abdicated) entry of each cell in
+   * list/Hoc dispatch: the first live (non-abdicated) entry of each cell in
    * priority order; chain keys pass through unchanged (election consumes
    * every entry). Fresh array per call — a render-body read, not a uSES
    * getSnapshot source.
@@ -165,8 +165,8 @@ export interface SlotRendererHost {
   /**
    * Report an entry boundary crash. With `info.abdicate` (shadowing kinds)
    * the entry retires from its cell, one-shot, so the next survivor renders;
-   * chain crashes report without abdicating. The registration stays on the
-   * ledger either way.
+   * chain and Hoc crashes report without abdicating. Hoc containment belongs
+   * to the rendered occurrence; the shared registration stays on the ledger.
    * @param key - slot key the entry rendered under.
    * @param entry - the crashed entry.
    * @param error - the crash cause.

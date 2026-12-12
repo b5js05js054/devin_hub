@@ -5,7 +5,6 @@
  */
 
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -185,12 +184,11 @@ export function apply(ctx: Context, config: Config = {}): void {
     async execute(args: SpawnArgs, exec) {
       if (args.type.length === 0) throw new Error('type must be a non-empty string')
       const owner = requireAgent(exec.agent)
-      const cwd = await ctx.workingDirectory.ensure(owner, exec.signal)
       const result = await ctx.terminals.spawn(owner, {
         type: args.type,
         ...args.name !== undefined ? { name: args.name } : {},
-        cwd: args.cwd === undefined ? cwd : resolve(cwd, args.cwd),
-      }, exec.signal)
+        ...args.cwd === undefined ? {} : { cwd: args.cwd },
+      }, exec.signal, exec)
       return result
     },
     presentCall: (args) => {

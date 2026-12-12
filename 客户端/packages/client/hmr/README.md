@@ -27,6 +27,8 @@ English | [中文](README.zh.md)
 
 The shipped Web composition mounts this transport for live plugin changes. During development, a bundle watcher also supplies code rebuilds. Disabling the transport stops graph delivery to open pages.
 
+When Connection is mounted, `/plugins/events` applies its Host/Origin and credential checks before opening a stream. Each stream receives the graph projected for its own authenticated Peer: only a browser owner receives current effective public volatile configuration, while API-purpose requests and every non-owner receive safe schema defaults. API operators retain their ordinary owner RPC authority; this restriction affects configuration delivery only. Secrets and undeclared fields are excluded by Client Modules. The initial authenticated index uses the same projection through request-scoped index injections; request-free worker boot payloads keep defaults.
+
 ### Starting the reload chain
 
 Run `pnpm run dev:web`, which starts the host and the rebuild watchers together (`--no-serve` attaches only the watchers to a host started elsewhere, as does any watch process using the shared Client tsdown preset); rebuilt plugins are then swapped into the running browser automatically, one at a time. The preset stamps `lib/client.js` after all package-local chunks are written, so a chunk-only rebuild also advances the package revision without Host-side chunk scanning.
@@ -70,6 +72,8 @@ On a `rebuilt` frame, the controller invalidates the old module and prefetches i
 A fiber's activation epoch strings its service providers' uids, so replacing a provider's fiber re-cascades every dependent through Cordis itself with zero HMR-side bookkeeping. This plugin is itself a graph entry, so a rebuilt frame may name it; the in-flight reload keeps running in the old bundle's closure and the new bundle's apply opens a fresh channel.
 
 ### Failure policy
+
+Before every graph or rebuild frame, the Host revalidates the original request and requires the same live Peer. A revoked Peer immediately receives a safe-default graph and the stream ends; credential expiry detected during a later send has the same result. Responses closing normally detach their Peer-lifetime listener. No principal or owner graph is shared between streams.
 
 Download failures leave the running plugin active. After the old fiber is torn down, import or activation failure does not restore the previous bundle. Failures appear as page-local synchronization errors. Settings → Plugins → Plugin list retries the latest graph, even when its revision is unchanged; a later rebuild also retries the affected plugin. Successful unrelated plugins remain active.
 
@@ -115,6 +119,7 @@ These limits define what the reload driver does not preserve or restore. They ar
 
 - **Reload is coarse by design** — a fresh fiber and fresh components; React state inside the reloaded plugin is lost while the data layer (connection/runtime fibers, Session objects) is untouched. react-refresh-grade state preservation conflicts with re-executing the bundle and is deliberately out.
 - **No failure rollback** — after the old fiber is torn down, a failed replacement does not restore the previous bundle.
+- **Effective configuration needs this transport** — disabling or unloading the Host HMR plugin leaves initial index configuration at safe defaults, including for the owner. Request-free boot collection and compositions without Connection also stay at defaults; they never inherit the most recent authenticated owner. Credential changes without a Peer-lifetime signal are detected on the next frame, not by a separate expiry poll.
 - **Web transport only** — Electron installation and backend restart handling do not use this SSE path. Entry reconciliation itself is transport-independent.
 
 <a id="dev-note"></a>

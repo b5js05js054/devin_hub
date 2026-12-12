@@ -4,13 +4,46 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { zipSync } from 'fflate'
-import { expect, it } from 'vitest'
-import { downloadPrimaryRuntimeAsset, prepareOfficeSkillAssets, primaryRuntimePayloadDigest, smokePrimaryRuntime, unpackPrimaryRuntimeWheel } from './prepare.ts'
+import semver from 'semver'
+import { expect, it, vi } from 'vitest'
+import { downloadNodeRuntime, downloadPrimaryRuntimeAsset, prepareOfficeSkillAssets, primaryRuntimePayloadDigest, smokePrimaryRuntime, unpackPrimaryRuntimeWheel } from './prepare.ts'
 import lock from './lock.json' with { type: 'json' }
 
 it('covers every SDK wheel target with the shared interpreter lock', () => {
   const platforms = JSON.parse(readFileSync(new URL('../../python/sdk-runtime/platforms.json', import.meta.url), 'utf8')) as Record<string, unknown>
   expect(Object.keys(lock.targets).sort()).toEqual(Object.keys(platforms).map(target => target.replace('macos-', 'mac-')).sort())
+})
+
+it('admits only patched Node engine lines and includes the bundled primary runtime', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { engines: { node: string } }
+  const cases: readonly [string, boolean][] = [
+    ['22.19.0', false], ['24.22.0', false], ['24.22.2', false], ['24.22.3', true],
+    ['24.23.0', true], ['25.0.0', false], ['26.13.0', false], ['26.13.1', true], ['27.0.0', true],
+  ]
+  for (const [version, admitted] of cases) expect(semver.satisfies(version, manifest.engines.node), version).toBe(admitted)
+  expect(semver.satisfies(lock.nodeVersion, manifest.engines.node)).toBe(true)
+})
+
+it('requests and checksum-checks the pinned Node 24.22.3 release without downloading a runtime', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'primary-node-release-'))
+  const requests: string[] = []
+  const intercepted = new Error('runtime download intercepted')
+  vi.stubGlobal('fetch', (url: string) => {
+    requests.push(url)
+    return Promise.reject(intercepted)
+  })
+  try {
+    await expect(downloadNodeRuntime('win-x64', join(root, 'node'), root)).rejects.toBe(intercepted)
+    expect(requests).toEqual(['https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip'])
+
+    await writeFile(join(root, 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'), 'corrupt archive')
+    await expect(downloadNodeRuntime('win-x64', join(root, 'node'), root))
+      .rejects.toThrow('checksum mismatch for https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip')
+    expect(requests).toHaveLength(1)
+  } finally {
+    vi.unstubAllGlobals()
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 const libraryWheel = Buffer.from('UEsDBAoAAAAAAASeLl0sYMPjDAAAAAwAAAAJAAAAc2FtcGxlLnB5c2FtcGxlID0gNDIKUEsBAh4DCgAAAAAABJ4uXSxgw+MMAAAADAAAAAkAAAAAAAAAAQAAAKSBAAAAAHNhbXBsZS5weVBLBQYAAAAAAQABADcAAAAzAAAAAAA=', 'base64')

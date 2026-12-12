@@ -38,6 +38,8 @@ export type SubagentCatalogRow =
   & {
     /** The durable child session id, stable across Activations. */
     readonly id: SessionId
+    /** Sibling-unique name; absent on historical catalog entries. */
+    readonly name?: string
     /**
      * Whether recursive catalog listing observed a resident Session. This
      * does not encode a durable outcome or guarantee continuation delivery.

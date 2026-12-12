@@ -5,6 +5,7 @@
  */
 
 import { z } from 'zod'
+import { isAgentName } from './names.ts'
 import { appendChunkedList, chunkedListSchema, iterateChunkedList } from '@deepseek-ai/dsh-chunked-list'
 import type { ChunkedList } from '@deepseek-ai/dsh-chunked-list'
 import type {
@@ -24,12 +25,14 @@ type KnownCatalogMode =
   | { readonly mode: 'one-shot'; readonly label?: string }
   | { readonly mode: 'continuable'; readonly label: string }
 
-/** Parent catalog v0 records local modes, v1 adds unknown children, and v2 records external executions. */
+/** Parent catalog v0–v2 retain historical facts; v3 names continuable children and v4 names external executions. */
 export type SubagentCatalogEvent =
   & {
     readonly childId: SessionId
     readonly childCreatedAt: number
   } & (
+    | { readonly version: 3; readonly mode: 'continuable'; readonly label: string; readonly name: string }
+    | { readonly version: 4; readonly mode: 'external'; readonly label?: string; readonly name: string }
     | ({ readonly version: 0 } & KnownCatalogMode)
     | ({ readonly version: 1 } & (KnownCatalogMode | { readonly mode: 'unknown'; readonly label?: string }))
     | { readonly version: 2; readonly mode: 'external'; readonly label?: string }
@@ -68,13 +71,26 @@ const continuableCatalogSchema = z.object({
 }).strict()
 const externalCatalogSchema = oneShotCatalogSchema.extend({ version: z.literal(2), mode: z.literal('external') })
 const unknownCatalogSchema = oneShotCatalogSchema.extend({ version: z.literal(1), mode: z.literal('unknown') })
+const namedContinuableCatalogSchema = continuableCatalogSchema.extend({
+  version: z.literal(3), name: z.string().refine(isAgentName),
+})
+const namedExternalCatalogSchema = externalCatalogSchema.extend({
+  version: z.literal(4), name: z.string().refine(isAgentName),
+})
 const eventDataSchema = z.union([
+  namedContinuableCatalogSchema, namedExternalCatalogSchema,
   oneShotCatalogSchema,
   externalCatalogSchema,
   continuableCatalogSchema,
   unknownCatalogSchema,
 ]) as z.ZodType<SubagentCatalogEvent>
 const viewSchema = z.array(z.union([
+  namedContinuableCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
+    id: sessionIdSchema, createdAt: oneShotCatalogSchema.shape.childCreatedAt,
+  }),
+  namedExternalCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
+    id: sessionIdSchema, createdAt: oneShotCatalogSchema.shape.childCreatedAt,
+  }),
   oneShotCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
     id: sessionIdSchema,
     createdAt: oneShotCatalogSchema.shape.childCreatedAt,
@@ -126,7 +142,7 @@ export const subagentCatalogProjectionDefinition = {
     if (event.type !== 'subagent/catalog' || event.seq < state.inheritedEventCount) return state
     return { ...state, head: appendChunkedList(state.head, eventDataSchema.parse(event.data)) }
   },
-  stateVersion: 6,
+  stateVersion: 7,
   wire: { viewSchema, view: subagentCatalogEntries },
 } satisfies ProjectionDefinition<'subagentCatalog', SubagentCatalogState>
 
@@ -135,12 +151,19 @@ export const subagentCatalogProjectionDefinition = {
  * @param parent - durable direct parent receiving the discovery fact.
  * @param child - established child's immutable Session metadata.
  * @param descriptor - mode-discriminated creation label frozen with the child.
+ * @param name - optional sibling-unique short name recorded with current named facts.
  */
 export function establishCatalogChild(
   parent: Session,
   child: SessionHeader,
   descriptor: { readonly mode: 'continuable'; readonly label: string },
+  name?: string,
 ): void {
+  if (name !== undefined) {
+    parent.append('subagent/catalog', { version: 3, childId: child.id, childCreatedAt: child.createdAt,
+      mode: descriptor.mode, label: descriptor.label, name })
+    return
+  }
   parent.append('subagent/catalog', {
     version: SUBAGENT_CATALOG_VERSION,
     childId: child.id,
@@ -158,8 +181,13 @@ const EXTERNAL_SUBAGENT_CATALOG_VERSION = 2
  * @param parent - durable direct parent receiving the discovery fact.
  * @param childId - identity returned by the external provider.
  * @param label - display label assigned by the caller.
+ * @param name - optional sibling-unique short name recorded with current named facts.
  */
-export function establishExternalCatalogChild(parent: Session, childId: SessionId, label: string): void {
+export function establishExternalCatalogChild(parent: Session, childId: SessionId, label: string, name?: string): void {
+  if (name !== undefined) {
+    parent.append('subagent/catalog', { version: 4, childId, childCreatedAt: Date.now(), mode: 'external', label, name })
+    return
+  }
   parent.append('subagent/catalog', {
     version: EXTERNAL_SUBAGENT_CATALOG_VERSION,
     childId,

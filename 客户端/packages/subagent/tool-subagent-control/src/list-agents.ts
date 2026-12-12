@@ -19,7 +19,7 @@ import { assertNever } from '@deepseek-ai/dsh-util-values'
 export const name = 'tool-subagent-list-agents'
 export const inject = ['tools', 'subagents', 'agents']
 
-type ListAgentsScope = 'children' | 'descendants'
+type ListAgentsScope = 'children' | 'descendants' | 'tree'
 
 interface ListAgentsRequest {
   readonly scope?: ListAgentsScope
@@ -33,6 +33,7 @@ type ListAgentsEntry =
   | {
     readonly kind: 'child'
     readonly id: SessionId
+    readonly name?: string
     readonly label: string
     readonly status: 'running' | 'inactive'
     readonly parent?: SessionId
@@ -72,6 +73,7 @@ function project(
   return {
     kind: 'child',
     id: entry.id,
+    ...('path' in entry && typeof entry.path === 'string' ? { name: entry.path } : entry.name === undefined ? {} : { name: entry.name }),
     label: entry.label,
     status: statusOf(agents, entry.id),
     ...at,
@@ -86,16 +88,17 @@ export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'list_agents',
     description:
-      'List subagents you started, with their ids, labels, and status. '
+      'List continuable agents with their names, ids, labels, and turn status. '
       + 'running means it is working; inactive means it is not currently working. '
       + 'You will be notified when a subagent finishes; there is no need to keep checking its status. '
       + 'Use send_message to continue the conversation.',
     parameters: {
       scope: {
         type: 'string',
-        enum: ['children', 'descendants'],
+        enum: ['children', 'descendants', 'tree'],
         description: 'children (default) lists direct children, which accept send_message in any status. '
-          + 'descendants lists the whole tree below you with each entry\'s parent session id and depth; entries deeper than 1 accept only interrupt_agent.',
+          + 'descendants lists agents below you with each entry\'s parent session id and depth. '
+          + 'tree includes lead and all reachable members of your verified tree; use their root-relative paths with send_message.',
       },
     },
     output: {
@@ -109,6 +112,7 @@ export function apply(ctx: Context): void {
               properties: {
                 kind: { type: 'string', required: true, enum: ['child'] },
                 id: { type: 'string', required: true },
+                name: { type: 'string' },
                 label: { type: 'string', required: true },
                 status: { type: 'string', required: true, enum: ['running', 'inactive'] },
                 parent: { type: 'string' },
@@ -143,7 +147,7 @@ export function apply(ctx: Context): void {
                 ? ` parent=${String(entry.parent)} depth=${String(entry.depth)}`
                 : ''
               return entry.kind === 'child'
-                ? `${entry.id} [${entry.status}]${at} — ${entry.label}`
+                ? `${entry.name ?? entry.id} [${entry.status}]${at} — ${entry.label}`
                 : `${entry.id} [diagnostic: ${entry.reason}]${at}`
             }).join('\n'),
         }]
@@ -157,6 +161,12 @@ export function apply(ctx: Context): void {
       }
       const request = resolveListAgentsRequest(args)
       switch (request.scope) {
+        case 'tree': {
+          const root = ctx.subagents.rootOf(parent)
+          const entries = await ctx.subagents.listDescendants(root.id, exec.signal)
+          const children = entries.map(entry => project(ctx.agents, entry, entry)).filter(entry => entry !== undefined)
+          return [{ kind: 'child' as const, id: root.id, name: 'lead', label: 'Root agent', status: statusOf(ctx.agents, root.id) }, ...children]
+        }
         case 'children': {
           const entries = await ctx.subagents.listChildren(parent.id, exec.signal)
           return entries

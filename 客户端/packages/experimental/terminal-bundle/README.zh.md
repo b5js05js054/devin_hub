@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-为所有智能体添加六个实验性全局终端工具。组合包拥有隔离的终端注册表和平台 shell 后端；终端仍由智能体拥有。 Web 和 Desktop 随附此功能，默认关闭。在插件页选择它即可启用。
+为所有智能体添加六个实验性全局终端工具。组合包拥有隔离的终端注册表和平台 shell 后端；浏览器终端控制器可用时，会注册可选[面板后端](../terminal-panel/README.zh.md)及两个只读用户终端工具。无界面组合仅保留 shell 后端。终端由智能体拥有，直到浏览器输入将控制权转交用户。 Web 和 Desktop 随附此功能，默认关闭。在插件页选择它即可启用。
 
 ## 目录
 
@@ -27,7 +27,7 @@ kind: "package-bundle"
 
 在 Web 或 Desktop 中打开插件页，在官方分组启用 **持久终端**。关闭后移除其配置层。
 
-启用或关闭组合包会在运行中的 Host 注册或移除其全局工具，因此所有预设（包括 minimal）中的每个智能体都会在下一次请求时看到变化。
+启用或关闭组合包会在运行中的 Host 注册或移除其全局工具，因此所有预设（包括 minimal）中的每个智能体都会在下一次请求时看到变化。控制器加入或移除时动态注册或释放面板贡献，不改变隔离注册表或 shell 后端。
 
 -----
 
@@ -63,7 +63,7 @@ kind: "package-bundle"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- 终端属于创建它们的智能体。POSIX 使用 Bash，Windows 使用 PowerShell；此 bundle 不与其他终端注册表共享。
+- Shell 后端的终端属于创建它们的智能体。POSIX 使用 Bash，Windows 使用 PowerShell；此 bundle 不与其他终端注册表共享。面板进程遵循面板后端文档中控制器拥有和接管的规则。
 
 -----
 

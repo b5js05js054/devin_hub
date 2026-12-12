@@ -9,6 +9,8 @@ kind: "package-reference"
 
 ## 概述
 
+本兼容入口重新导出 [`dsh-tool-agent-team`](../../team/tool-agent-team/README.zh.md)。其工具遵循根的持久化 Team 模式，并使用共享的调用方 inbox `wait_agent`；当前工具行为与限制归规范参考所有。
+
 本包让模型创建正式 teammate、给本地专家发送消息、查看可用状态、等待进展，并在共享任务板上协作。启用团队的树内，模型使用本包注册的同名工具。
 
 ## 目录
@@ -70,14 +72,14 @@ fresh teammate 可以使用 `agentOptions`、配置的 `agentPreset`，或模型
 
 - **创建 teammate**——`spawn_teammate` 接收名字、描述与初始任务；只有 Lead 可以调用它。
 - **发送消息**——`send_message` 在最近的步骤边界对运行中的成员进行 steering（中途引导）、启动或恢复非活动成员。
-- **查看与等待**——`list_agents` 返回各成员的 `target` 与可用状态；`wait_agent` 等待下一次团队变化；`interrupt_agent` 停止 teammate 的当前轮次（仅限 Lead）。
+- **查看与等待**——`list_agents` 返回各成员的 `target` 与可用状态；`wait_agent` 观察调用方 next-step inbox；`interrupt_agent` 停止 teammate 的当前轮次（仅限 Lead）。
 - **管理任务板**——`team_task_create`、`team_task_list`、`team_task_get` 与 `team_task_update` 添加、浏览、读取与更新共享任务。
 
 将 `list_agents` 返回的 `target` 传给 `send_message` 或任务工具的 `owner` 参数。正式 teammate 使用名字。本地可续写专家的 `role` 是 `subagent`，`description` 是启动标签，`target` 是唯一的 `subagent:<session id>`。专家运行期间就会出现，多个专家可以有相同标签。`ownerName` 使用相同地址。只有 Lead 可以中断正式 teammate 或重新指派任务。处于 `inactive` 的代理可以接收后续消息。
 
 ### 成功与失败的表现
 
-`send_message` 返回 `{ "sent": true, "messageId": "<accepted inbox id>" }`，使用领域服务返回的真实目标收件箱身份。它仅确认接收，不代表已读、已处理、任务完成或同步存储 flush；发送失败会作为工具错误报告，不返回成功回执。Peer 内容保留发送者的 `agent-message` 来源，属于 agent 编写的输入，不是人类指令或权限授予。当没有其他成员 running 或 provisioning 时，`wait_agent` 会立即返回 `noProgress`，提示调用方先唤醒 teammate；否则它会等待下一次变化，调用方随后重新读取状态。基于过期 revision 的任务编辑会被拒绝，而不是覆盖更新的成果。
+`send_message` 返回 `{ "sent": true, "messageId": "<accepted inbox id>" }`，使用领域服务返回的真实目标收件箱身份。它仅确认接收，不代表已读、已处理、任务完成或同步存储 flush；发送失败会作为工具错误报告，不返回成功回执。Peer 内容保留发送者的 `agent-message` 来源，属于 agent 编写的输入，不是人类指令或权限授予。新的 next-step 输入已待处理时，`wait_agent` 返回 `{ timedOut: false }`，但不消费输入；否则等待新输入或超时。它不唤醒其他成员，也不观察任务板变化。同一模型工具调用内的重复等待不会反复报告相同待处理输入。基于过期 revision 的任务编辑会被拒绝，而不是覆盖更新的成果。
 
 -----
 

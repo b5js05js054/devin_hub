@@ -4,8 +4,12 @@ import { describe, expect, it } from 'vitest'
 import { OFFICIAL_ON_DEMAND_CATALOG, ON_DEMAND_BUNDLES } from '../src/official-bundles.ts'
 
 describe('Official on-demand catalog', () => {
-  it('offers exactly the two native subagent integrations with offline localized metadata', () => {
-    expect(ON_DEMAND_BUNDLES).toEqual(['@deepseek-ai/dsh-subagent-claude-code', '@deepseek-ai/dsh-subagent-codex'])
+  it('offers native subagent integrations and seven separately installed connectors with offline metadata', () => {
+    expect(ON_DEMAND_BUNDLES).toEqual([
+      '@deepseek-ai/dsh-subagent-claude-code', '@deepseek-ai/dsh-subagent-codex',
+      '@deepseek-ai/dsh-feishu', '@deepseek-ai/dsh-wecom', '@deepseek-ai/dsh-dingtalk',
+      '@deepseek-ai/dsh-tencent-meeting', '@deepseek-ai/dsh-notion', '@deepseek-ai/dsh-tencent-docs', '@deepseek-ai/dsh-linear',
+    ])
     expect(OFFICIAL_ON_DEMAND_CATALOG.map(entry => entry.packageName)).toEqual(ON_DEMAND_BUNDLES)
     for (const entry of OFFICIAL_ON_DEMAND_CATALOG) {
       expect(entry.meta.icon).toMatch(/^data:image\/svg\+xml;base64,/)

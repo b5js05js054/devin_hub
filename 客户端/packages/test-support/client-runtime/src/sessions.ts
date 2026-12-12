@@ -11,6 +11,7 @@ import type {
   SessionSnapshot, SessionSummary, SessionTarget, SubmissionHandle,
 } from '@deepseek-ai/dsh-api-session-controller/client'
 import { scopeIdentityOf } from '@deepseek-ai/dsh-api-session-controller/src/client/scope.ts'
+import { EMPTY_RETAIN_INFO, retainedFacetKeys, shiftRetention } from '@deepseek-ai/dsh-api-session-controller/src/client/sessions/retention.ts'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -205,18 +206,6 @@ interface OpeningControl {
   readonly resolve: () => void
   readonly reject: (error: unknown) => void
 }
-
-function freezeRetainedBy(
-  counts: Partial<Record<SessionReferenceSource, number>>,
-): SessionRetainInfo['retainedBy'] {
-  Object.setPrototypeOf(counts, null)
-  return Object.freeze(counts)
-}
-
-const EMPTY_RETAIN_INFO: SessionRetainInfo = Object.freeze({
-  referenceCount: 0,
-  retainedBy: freezeRetainedBy({}),
-})
 
 // TestSessions implements SessionReference against its fixture-owned
 // SessionGeneration without importing the production service's private record.
@@ -518,14 +507,14 @@ export class TestSessions implements ISessions {
   /* jscpd:ignore-start -- The fixture intentionally mirrors production SessionReference acquisition and release semantics. */
   retain(
     target: SessionTarget,
-    options: SessionRetainOptions = { source: 'testFixture' },
+    options: SessionRetainOptions = { source: 'testFixture', facets: { conversation: true } },
   ): SessionReference {
     const { source, signal } = options
     signal?.throwIfAborted()
     if (this.closed) throw new Error('test Session Controller is disposed')
     const id = this.resolveTarget(target)
     const generation = this.generations.get(id) ?? this.materialize(id, this.require(id))
-    const reference = this.retainGeneration(id, generation, source)
+    const reference = this.retainGeneration(id, generation, source, retainedFacetKeys(options.facets))
     try {
       reference.attachOpening(generation.opening, signal)
       return reference
@@ -569,7 +558,7 @@ export class TestSessions implements ISessions {
   retainFor(
     ownerCtx: Context,
     target: SessionTarget,
-    options: SessionRetainOptions = { source: 'testFixture' },
+    options: SessionRetainOptions = { source: 'testFixture', facets: { conversation: true } },
   ): SessionReference {
     const reference = this.retain(target, options)
     try {
@@ -712,26 +701,13 @@ export class TestSessions implements ISessions {
     id: SessionId,
     generation: SessionGeneration,
     source: SessionReferenceSource,
+    facets: ReturnType<typeof retainedFacetKeys>,
   ): TestSessionReference {
-    const previous = generation.retention
-    generation.retention = Object.freeze({
-      referenceCount: previous.referenceCount + 1,
-      retainedBy: freezeRetainedBy({
-        ...previous.retainedBy,
-        [source]: (previous.retainedBy[source] ?? 0) + 1,
-      }),
-    })
+    generation.retention = shiftRetention(generation.retention, source, facets, 1)
     const reference = new TestSessionReference(id, generation, () => {
       if (!generation.live) return
-      const count = generation.retention.referenceCount - 1
-      const { [source]: sourceCount = 0, ...otherSources } = generation.retention.retainedBy
-      const retainedBy = sourceCount > 1
-        ? { ...otherSources, [source]: sourceCount - 1 }
-        : otherSources
-      generation.retention = count === 0
-        ? EMPTY_RETAIN_INFO
-        : Object.freeze({ referenceCount: count, retainedBy: freezeRetainedBy(retainedBy) })
-      if (count === 0) this.drop(id, generation)
+      generation.retention = shiftRetention(generation.retention, source, facets, -1)
+      if (generation.retention.referenceCount === 0) this.drop(id, generation)
       else this.publishRetention(id)
     })
     this.publishRetention(id)

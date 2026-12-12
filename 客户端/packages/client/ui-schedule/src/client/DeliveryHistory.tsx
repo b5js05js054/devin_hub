@@ -154,6 +154,7 @@ export function DeliveryHistory({ id, sessionId, latestMessageId, timeZone, load
           <div className={css.deliveryHead}>
             <time className={css.deliveryTime} dateTime={record.scheduledAt}>{formatOccurrence(record.scheduledAt)}</time>
           </div>
+          {record.targetSessionId !== undefined && <p aria-label={t('target.session')}>{record.targetSessionId}</p>}
           {record.prompt !== undefined && <SavedPrompt prompt={record.prompt} t={t} />}
         </div>
       </section>)}

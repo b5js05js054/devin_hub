@@ -49,6 +49,7 @@ const listing = z.object({
     supports_thinking: z.boolean().optional(),
     reasoning_efforts: z.array(z.string()).optional(),
     ratio: z.number().min(0).optional(),
+    category_multiplier: z.number().min(0).optional(),
     free: z.boolean().optional(),
     input_modalities: z.array(z.enum(['text', 'image'])).optional(),
   })),
@@ -94,10 +95,10 @@ export function displayNameOf(entry: Pick<Entry, 'id' | 'name' | 'label' | 'rati
     .find(value => value !== undefined && value !== '' && value.toLowerCase() !== entry.id.toLowerCase())
 }
 
-/** Billing stays separate from model identity; a missing group does not make a positive ratio free. */
-function billingBadgeOf(entry: Pick<Entry, 'ratio' | 'free'>): string | undefined {
+/** Only the category multiplier supplies a numeric badge; a zero multiplier is not a free flag. */
+function billingBadgeOf(entry: Pick<Entry, 'ratio' | 'free' | 'category_multiplier'>): string | undefined {
   if (entry.free === true || entry.ratio === 0) return 'Free'
-  return entry.ratio === undefined ? undefined : `×${String(Number(entry.ratio.toFixed(2)))}`
+  return entry.category_multiplier === undefined ? undefined : `×${entry.category_multiplier}`
 }
 
 function profileOf(baseURL: string, displayName: string, entries: readonly Entry[]): PiAiProviderProfile {

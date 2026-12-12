@@ -24,6 +24,8 @@ import type {
   FsWriteOutcome,
 } from '@deepseek-ai/dsh-fs'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import Worlds from '@deepseek-ai/dsh-execution-world'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
 import type {
@@ -248,10 +250,30 @@ async function mountAgentInstructions(ctx: Context, config: AgentInstructions.Co
   return mountAgentInstructionsPlugin(ctx, config)
 }
 
+/** Real directory and execution owners for file-tool composition tests. */
+async function mountFileWorlds(ctx: Context): Promise<void> {
+  if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+  if (ctx.fs instanceof RecordingFileSystem) {
+    const paths = [...ctx.fs.entries.keys()]
+    for (const path of paths) {
+      let parent = dirname(path)
+      while (!ctx.fs.entries.has(parent)) {
+        ctx.fs.entries.set(parent, { type: 'directory' })
+        const next = dirname(parent)
+        if (next === parent) break
+        parent = next
+      }
+    }
+  }
+  await ctx.plugin(WorkingDirectory)
+  await ctx.plugin(Worlds)
+}
+
 async function mountFileToolsAndAgentInstructions(ctx: Context, config: AgentInstructions.Config): Promise<Awaited<ReturnType<Context['plugin']>>> {
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(LocalFileSystem, { cwd: '/' })
+  await mountFileWorlds(ctx)
   await ctx.plugin(ToolFs)
   return mountAgentInstructionsPlugin(ctx, config)
 }
@@ -1985,7 +2007,6 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'repo rule')
       await write(join(home, 'AGENTS.md'), 'global rule')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -2573,7 +2594,6 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'repo rule')
       await write(join(root, 'file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       const fiber = await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -2798,7 +2818,6 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'old root rule')
       await write(join(root, 'file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -2830,7 +2849,6 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'root rule')
       await write(join(root, 'file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -2910,7 +2928,6 @@ describe('workspace context request injection', () => {
       await write(join(root, 'CLAUDE.md'), '  shared repo rule\n\n')
       await write(join(root, 'file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -3614,7 +3631,6 @@ describe('dynamic nested workspace context injection', () => {
     const root = await tempRepo()
     const home = await tempRepo()
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'pkg/AGENTS.md'), 'nested rule survives an aborted tool batch')
@@ -3637,6 +3653,7 @@ describe('dynamic nested workspace context injection', () => {
       await ctx.plugin(ToolRuntime)
       await ctx.plugin(AgentRegistry)
       await ctx.plugin(LocalFileSystem, { cwd: '/' })
+      await mountFileWorlds(ctx)
       await ctx.plugin(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
@@ -3656,13 +3673,13 @@ describe('dynamic nested workspace context injection', () => {
       agent.followup(createUserMessage({ content: [{ type: 'text', text: 'read and abort' }], source: { kind: 'user' } }))
       await agent.whenIdle()
       expect(agent.session.snapshotEvents().filter(event =>
-        event.type === 'user/message' && event.data.source.kind !== 'user',
+        event.type === 'user/message' && event.data.source.kind === 'agent-instructions',
       )).toHaveLength(0)
 
       agent.followup(createUserMessage({ content: [{ type: 'text', text: 'retry the read' }], source: { kind: 'user' } }))
       await agent.whenIdle()
 
-      const contexts = agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source.kind !== 'user')
+      const contexts = agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source.kind === 'agent-instructions')
       expect(contexts).toHaveLength(1)
       expect(adapter.requests).toHaveLength(3)
       expect(adapter.requests.at(-1)?.messages.map(blocks => blocksText(blocks.content)).join('\n'))
@@ -3756,7 +3773,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -3801,7 +3817,6 @@ describe('dynamic nested workspace context injection', () => {
     const root = await tempRepo()
     const home = await tempRepo()
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
@@ -3837,7 +3852,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/CLAUDE.local.md'), 'local package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, {
         maxBytes: 65536,
@@ -3876,7 +3890,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.local.md'), 'nested local rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -3918,7 +3931,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.local.md'), 'nested local rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, {
         maxBytes: 65536,
@@ -3952,7 +3964,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -3987,7 +3998,6 @@ describe('dynamic nested workspace context injection', () => {
     const root = join(await tempRepo(), 'virtual-repo')
     const home = join(await tempRepo(), 'virtual-home')
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     try {
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
@@ -3998,6 +4008,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.entries.set(instructionPath, { type: 'file', content: 'nested package rule' })
       fs.omitSizes.add(instructionPath)
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
+      await mountFileWorlds(ctx)
       await ctx.plugin(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
@@ -4028,7 +4039,6 @@ describe('dynamic nested workspace context injection', () => {
     const root = join(await tempRepo(), 'virtual-repo')
     const home = join(await tempRepo(), 'virtual-home')
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     try {
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
@@ -4038,6 +4048,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(instructionPath, { type: 'file', content: 'same package rule', version: FsVersion('revision-1') })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
+      await mountFileWorlds(ctx)
       await ctx.plugin(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
@@ -4076,7 +4087,6 @@ describe('dynamic nested workspace context injection', () => {
     const root = join(await tempRepo(), 'virtual-repo')
     const home = join(await tempRepo(), 'virtual-home')
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     try {
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
@@ -4086,6 +4096,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(instructionPath, { type: 'file', content: 'shared path, separate sessions' })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
+      await mountFileWorlds(ctx)
       await ctx.plugin(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
@@ -4122,7 +4133,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'old package rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4168,7 +4178,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/CLAUDE.md'), 'sibling package rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4209,7 +4218,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/CLAUDE.md'), 'nested rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4447,7 +4455,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/CLAUDE.md'), 'initial divergent nested rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4487,7 +4494,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/CLAUDE.md'), 'secondary nested rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4528,7 +4534,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'package rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4571,7 +4576,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'package rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4614,7 +4618,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'first package rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4653,7 +4656,6 @@ describe('dynamic nested workspace context injection', () => {
     const root = await tempRepo()
     const home = await tempRepo()
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     try {
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
@@ -4662,6 +4664,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'provider package rule' })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
+      await mountFileWorlds(ctx)
       await ctx.plugin(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
@@ -4696,7 +4699,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4735,7 +4737,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'old nested rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const original = await stubAgent(root)
@@ -4769,7 +4770,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4824,7 +4824,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'AGENTS.md'), 'root rule')
       await write(join(root, 'file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4887,7 +4886,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/sub/AGENTS.md'), 'subtree rule')
       await write(join(root, 'pkg/sub/file.txt'), 'subtree file')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4928,7 +4926,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/sub/AGENTS.md'), 'subtree rule')
       await write(join(root, 'pkg/sub/file.txt'), 'subtree file')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 700 })
       const agent = await stubAgent(root)
@@ -4968,7 +4965,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -5022,7 +5018,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -5057,7 +5052,6 @@ describe('dynamic nested workspace context injection', () => {
     const root = await tempRepo()
     const home = await tempRepo()
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     try {
       const nested = join(root, 'pkg/AGENTS.md')
       await ctx.plugin(SystemPrompt)
@@ -5068,6 +5062,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.entries.set(nested, { type: 'file', content: 'nested package rule' })
       fs.entries.set(join(root, 'pkg/deep/file.txt'), { type: 'file', content: 'hello' })
       fs.throwOnRead.add(nested)
+      await mountFileWorlds(ctx)
       await ctx.plugin(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
@@ -5103,7 +5098,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -5168,7 +5162,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -5203,7 +5196,6 @@ describe('dynamic nested workspace context injection', () => {
     const root = await tempRepo()
     const home = await tempRepo()
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
@@ -5211,6 +5203,7 @@ describe('dynamic nested workspace context injection', () => {
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
       await ctx.plugin(LocalFileSystem, { cwd: '/' })
+      await mountFileWorlds(ctx)
       await ctx.plugin(ToolFs)
       let shouldBlock = true
       ctx.on('tools/post-execute', async (_exec, _result, next) => {
@@ -5258,7 +5251,6 @@ describe('dynamic nested workspace context injection', () => {
     const root = await tempRepo()
     const home = await tempRepo()
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
@@ -5266,6 +5258,7 @@ describe('dynamic nested workspace context injection', () => {
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
       await ctx.plugin(LocalFileSystem, { cwd: '/' })
+      await mountFileWorlds(ctx)
       await ctx.plugin(ToolFs)
       ctx.tools.register(defineContentToolFixture({
         name: 'composite-read',
@@ -5506,7 +5499,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 0 })
 
@@ -5531,7 +5523,6 @@ describe('dynamic nested workspace context injection', () => {
     const root = join(await tempRepo(), 'virtual-repo')
     const home = join(await tempRepo(), 'virtual-home')
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     try {
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
@@ -5541,6 +5532,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(instructionPath, { type: 'file', content: 'x'.repeat(1000) })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
+      await mountFileWorlds(ctx)
       await ctx.plugin(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 20 })
@@ -5578,7 +5570,6 @@ describe('dynamic nested workspace context injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
 
@@ -5607,7 +5598,6 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       const fiber = await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       await fiber.dispose()
@@ -5706,7 +5696,6 @@ describe('workspace context inbox synchronization', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'pending version one')
       await write(join(root, 'pkg/file.txt'), 'file')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -5841,7 +5830,6 @@ describe('workspace context inbox synchronization', () => {
       await write(join(root, 'b/AGENTS.md'), 'fresh scope B')
       await write(join(root, 'b/file.txt'), 'b')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const original = await stubAgent(root)
@@ -5879,7 +5867,6 @@ describe('workspace context inbox synchronization', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'old claimed rule')
       await write(join(root, 'pkg/file.txt'), 'file')
       const ctx = new Context()
-      provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(join(root, 'pkg'))

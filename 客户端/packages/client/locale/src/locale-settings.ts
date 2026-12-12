@@ -11,10 +11,10 @@ export const LOCALE_PREFERENCE_FIELD = 'preference'
 /** Accepted BCP 47-style language ids. */
 export const LOCALE_ID_PATTERN = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u
 
-/** Locale identifiers shipped by the browser client. */
+/** Chinese/English baseline required from typed dictionary owners; the Client plugin adds six selectable languages. */
 export const LOCALE_IDS = ['zh', 'en'] as const
 
-/** Locale identifier shipped by the browser client. */
+/** Required baseline dictionary id, not the complete selectable language catalog. */
 export type BuiltInLocaleId = typeof LOCALE_IDS[number]
 
 /** Open locale identifier accepted from language-pack plugins. */

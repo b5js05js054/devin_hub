@@ -27,6 +27,7 @@ import { DeepSeekAdapter } from '../src/adapter.ts'
 import { object } from '../src/replay.ts'
 import { DeepSeekFileStore } from '../src/file-store.ts'
 import * as Messages from '@deepseek-ai/dsh-llm-deepseek-api-key'
+import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 import * as AccountProvider from '@deepseek-ai/dsh-llm-deepseek-account'
 import { adapter, assemble, chunks, MODEL, options, prepareExtensions, server, sse, textEvents, user, sourceModuleLoader } from './helpers.ts'
 
@@ -280,6 +281,7 @@ describe('Cordis provider composition', () => {
     const { ctx, home } = await context()
     vi.stubEnv('DEEPSEEK_API_KEY', 'test-key')
     await ctx.plugin(LlmRuntime)
+    await ctx.plugin(DeepSeekAuth)
     await ctx.plugin(Messages, { baseURL: http.url })
     const model = 'deepseek-flash'
     const price = () => ctx.llm.imageRequestPricing('deepseek-official', model)!
@@ -312,6 +314,7 @@ describe('Cordis provider composition', () => {
     const modules = new Map<string, unknown>([
       ['@deepseek-ai/dsh-llm', LlmRuntime], ['@deepseek-ai/dsh-llm-deepseek-api-key', Messages], ['@deepseek-ai/dsh-llm-deepseek-account', AccountProvider],
       ['@deepseek-ai/dsh-credentials-local', LocalCredentials],
+      ['@deepseek-ai/dsh-deepseek-auth', DeepSeekAuth],
       ['@deepseek-ai/dsh-agent', AgentRegistry], ['@deepseek-ai/dsh-agent-loop', AgentLoop],
       ['@deepseek-ai/dsh-session', SessionStore], ['@deepseek-ai/dsh-session-projection', SessionProjectionRegistry],
       ['@deepseek-ai/dsh-system-prompt', SystemPrompt], ['@deepseek-ai/dsh-tools', ToolRuntime],
@@ -585,6 +588,7 @@ describe('Cordis provider composition', () => {
     vi.stubEnv('DEEPSEEK_BASE_URL', http.url)
     vi.stubEnv('DEEPSEEK_API_KEY', 'env-key')
     await ctx.plugin(LlmRuntime)
+    await ctx.plugin(DeepSeekAuth)
     const fiber = ctx.plugin(Messages)
     await fiber
     await chunks(ctx.llm.stream(options()))
@@ -608,22 +612,32 @@ it.each([
   ['https://custom.example.test', 'ambient-key'],
 ] as const)('selects account or API-key credentials from the actual endpoint %s', async (baseURL, expected) => {
   vi.stubEnv('DEEPSEEK_API_KEY', 'ambient-key')
+  const requestModel = 'deepseek-flash'
   const { ctx } = await context()
   // This consumer uses only resolveToken; the real provider owns origin validation in its own suite.
   ctx.provide('deepseekAccount', {
-    resolveToken: (url: string) => Promise.resolve(url === 'https://api.deepseek.com' ? 'account-token' : undefined),
+    resolveToken: (url: string) => Promise.resolve(new URL(url).origin === 'https://api.deepseek.com' ? 'account-token' : undefined),
   } as DeepSeekAccount)
   await ctx.plugin(LlmRuntime)
+  await ctx.plugin(DeepSeekAuth)
   await ctx.plugin(expected === 'account-token' ? AccountProvider : Messages, { baseURL })
-  const request = vi.fn<typeof fetch>((_input, init) => {
+  const request = vi.fn<typeof fetch>((input, init) => {
     const headers = new Headers(init?.headers)
     expect(headers.has('authorization')).toBe(false)
     expect(headers.get('x-api-key')).toBe(expected === 'account-token' ? null : expected)
     expect(headers.get('x-dsh-auth-token')).toBe(expected === 'account-token' ? expected : null)
     expect(init?.redirect).toBe('error')
+    if (String(input).endsWith('/models')) {
+      return Promise.resolve(Response.json({ data: [{ id: requestModel, api_capabilities: { anthropic_messages: {} } }] }))
+    }
+    expect(String(input)).toBe(`${baseURL}/v1/messages`)
     return Promise.resolve(new Response(sse(textEvents), { status: 200 }))
   })
   vi.stubGlobal('fetch', request)
-  await assemble(ctx.llm.stream(options({ provider: expected === 'account-token' ? 'deepseek-account' : 'deepseek-official' })))
-  expect(request).toHaveBeenCalledOnce()
+  const response = await assemble(ctx.llm.stream(options({
+    provider: expected === 'account-token' ? 'deepseek-account' : 'deepseek-official', model: requestModel,
+  })))
+  expect(response.assembler.finish.kind, JSON.stringify(response.assembler.finish)).toBe('stop')
+  expect(request.mock.calls.map(([input]) => String(input))).toEqual(expected === 'account-token'
+    ? [`${baseURL}/models`, `${baseURL}/v1/messages`] : [`${baseURL}/v1/messages`])
 })

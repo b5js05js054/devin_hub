@@ -25,6 +25,8 @@ import { LoadingIndicator } from './LoadingIndicator.tsx'
 import { hostFileOf } from './rpc.ts'
 import type { TextStore } from './store.ts'
 import type { DocumentContent } from './document/contract.ts'
+import type { FileActions } from '@deepseek-ai/dsh-client-ui-file-actions/types'
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { binaryDocumentPath, matchingDocumentPreviews } from './document/registry.ts'
 import type { DocumentPreviewDefinition } from './document/registry.ts'
 import { unviewableBinaryPath } from './document/unviewable.ts'
@@ -38,6 +40,8 @@ export type { LoadedPage } from './text/lines.ts'
 
 /** Private registration inputs; the framework binds the registry source to useDocumentPreviews. */
 export interface TextPreviewInjected extends TextInjected {
+  /** Shared original-byte save command, absent without the file-action plugin. */
+  readonly saveOriginal?: FileActions['save'] | undefined
   readonly hooks: { readonly documentPreviews: ObservableSnapshot<readonly DocumentPreviewDefinition[]> }
 }
 
@@ -57,7 +61,7 @@ export type TextPreviewProps =
 export function TextPreview({
   useTabInfo, useResource, useStore, actions, loadPage, reloadPages,
   loadAll, reloadAll, prepareRenderer, useDocumentPreviews, renderSlot, t,
-  addResource, setResources, readOriginal,
+  addResource, setResources, readOriginal, saveOriginal, useContextMenu,
 }: TextPreviewProps): ReactNode {
   const { tab } = useTabInfo()
   const { navigation, signal } = tab
@@ -93,8 +97,10 @@ export function TextPreview({
   const [menuOpen, setMenuOpen] = useState(false)
   const absolutePath = meta.value?.absolutePath ?? current?.complete?.absolutePath
   const displayPath = absolutePath ?? file.path
+  const menu = useContextMenu?.()
+  const fileMenu = menu?.getTriggerProps({ kind: 'file', value: { sessionId: file.sessionId, path: file.path } })
   const download = tab.visible && meta.status === 'live'
-    ? <DownloadOriginal key={JSON.stringify([tab.id, tab.contentId])} file={file} read={readOriginal} signal={signal} t={t} /> : null
+    ? <DownloadOriginal key={JSON.stringify([tab.id, tab.contentId])} file={file} read={readOriginal} signal={signal} t={t} save={saveOriginal} /> : null
   // Contributions that hand the file to the Host wait for its Host path.
   const fileOwner = absolutePath === undefined ? undefined : { absolutePath }
   // Every tab of this type is a `file` resource address, so its params are the
@@ -203,7 +209,7 @@ export function TextPreview({
     const { name: unsupportedName } = pathPartsOf(displayPath)
     return (
       <div className={css.preview} data-textpreview-state="unsupported" data-textpreview-url={tab.contentId}>
-        <div className={css.header}>
+        <div className={css.header} {...fileMenu}>
           <PathLabel path={displayPath} className={css.path} data-textpreview-path />
           {download}
           {fileOwner !== undefined && renderSlot('sidebar.right.tab.document.actions', fileOwner)}
@@ -266,7 +272,7 @@ export function TextPreview({
             </button>
           </p>
         )}
-      <div className={css.header}>
+      <div className={css.header} {...fileMenu}>
         <PathLabel path={displayPath} className={css.path} data-textpreview-path />
         {candidates.length > 1
           && (

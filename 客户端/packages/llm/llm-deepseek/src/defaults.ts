@@ -2,6 +2,8 @@
 
 /** Default maximum idle interval while an adapter stream read is outstanding. */
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000
+/** Hard encoded-byte limit for one request image, before base64 expansion or upload. */
+export const MAX_IMAGE_BYTES = 32 * 1024 * 1024
 /** Default combined request/response context capacity. */
 export const DEFAULT_CONTEXT_WINDOW = 1_000_000
 /** Default per-request output-token cap. */
@@ -20,5 +22,11 @@ export const DEFAULT_FILE_EXPIRY_SECONDS = 7 * 24 * 60 * 60
 export const DEFAULT_FILE_REFRESH_MARGIN_SECONDS = 60 * 60
 /** Default number of oldest harness-owned files removed on quota recovery. */
 export const DEFAULT_FILE_QUOTA_CLEANUP_BATCH = 100
+/** Default simultaneous Files resolutions per model request. */
+export const DEFAULT_FILE_UPLOAD_CONCURRENCY = 3
+/** Default additional attempts shared by throttling and quota recovery. */
+export const DEFAULT_FILE_UPLOAD_MAX_RETRIES = 2
+/** Default minimum delay after upload throttling. */
+export const DEFAULT_FILE_UPLOAD_RETRY_DELAY_MS = 500
 /** Default deadline for resolving one request image through the Files API. */
 export const DEFAULT_FILES_API_TIMEOUT_MS = 60_000

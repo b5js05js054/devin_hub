@@ -224,6 +224,9 @@ function mount(
           useSessionRetainInfo={() => undefined}
           useWorkspaces={props.useWorkspaces}
           {...allowAllAccess}
+          useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+          useMediaQuery={() => false}
+          useMobile={() => false}
           useProjection={(() => undefined)}
           useInput={useInput}
           inputActions={inputActions}
@@ -254,6 +257,9 @@ function mount(
           useSessionRetainInfo={() => undefined}
           useWorkspaces={props.useWorkspaces}
           {...allowAllAccess}
+          useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+          useMediaQuery={() => false}
+          useMobile={() => false}
           useProjection={(() => undefined)}
           useInput={useInput}
           inputActions={inputActions}
@@ -283,6 +289,9 @@ function mount(
           useSessionRetainInfo={() => undefined}
           useWorkspaces={props.useWorkspaces}
           {...allowAllAccess}
+          useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+          useMediaQuery={() => false}
+          useMobile={() => false}
           useProjection={(() => undefined)}
           useInput={useInput}
           inputActions={inputActions}
@@ -344,6 +353,9 @@ function mount(
       useSessionRetainInfo: () => undefined,
       useWorkspaces: bindSnapshotSelector(workspaces),
       ...allowAllAccess,
+      useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+      useMediaQuery: () => false,
+      useMobile: () => false,
       useProjection: (() => undefined),
       useComposerBlock: select => select(options.composerBlock),
       useInput,
@@ -376,6 +388,9 @@ function mount(
     useResource,
     useWorkspaces: bindSnapshotSelector(workspaces),
     ...allowAllAccess,
+    useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+    useMediaQuery: () => false,
+    useMobile: () => false,
     useProjection: (() => undefined),
     useInput,
     inputActions,

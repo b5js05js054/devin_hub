@@ -11,9 +11,13 @@ import { watch } from 'chokidar'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import z from '@deepseek-ai/schemastery'
-import { FileSystem, FsError, FsVersion } from '@deepseek-ai/dsh-fs'
+import { FileSystem, FsError, FsPatchError, FsVersion } from '@deepseek-ai/dsh-fs'
+import { applyHunks, type PatchHunk } from '@deepseek-ai/dsh-fs-patch'
+import { unlink } from 'node:fs/promises'
 import { trashNativePath } from '@deepseek-ai/dsh-native-command'
 import type {
+  FsDeleteOutcome,
+  FsMoveOutcome,
   FsDirEntry,
   FsEditOutcome,
   FsEditRequest,
@@ -22,12 +26,14 @@ import type {
   FsTarget,
   FsWriteIntent,
   FsWriteOutcome,
+  FsBytesWriteOutcome,
 } from '@deepseek-ai/dsh-fs'
 import {
   applyLiteralEdit,
   listDirectory,
   localDisplayPath,
   makeDirectoryExclusive,
+  mutationError,
   normalizeLineEndings,
   probe,
   probeNoFollow,
@@ -223,6 +229,35 @@ export class LocalFileSystem extends FileSystem {
     })
   }
 
+  override writeBytes(
+    target: FsTarget, content: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal,
+  ): Promise<FsBytesWriteOutcome> {
+    const bytes = Uint8Array.from(content)
+    const destination = { ...target }
+    const intent = expected === undefined ? undefined : { ...expected }
+    return this.withLock(destination.targetKey, async () => {
+      if (signal?.aborted) throw new FsError('write aborted', 'FS_ABORTED')
+      const existing = await probe(destination.targetKey)
+      if (existing !== null && existing.type !== 'file') {
+        throw new FsError(`cannot write "${destination.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
+      }
+      if (intent?.kind === 'replaceIfVersion' && existing?.version !== intent.version) {
+        throw new FsError(`cannot write "${destination.displayPath}": file changed since observation`, 'FS_STALE_VERSION')
+      }
+      if (intent?.kind === 'createIfAbsent' && existing !== null) {
+        throw new FsError(`cannot overwrite existing "${destination.displayPath}" without reading it first`, 'FS_NOT_OBSERVED')
+      }
+      await writeFileAtomic(
+        destination.targetKey, bytes, existing?.mode, signal, this.internals,
+        intent === undefined ? undefined : { displayPath: destination.displayPath, ...intent },
+      )
+      return {
+        operation: existing === null ? 'create' : 'update',
+        version: this.versionAfterWrite(await probe(destination.targetKey), destination),
+      }
+    })
+  }
+
   override async writeText(
     target: FsTarget,
     content: string,
@@ -329,6 +364,86 @@ export class LocalFileSystem extends FileSystem {
         after: edited.content,
       }
     })
+  }
+
+  override async patchText(
+    target: FsTarget, hunks: readonly PatchHunk[], expected?: { version: FsVersion }, signal?: AbortSignal,
+  ): Promise<FsEditOutcome> {
+    return this.withLock(target.targetKey, async () => {
+      const existing = await this.patchSource(target, expected, signal)
+      const original = await readForEdit(target.targetKey, target.displayPath, signal)
+      const result = applyHunks(original.content, hunks)
+      if (!result.ok) throw new FsPatchError(target.displayPath, result.failure)
+      const stored = withByteOrderMark(restoreLineEndings(result.after, original.lineEndings), original.byteOrderMark)
+      await writeFileAtomic(target.targetKey, stored, existing.mode, signal, this.internals,
+        { displayPath: target.displayPath, version: existing.version })
+      return { version: this.versionAfterWrite(await probe(target.targetKey), target), before: original.content, after: result.after }
+    })
+  }
+
+  override async deleteFile(target: FsTarget, expected?: { version: FsVersion }, signal?: AbortSignal): Promise<FsDeleteOutcome> {
+    return this.withLock(target.targetKey, async () => {
+      const existing = await this.patchSource(target, expected, signal)
+      const before = await readTextForDiff(target.targetKey, this.config.diffBasisMaxBytes, signal)
+      await this.removePatchSource(target, existing.version, signal)
+      return { before }
+    })
+  }
+
+  override async moveFile(
+    source: FsTarget, destination: FsTarget, options: Parameters<FileSystem['moveFile']>[2], signal?: AbortSignal,
+  ): Promise<FsMoveOutcome> {
+    if (source.targetKey === destination.targetKey) {
+      throw new FsError('cannot move a file to itself', 'FS_SAME_TARGET')
+    }
+    const [first, second] = source.targetKey < destination.targetKey
+      ? [source.targetKey, destination.targetKey] as const : [destination.targetKey, source.targetKey] as const
+    return this.withLock(first, () => this.withLock(second, async () => {
+      const existing = await this.patchSource(source, options.expectedSource, signal)
+      const original = await readForEdit(source.targetKey, source.displayPath, signal)
+      const applied = options.hunks === undefined
+        ? { ok: true as const, after: original.content } : applyHunks(original.content, options.hunks)
+      if (!applied.ok) throw new FsPatchError(source.displayPath, applied.failure)
+      const current = await probe(destination.targetKey)
+      if (current !== null && current.type !== 'file') throw new FsError('move destination is not a regular file', 'FS_NOT_REGULAR_FILE')
+      const intent = options.expectedDestination
+      if (intent?.kind === 'createIfAbsent' && current !== null) throw new FsError('move destination has not been read', 'FS_NOT_OBSERVED')
+      if (intent?.kind === 'replaceIfVersion' && current?.version !== intent.version) throw new FsError('move destination changed since it was read', 'FS_STALE_VERSION')
+      const before = current === null ? null : await readTextForDiff(destination.targetKey, this.config.diffBasisMaxBytes, signal)
+      const stored = withByteOrderMark(restoreLineEndings(applied.after, original.lineEndings), original.byteOrderMark)
+      await writeFileAtomic(destination.targetKey, stored, current?.mode, signal, this.internals,
+        intent === undefined ? undefined : { displayPath: destination.displayPath, ...intent })
+      const destinationOutcome: FsWriteOutcome = {
+        operation: current === null ? 'create' : 'update', before, after: applied.after,
+        version: this.versionAfterWrite(await probe(destination.targetKey), destination),
+      }
+      const sourceBefore = Buffer.byteLength(original.content, 'utf8') < this.config.diffBasisMaxBytes ? original.content : null
+      try {
+        // Destination publication is the commit point; cancellation cannot leave an unreported copy.
+        await this.removePatchSource(source, existing.version)
+      } catch (error) {
+        if (!(error instanceof FsError)) throw error
+        return { sourceBefore, destination: destinationOutcome, sourceDeleted: false,
+          sourceFailure: { code: error.code, message: error.message } }
+      }
+      return { sourceBefore, destination: destinationOutcome, sourceDeleted: true }
+    }))
+  }
+
+  private async patchSource(target: FsTarget, expected?: { version: FsVersion }, signal?: AbortSignal) {
+    if (signal?.aborted) throw new FsError('file mutation aborted', 'FS_ABORTED')
+    const existing = await probe(target.targetKey)
+    if (existing === null || (expected !== undefined && existing.version !== expected.version)) {
+      throw new FsError('file changed since it was read', 'FS_STALE_VERSION')
+    }
+    if (existing.type !== 'file') throw new FsError('not a regular file', 'FS_NOT_REGULAR_FILE')
+    return existing
+  }
+
+  private async removePatchSource(target: FsTarget, version: FsVersion, signal?: AbortSignal): Promise<void> {
+    await this.patchSource(target, { version }, signal)
+    if (signal?.aborted) throw new FsError('file removal aborted', 'FS_ABORTED')
+    try { await unlink(target.targetKey) } catch (error) { throw mutationError('delete', target.displayPath, error) }
   }
 
   /* v8 ignore next 5 -- the post-write probe finding the file absent requires a

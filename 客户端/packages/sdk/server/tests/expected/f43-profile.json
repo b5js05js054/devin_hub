@@ -1,0 +1,5 @@
+[
+  { "input": "hello", "text": "reply:hello", "reason": "completed" },
+  { "input": "/compact", "text": "compacted", "reason": "completed" },
+  { "input": "/plan choose", "text": "CSV", "reason": "completed" }
+]

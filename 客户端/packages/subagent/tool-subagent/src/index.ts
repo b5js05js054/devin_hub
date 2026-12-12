@@ -55,8 +55,8 @@ export interface Config extends PresetSelectionConfig {
    */
   toolName?: string
   /**
-   * Sample the Host `subagent-model-selection` setting for each new top-level
-   * Session and inherit that decision in its child Sessions.
+   * Read the Host's current explicit-route authorization and default child route
+   * for each delegation. Smart-routing roles remain Session-owned.
    */
   modelSelectionSettings?: boolean
   /**
@@ -179,9 +179,15 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
   const initialProvider = ctx.subagents.getProvider(config.provider)
   if (initialProvider !== undefined) assertSubagentProviderConfiguration(initialProvider)
 
-  const install = (runtimeCtx: Context, modelSelectionPolicy: ModelSelectionPolicy | undefined): void => {
-    const modelSelectionEnabled = modelSelectionPolicy !== undefined
-    if (modelSelectionPolicy !== undefined) registerListSubagentModels(runtimeCtx, modelSelectionPolicy)
+  const install = (runtimeCtx: Context, capturedPolicy: ModelSelectionPolicy | undefined): void => {
+    const readPolicy = (): ModelSelectionPolicy | undefined => {
+      if (!modelSelectionCapable) return undefined
+      const settings = runtimeCtx.get('subagentModelSelection')
+      if (settings?.allowedRoutes === undefined) return capturedPolicy
+      const routes = settings.allowedRoutes()
+      return routes === undefined ? undefined : { routes }
+    }
+    if (modelSelectionCapable) registerListSubagentModels(runtimeCtx, capturedPolicy, readPolicy)
     // Load order and HMR replacement can change provider availability while
     // this fiber remains active.
     let mounted: { subagentProvider: SubagentProvider; definition: ToolDefinition; disposeTool: () => void } | undefined
@@ -189,27 +195,31 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
       assertSubagentProviderConfiguration(subagentProvider)
       const wording = providerWording(subagentProvider.inheritsParentContext)
       const providerRouteDefaults = subagentProvider.agentRouteDefaults
-      const smartRoutingEnabled = modelSelectionPolicy?.smartRouting !== undefined
+      const smartRoutingEnabled = capturedPolicy?.smartRouting !== undefined
         && !subagentProvider.inheritsParentContext && subagentProvider.prepareContinuable !== undefined
       const selectionDescription = providerRouteDefaults !== undefined
         ? ' Child LLM selection is optional. Omit `provider`, `model`, and `reasoning_effort` to use configured child defaults and this provider\'s route defaults. Supply `provider` and `model` together after using `list_subagent_models` to inspect advertised routes and efforts. Changing the effective route without naming an effort uses the selected model\'s default effort.'
         : ' Child LLM selection is optional. Omit `provider`, `model`, and `reasoning_effort` to use configured child defaults and inherit compatible missing values from the parent Agent. Supply `provider` and `model` together after using `list_subagent_models` to inspect advertised routes and efforts. Changing the effective route without naming an effort uses the selected model\'s default effort.'
-      const choiceDescription = smartRoutingEnabled
+      const choiceDescription = () => smartRoutingEnabled
         ? ` ${SMART_SUBAGENT_ROUTING_GUIDANCE}`
-        : !modelSelectionEnabled ? ''
+        : readPolicy() === undefined ? ''
           : selectionDescription
             + (subagentProvider.inheritsParentContext
               ? ' Changing the route can prevent provider-side reuse of the inherited conversation prefix.'
               : '')
-      const definition = defineTool({
-        name: toolName,
-        description: wording.description
+      const baseDescription = wording.description
           + ' This tool starts an independently managed subagent and immediately returns its id. The runtime notifies you when it finishes.'
           + (subagentProvider.prepareContinuable !== undefined
             ? ' The child reports results with `send_message`; use `send_message` to steer it while running or continue its conversation after it finishes.'
             : ' The completion notice includes its final answer. This backend does not accept follow-up messages.')
-          + choiceDescription,
+      const definition = defineTool({
+        name: toolName,
+        description: baseDescription + choiceDescription(),
         parameters: {
+          name: {
+            type: 'string',
+            description: 'Optional sibling-unique short name: lower-case letters, digits and hyphens, starting with a letter, at most 32 characters; lead is reserved. Omitted names use agent-1, agent-2, and so on.',
+          },
           cwd: {
             type: 'string',
             description: 'Initial child working directory. Relative paths use your current directory; omitted inherits it. Later directory changes in either agent are independent.',
@@ -232,7 +242,7 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
             },
           },
           ...smartRoutingEnabled ? SUBAGENT_TASK_PARAMETERS : {},
-          ...modelSelectionEnabled && !smartRoutingEnabled ? {
+          ...modelSelectionCapable && !smartRoutingEnabled ? {
             provider: {
               type: 'string' as const,
               description: providerRouteDefaults !== undefined
@@ -261,6 +271,7 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
             properties: {
               kind: { type: 'string', required: true, const: 'activation' },
               subagentId: { type: 'string', required: true },
+              name: { type: 'string' },
             },
           },
           render: (_args, value) => [{ type: 'text', text: `started subagent ${value.subagentId}` }],
@@ -275,13 +286,25 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
 
           const agentPreset = presets.resolve(args as PresetSelectionRequest)
           const modelRequest = args as DelegationModelRequest
+          const modelSelectionPolicy = readPolicy()
+          const modelSelectionEnabled = modelSelectionPolicy !== undefined
+          if (smartRoutingEnabled && hasDelegationModelRequest(modelRequest)) {
+            throw new Error('smart subagent routing does not allow provider, model, or reasoning_effort overrides')
+          }
+          const settingsRoute = !smartRoutingEnabled && providerRouteDefaults === undefined
+            && config.agentOptions?.provider === undefined && config.agentOptions?.model === undefined
+            && !hasDelegationModelRequest(modelRequest) && modelSelectionCapable
+            ? runtimeCtx.get('subagentModelSelection')?.defaultRoute?.() : undefined
           const task = subagentTaskFromRequest(args as { task_kind?: string; task_complexity?: string })
-          const parentOptions = parentAgentOptionsForDelegation(parent)
+          const parentOptions = parent.model?.current() ?? parentAgentOptionsForDelegation(parent)
           const requiresRoutePreflight = !smartRoutingEnabled && (hasDelegationModelRequest(modelRequest)
-            || hasConfiguredLlmSelection(config.agentOptions))
-          const configuredChildAgentOptions = requiresRoutePreflight && providerRouteDefaults !== undefined
-            ? { ...providerRouteDefaults, ...config.agentOptions }
-            : config.agentOptions
+            || hasConfiguredLlmSelection(config.agentOptions) || settingsRoute !== undefined)
+          const { reasoningEffort: _configuredEffort, ...controls } = config.agentOptions ?? {}
+          const configuredChildAgentOptions = settingsRoute !== undefined
+            ? { ...controls, ...settingsRoute }
+            : requiresRoutePreflight && providerRouteDefaults !== undefined
+              ? { ...providerRouteDefaults, ...config.agentOptions }
+              : config.agentOptions
           const requestedChildAgentOptions = smartRoutingEnabled
             ? config.agentOptions?.maxTokens === undefined ? undefined : { maxTokens: config.agentOptions.maxTokens }
             : requestedAgentOptions(
@@ -306,7 +329,7 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
               parentOptions,
               requestedChildAgentOptions,
               exec.signal,
-              providerRouteDefaults === undefined,
+              providerRouteDefaults === undefined && settingsRoute === undefined,
             )
             if (runtimeCtx.subagents.getProvider(config.provider) !== subagentProvider) {
               throw new Error(`subagent provider "${config.provider}" changed while resolving the child LLM route; retry the delegation`)
@@ -327,12 +350,26 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
           const started = await runtimeCtx.subagents.startActivation({
             provider: config.provider,
             label: args.description,
+            ...args.name === undefined ? {} : { name: args.name },
             request,
             signal: exec.signal,
             delivery: 'parent',
           })
-          return { kind: 'activation' as const, subagentId: started.childId }
+          return { kind: 'activation' as const, subagentId: started.childId,
+            ...started.name === undefined ? {} : { name: started.name } }
         },
+      })
+      const enabledParameters = definition.parameters
+      const disabledParameters = {
+        ...enabledParameters,
+        properties: Object.fromEntries(Object.entries(enabledParameters['properties'] as Record<string, unknown>)
+          .filter(([name]) => !['provider', 'model', 'reasoning_effort'].includes(name))),
+      }
+      Object.defineProperty(definition, 'parameters', {
+        get: () => smartRoutingEnabled || readPolicy() !== undefined ? enabledParameters : disabledParameters,
+      })
+      Object.defineProperty(definition, 'description', {
+        get: () => baseDescription + choiceDescription(),
       })
       const disposeTool = runtimeCtx.effect(() => {
         const unregister = runtimeCtx.tools.register(definition)
@@ -407,8 +444,11 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
       + '@deepseek-ai/dsh-tool-subagent/model-selection-settings in the Host scope',
     )
   }
-  const selectForSession = (target: Session): ModelSelectionPolicy | undefined =>
-    captureSubagentModelSelection(ctx, target, modelSelectionCapable ? settings : undefined)
+  const selectForSession = (target: Session): ModelSelectionPolicy | undefined => {
+    if (!modelSelectionCapable) return undefined
+    if (settings?.allowedRoutes !== undefined && settings.allowedRoutes() === undefined) return undefined
+    return captureSubagentModelSelection(ctx, target, settings)
+  }
 
   if (session !== undefined) {
     install(ctx, selectForSession(session))
@@ -466,8 +506,8 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
     }
   }
   // The preset-scoped listener admits descendant Agents and installs the
-  // sampled tool definition in each Agent's own scope, so a later settings
-  // change cannot mutate a live session.
+  // tool definition in each Agent's own scope; explicit route policy stays live,
+  // while captured smart-routing roles remain Session-owned.
   ctx.on('agent/created', async ({ agent: created }) => {
     await installScoped(created)
   })

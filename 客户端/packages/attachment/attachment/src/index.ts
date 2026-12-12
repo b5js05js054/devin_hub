@@ -242,7 +242,9 @@ export abstract class AttachmentStore extends Service {
   /**
    * Generate or read one deterministic model-request version from the stored normalized image.
    * @param ref - durable provider-independent normalized attachment reference.
-   * @param target - route-chosen dimensions and byte target; an unmet byte target yields the smallest ladder output.
+   * @param target - maximum dimensions, optional axis caps, and hard/soft byte policies; at least one byte field is required.
+   * Soft-only misses retain the smallest quality candidate at the requested resolution. Hard-limit misses reduce resolution.
+   * @throws an AttachmentError if a hard limit cannot fit even a 1×1 image, or this provider is unavailable.
    * @param signal - optional cancellation.
    * @returns request bytes and the cache/upload identity covering every transform input.
    */

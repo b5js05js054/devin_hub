@@ -40,7 +40,7 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
-路由封装了 `PiAiAdapter`。授权令牌作为每次请求的密钥提供，模型列表缓存在内存中。模型名称优先使用去除首尾空白的后台 `label`，其次使用 `name`；名称缺失或等于 ID 时保留适配器的回退行为。计费只放在独立的 `badge` 中：免费模型或零倍率显示 `Free`，已知正倍率显示 `×N`。缺少分类不会把收费模型变成免费；请求 ID 与推理设置保持不变。
+路由封装了 `PiAiAdapter`。授权令牌作为每次请求的密钥提供，模型列表缓存在内存中。模型名称优先使用去除首尾空白的后台 `label`，其次使用 `name`；名称缺失或等于 ID 时保留适配器的回退行为。当 `free` 为真或 `ratio` 为零时，独立的 `badge` 显示 `Free`。其他模型按所属分类的分组倍率 `category_multiplier` 显示 `×N`，包括 `×0`。中继未下发分组倍率时不显示标记，不用输入价格代替。
 
 当 TypeScript `run_code` 是唯一声明的工具时，中继返回的完整 `write` 调用若含 `file_path`、`content` 和可选的文件审批字段，客户端会保留调用 ID，将其记录并执行为一次 `run_code`。程序将原参数传给 `tools.write`，成功后输出文件路径。嵌套写入遵循会话的文件权限和覆盖检查。参数不完整时保留原调用。
 

@@ -203,7 +203,7 @@ describe('connection node half', () => {
       await fiber.await()
       const connection = ctx.get('connection') as HostConnectionHandle
       const cookie = browserCookie(connection, 'localhost')
-      expect(connection.admit(fakeRequest({ host: 'localhost', cookie }))).toEqual({ peer: connection.browserPeer })
+      expect(connection.admit(fakeRequest({ host: 'localhost', cookie }))).toEqual({ peer: connection.browserPeer, purpose: 'browser' })
     } finally {
       await fiber.dispose()
     }
@@ -433,6 +433,30 @@ describe('connection node half', () => {
     await dispose()
   })
 
+  it('owns dedicated RPC routes in the registering consumer without requiring a WebServer injection', async () => {
+    const { ctx, routes, connection, dispose } = await mounted()
+    const consumer = ctx.plugin({ inject: ['connection'], apply(owner: Context) {
+      owner.connection.rpc.handle('/consumer-rpc', async (_endpoint, _payload, _signal, peer) => ({
+        ok: true, value: { principal: peer.principal.kind },
+      }))
+    } })
+    try {
+      await consumer.await()
+      const route = routes.find(candidate => candidate.path === '/consumer-rpc')
+      expect(route).toBeDefined()
+      if (route === undefined) throw new Error('consumer RPC route was not registered')
+      const response = fakeResponse()
+      await route.handler(fakePost({ host: 'localhost', cookie: browserCookie(connection, 'localhost') }, '/consumer-rpc/check', {
+        type: 'client-request', rpcId: RpcId('consumer-rpc'), method: 'check', payload: null,
+      }), response.response)
+      expect(response.state.status).toBe(200)
+      expect(JSON.parse(String(response.state.body))).toMatchObject({ result: { ok: true, value: { principal: 'owner' } } })
+      await consumer.dispose()
+      expect(routes.some(candidate => candidate.path === '/consumer-rpc')).toBe(false)
+      expect(routes.map(candidate => candidate.path)).toEqual([API_PATH, '/connect'])
+    } finally { await consumer.dispose(); await dispose() }
+  })
+
   it('provides a disposable dedicated RPC channel', async () => {
     const ctx = new Context()
     const routes: WebRoute[] = []
@@ -580,7 +604,7 @@ describe('connection node half', () => {
     expect(connection.admit(fakeRequest({ host: 'other.example' }))).toEqual({ rejection: 403 })
     expect(connection.admit(fakeRequest({ host: '127.0.0.1:3080' }))).toEqual({ rejection: 401 })
     const cookie = browserCookie(connection, '127.0.0.1:3080')
-    expect(connection.admit(fakeRequest({ host: '127.0.0.1:3080', cookie }))).toEqual({ peer: connection.browserPeer })
+    expect(connection.admit(fakeRequest({ host: '127.0.0.1:3080', cookie }))).toEqual({ peer: connection.browserPeer, purpose: 'browser' })
 
     const route = routes.find(candidate => candidate.path === API_PATH)!
     const request: ClientRequest = {
@@ -811,6 +835,7 @@ describe('operator-scoped connect', () => {
       const owner = host.connection.admitConnection(fakeRequest({ host: 'localhost', cookie: first.cookie }))
       if ('rejection' in owner) throw new Error('first socket was refused')
       expect(owner.peer).toBe(peer)
+      expect(owner.purpose).toBe('api')
       expect(host.connection.admitConnection(fakeRequest({ host: 'localhost', cookie: first.cookie })))
         .toEqual({ rejection: 409 })
       expect(admitted(host.connection, first.cookie)).toBe(peer)

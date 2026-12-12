@@ -13,6 +13,10 @@
 
 | 记录 | 所属包 | 用途 | 载荷与源码 |
 |---|---|---|---|
+| `plugin:client-ui-sidechat/forked` | `@deepseek-ai/dsh-client-ui-sidechat` | An independent side conversation created from this source. | <code>SidechatForkedRecord</code> · [`packages/experimental/client-ui-sidechat/src/types.ts`](../packages/experimental/client-ui-sidechat/src/types.ts) |
 | `plugin:translator/request` | `@deepseek-ai/dsh-experimental-translator` | Provider-independent translation input, retained before dispatch. | <code>TranslationRequestRecord</code> · [`packages/experimental/translator/src/types.ts`](../packages/experimental/translator/src/types.ts) |
 | `plugin:translator/result` | `@deepseek-ai/dsh-experimental-translator` | Successful translation, retained before it is returned to the consumer. | <code>TranslationResultRecord</code> · [`packages/experimental/translator/src/types.ts`](../packages/experimental/translator/src/types.ts) |
 | `plugin:worktree/isolation` | `@deepseek-ai/dsh-experimental-worktree` | Child-owned worktree identity and whole cleanup outcome; no automatic merge. | <code>IsolationRecord</code> · [`packages/experimental/worktree/src/isolation-state.ts`](../packages/experimental/worktree/src/isolation-state.ts) |
+| `plugin:timeline/report` | `@deepseek-ai/dsh-timeline` | Settled report retained within the configured history limit. | <code>{ readonly version: 1; readonly report: TimelineReport; readonly maxReports: number; }</code> · [`packages/experimental/timeline/src/types.ts`](../packages/experimental/timeline/src/types.ts) |
+| `plugin:timeline/report-request` | `@deepseek-ai/dsh-timeline` | Reporting window admitted to the owning Agent. | <code>{ readonly version: 1; readonly request: ReportRequest; }</code> · [`packages/experimental/timeline/src/types.ts`](../packages/experimental/timeline/src/types.ts) |
+| `plugin:timeline/tree` | `@deepseek-ai/dsh-timeline` | Committed task tree and idempotent tool receipt. | <code>TimelineTreeRecord</code> · [`packages/experimental/timeline/src/types.ts`](../packages/experimental/timeline/src/types.ts) |

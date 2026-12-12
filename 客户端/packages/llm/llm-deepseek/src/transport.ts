@@ -3,6 +3,16 @@
 import { COMPACTION_REFUSED_CODE, contextOverflowCode, isQuotaExceededError, LlmError, ProviderRequestId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 
+/** Parse the positive Retry-After delay shared by Messages and Files.
+ * @param headers - response headers; omission means no provider delay.
+ * @returns a positive finite millisecond delay, or undefined for an absent or invalid header.
+ */
+export function retryAfterMs(headers?: Headers): number | undefined {
+  const retry = headers?.get('retry-after')
+  const delay = retry == null ? NaN : /^\d+(?:\.\d+)?$/u.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()
+  return Number.isFinite(delay) && delay > 0 ? delay : undefined
+}
+
 /** Read only provider error fields used by bounded Files recovery.
  * @param raw - decoded HTTP error response.
  * @returns code, type, and message text, without unrelated response fields.
@@ -44,12 +54,11 @@ export function providerError(
     else if ((status !== undefined && status >= 500) || ['api_error', 'overloaded_error'].includes(type)) code = 'SERVER'
     else code = status === undefined ? 'SERVER' : `HTTP_${status}`
   }
-  const retry = headers?.get('retry-after')
-  const delay = retry == null ? NaN : /^\d+(?:\.\d+)?$/u.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()
+  const delay = retryAfterMs(headers)
   const id = headers?.get('request-id') ?? headers?.get('x-request-id') ?? headers?.get('x-deepseek-request-id')
   return new LlmError(message, code, {
     ...status === undefined ? {} : { status },
     ...id ? { requestId: ProviderRequestId(id) } : {},
-    ...Number.isFinite(delay) && delay > 0 ? { providerRetryAfterMs: delay } : {},
+    ...delay === undefined ? {} : { providerRetryAfterMs: delay },
   })
 }

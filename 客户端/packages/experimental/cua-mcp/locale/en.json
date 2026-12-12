@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Computer Use MCP",
+    "description": "Standalone cua-mcp profile for external MCP clients, not a Web bundle. Native providers require explicit preparation and authorization."
+  }
+}

@@ -3,6 +3,7 @@ import type { Volatile } from '@deepseek-ai/cordis'
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import { captureSmartSubagentRoute, resolveSmartSubagentOptions } from './smart-routing.ts'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
 import {
@@ -26,15 +27,18 @@ export interface Config {
   enabled: Volatile<boolean>
   /** Initial route list inherited when the user document does not override it. */
   allowedModels: Volatile<AllowedModelRoute[]>
+  /** Child route used when a delegation names none; omission inherits the parent. */
+  defaultModel?: Volatile<AllowedModelRoute | undefined>
   /** Optional automatic role selection, sampled only for new Sessions. */
   smartRouting?: Volatile<SmartSubagentRoutingSettings | undefined>
 }
 
-/** Singleton settings owner read when delegation tools are composed for a Session. */
+/** Host settings owner for live route authorization, child defaults, and captured smart roles. */
 export class SubagentModelSelectionConfig extends Service {
   static Config = z.object({
     enabled: z.boolean().default(false).volatile(),
     allowedModels: z.array(AllowedModelRouteSchema).default([]).volatile(),
+    defaultModel: (AllowedModelRouteSchema as z<AllowedModelRoute | undefined>).default(undefined).volatile(),
     smartRouting: SmartSubagentRoutingSettingsSchema.volatile(),
   })
 
@@ -72,6 +76,32 @@ export class SubagentModelSelectionConfig extends Service {
         return resolveSmartSubagentOptions(llm, route, spec.request.task, requested, spec.signal)
       })
     })
+  }
+
+  /**
+   * Read allowed routes for the next delegation. Disabled settings do not read or validate routes.
+   * @returns Detached authorized routes, or undefined when selection is disabled.
+   * @throws {SubagentError} INVALID_MODEL_SELECTION_SETTINGS when enabled routes are empty or invalid.
+   */
+  allowedRoutes(): AllowedModelRoute[] | undefined {
+    if (!this.config.enabled.get()) return undefined
+    const routes = this.config.allowedModels.get()
+    try {
+      assertAllowedModelRoutes(routes)
+      if (routes.length === 0) throw new Error('enabled subagent model selection requires at least one allowed model')
+    } catch (error) {
+      throw new SubagentError(error instanceof Error ? error.message : String(error), 'INVALID_MODEL_SELECTION_SETTINGS')
+    }
+    return routes.map(route => ({ ...route }))
+  }
+
+  /**
+   * Read the default child route independently of explicit-selection authorization.
+   * @returns A detached route, or undefined when no child default is configured.
+   */
+  defaultRoute(): AllowedModelRoute | undefined {
+    const route = this.config.defaultModel?.get()
+    return route === undefined ? undefined : { provider: route.provider, model: route.model }
   }
 
   /**

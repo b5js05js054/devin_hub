@@ -1,0 +1,8 @@
+- id: native
+  name: cordis:external-native
+- id: resources
+  name: cordis:resources
+- id: sidebar
+  name: cordis:sidebar
+- id: preview
+  name: cordis:preview

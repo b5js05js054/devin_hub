@@ -85,6 +85,9 @@ const standard: GlobalStandardProps = {
   useResource,
   useWorkspaces: hook(workspaces),
   ...allowAllAccess,
+  useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+  useMediaQuery: () => false,
+  useMobile: () => false,
 }
 
 type MenuRowProps = PropsRuntime<'sidebar.workspaces.session.menu.item'> & PropsLocale<'workspace'>

@@ -11,6 +11,16 @@ import {
 const names = Object.values(EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS)
 
 describe('experimental package identities', () => {
+  it.each(['shared-texture', 'frame-forwarding', 'client-ui-office-frame-forwarding', 'office-frame-forwarding-bundle'])(
+    'classifies the optional native preview package %s independently of its retained name', (suffix) => {
+      const name = `@deepseek-ai/dsh-${suffix}`
+      expect(isExperimentalPackageName(name)).toBe(true)
+      expect(hasExperimentalPackageReference(`${name}/client`)).toBe(true)
+      expect(experimentalPackageRecordNamespace(name)).toBe(suffix)
+      expect(isExperimentalPackageName(`${name}-unrelated`)).toBe(false)
+    },
+  )
+
   it.each([...names, '@deepseek-ai/dsh-experimental-terminal-bundle'])('recognizes %s independently of installation layout', (name) => {
     expect(isExperimentalPackageName(name)).toBe(true)
     for (const reference of [name, `${name}/client`, `${name}@1.2.3`, `npm:${name}@1.2.3`, `workspace:${name}@*`,

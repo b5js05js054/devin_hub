@@ -53,6 +53,8 @@ export interface BootMessage {
   maxLogBytes: number
   /** Byte cap for the rendered completion value. */
   maxValueBytes: number
+  /** Skip completion JSON validation and value transport when true; omission preserves canonical returns. */
+  discardCompletion?: boolean
   /**
    * The namespaces to materialize inside the program (globals + names;
    * functions stay host-side). See {@link Namespace}.
@@ -229,7 +231,7 @@ void _rosterSubsetOfUnion
  * the Python side carries via a functional `TypedDict`).
  */
 const WIRE_FRAME_FIELD_ROLES = {
-  BootMessage: { type: 'required', cpuSeconds: 'required', addressSpaceBytes: 'required', maxLogBytes: 'required', maxValueBytes: 'required', namespaces: 'required' },
+  BootMessage: { type: 'required', cpuSeconds: 'required', addressSpaceBytes: 'required', maxLogBytes: 'required', maxValueBytes: 'required', discardCompletion: 'optional', namespaces: 'required' },
   Namespace: { global: 'required', names: 'required', errorClass: 'optional' },
   RunMessage: { type: 'required', program: 'required' },
   BootAckMessage: { type: 'required' },

@@ -2347,6 +2347,7 @@ export class PythonPtcRuntime extends PtcRuntime {
         addressSpaceBytes: this.config.addressSpaceMb * 1024 * 1024,
         maxLogBytes: this.config.maxLogBytes,
         maxValueBytes: this.config.maxValueBytes,
+        ...request.discardCompletion === undefined ? {} : { discardCompletion: request.discardCompletion },
         namespaces: [...bindings].map(([global, namespace]) => ({
           global,
           names: Object.keys(namespace.functions),

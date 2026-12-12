@@ -25,6 +25,30 @@ function file(overrides: Record<string, unknown> = {}) {
 }
 
 describe('DeepSeekFilesClient', () => {
+  it.each(['1.5', new Date(Date.now() + 60_000).toUTCString()])('retains Retry-After from an HTTP 429 response: %s', async (retryAfter) => {
+    const client = new DeepSeekFilesClient({
+      baseURL: 'https://files.example', headers: {},
+      fetch: async () => new Response('not-json', { status: 429, headers: { 'retry-after': retryAfter } }),
+    })
+    const error = await client.retrieve(DeepSeekFileId('one')).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(DeepSeekFilesError)
+    if (!(error instanceof DeepSeekFilesError)) throw error
+    expect(error.failure.providerRetryAfterMs).toBeGreaterThan(0)
+    if (retryAfter === '1.5') expect(error.failure.providerRetryAfterMs).toBe(1_500)
+  })
+
+  it('preserves caller cancellation while reading an error response body', async () => {
+    const controller = new AbortController()
+    const reason = new Error('cancel error response')
+    const client = new DeepSeekFilesClient({ baseURL: 'https://files.example', headers: {},
+      fetch: async () => new Response(new ReadableStream({ start(body) {
+        controller.abort(reason)
+        body.error(reason)
+      } }), { status: 429 }),
+    })
+    await expect(client.retrieve(DeepSeekFileId('one'), controller.signal)).rejects.toBe(reason)
+  })
+
   describe('successful response JSON', () => {
     it.each((['upload', 'list', 'retrieve', 'delete'] as const).flatMap(operation =>
       ['', '{"id":'].map(body => ({ operation, body })),

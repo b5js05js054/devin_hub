@@ -43,7 +43,10 @@ export class NodePtcRuntime extends PtcRuntime {
   private readonly inMemory?: InMemoryExecution
   private readonly processes: PolicyProcesses
 
-  override get programFormat(): 'function-body' | 'repl' { return this.inMemory ? 'repl' : 'function-body' }
+  override get programFormat(): 'function-body' | 'repl' | 'scoped-repl' | 'script' {
+    if (this.config.executionMode === 'vm-script') return 'script'
+    return this.inMemory ? this.config.replScoped ? 'scoped-repl' : 'repl' : 'function-body'
+  }
   override get executionInstructions(): string {
     if (this.inMemory) return this.inMemory.executionInstructions
     return 'The program is the body of an async TypeScript function; only erasable syntax is accepted, with no enum or namespaces. Type annotations are advisory. Top-level await and return are supported. Emit output with console.log(...) or return a lossless JSON value. Only printed values and the returned value become program output. Each call runs in a fresh Node process. Node APIs are available through await import(...). Relative paths use the supplied working directory; process.env starts empty. Direct filesystem access follows this execution\'s sandbox policy.'
@@ -54,11 +57,11 @@ export class NodePtcRuntime extends PtcRuntime {
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
-    this.config = { ...config, launch: resolveLaunch(config.launch) } as ResolvedConfig
+    this.config = { ...config, scriptPersistence: config.scriptPersistence ?? false, replScoped: config.replScoped ?? config.executionMode === 'persistent-in-memory', launch: resolveLaunch(config.launch) } as ResolvedConfig
     validateConfig(this.config)
     this.processes = new PolicyProcesses(ctx)
-    if (this.config.executionMode === 'persistent-in-memory') {
-      this.inMemory = new InMemoryExecution(ctx, this.config, this.processes)
+    if (this.config.executionMode === 'persistent-in-memory' || this.config.executionMode === 'vm-script') {
+      this.inMemory = new InMemoryExecution(ctx, this.config, this.processes, this.reportStateLoss)
     }
     ctx.effect(() => async () => {
       this.disposed = true
@@ -67,6 +70,8 @@ export class NodePtcRuntime extends PtcRuntime {
       await Promise.all(active.map(run => run.finished))
     }, 'Node ptc-runtime cleanup')
   }
+
+  override get retainsState(): boolean { return this.config.executionMode === 'persistent-in-memory' || this.config.scriptPersistence }
 
   override get sandboxMode(): SandboxMode | undefined { return this.ctx.sandboxPolicy.defaultMode }
 
@@ -147,8 +152,6 @@ export class NodePtcRuntime extends PtcRuntime {
     let confined: ConfinedArgv | undefined
     let settled = false
     let timedOut = false
-    let outputOverflow = false
-    let overflowResult: PtcRunResult | undefined
     let stderr = ''
     let parsing = true
     const wallTimer = spec.timeoutMs === null ? undefined
@@ -178,8 +181,7 @@ export class NodePtcRuntime extends PtcRuntime {
         } catch (error: unknown) {
           failure = { kind: 'worker-exit', message: `managed process cleanup failed: ${messageOf(error)}` }
         }
-        const outcome = outputOverflow ? overflowResult ?? output.limit(logs)
-          : failure === undefined ? output.success(logs, value) : output.failure(logs, failure)
+        const outcome = failure === undefined ? output.success(logs, value) : output.failure(logs, failure)
         result.resolve({ ...outcome, sandbox: { ...sandbox } })
       })()
     }
@@ -208,6 +210,7 @@ export class NodePtcRuntime extends PtcRuntime {
           ...binding.errorClass ? { errorClass: binding.errorClass } : {},
         })),
         maxOutputBytes: this.config.maxOutputBytes,
+        ...spec.discardCompletion === undefined ? {} : { discardCompletion: spec.discardCompletion },
       }
       const executable = await this.ctx.subprocess.resolveExecutable(this.config.launch.executable, undefined, signal)
       // Abort callbacks can settle execution before or during an awaited operation.
@@ -235,12 +238,7 @@ export class NodePtcRuntime extends PtcRuntime {
         throw new Error('subprocess provider did not supply the requested control and output pipes')
       }
       const admit = (text: string): void => {
-        if (outputOverflow) return
-        if (!output.admit(text, logs)) {
-          outputOverflow = true
-          overflowResult = output.limit([...logs, text])
-          finish({ kind: 'output-limit', message: `outer output exceeded ${this.config.maxOutputBytes} bytes` })
-        }
+        output.admit(text, logs)
       }
       const stdoutDecoder = new TextDecoder('utf-8', { ignoreBOM: true })
       const stderrDecoder = new TextDecoder('utf-8', { ignoreBOM: true })
@@ -287,8 +285,9 @@ export class NodePtcRuntime extends PtcRuntime {
             if (typeof raw.text !== 'string') { protocolFailure('invalid log frame'); return }
             admit(raw.text)
             return
-          case 'output-limit': outputOverflow = true; finish(); return
+          case 'output-limit': output.truncated = true; return
           case 'done': {
+            if (raw.outputTruncated === true) output.truncated = true
             if (raw.error !== undefined) {
               if (!record(raw.error) || typeof raw.error.message !== 'string' || (raw.error.kind !== 'exception' && raw.error.kind !== 'invalid-output' && raw.error.kind !== 'output-limit')) { protocolFailure('invalid terminal error'); return }
               const failure = { kind: raw.error.kind, message: raw.error.message } as PtcRunFailure
@@ -296,7 +295,6 @@ export class NodePtcRuntime extends PtcRuntime {
                 sandbox.denied = confined.denialSignatures.some(signature =>
                   failure.message.toLowerCase().includes(signature.toLowerCase()))
               }
-              if (failure.kind === 'output-limit') outputOverflow = true
               finish(failure)
               return
             }

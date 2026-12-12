@@ -20,7 +20,8 @@ export interface SessionFormatHeader extends SessionFormatJsonObject {
   readonly cwd?: string
   readonly parentSession?: string
   readonly isSeeded: boolean
-  readonly origin?: 'subagent'
+  /** Current side chats are ordinary Sessions; historical codecs retain their own admission rules. */
+  readonly origin?: 'subagent' | 'side'
   readonly delegationDepth: number
   readonly agentPreset?: string
 }

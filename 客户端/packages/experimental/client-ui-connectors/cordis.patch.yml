@@ -1,0 +1,4 @@
+# The catalog does not install an app connector or start authorization.
+- insert:
+    - id: client-ui-connectors
+      name: '@deepseek-ai/dsh-experimental-client-ui-connectors'

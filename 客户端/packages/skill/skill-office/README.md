@@ -1,5 +1,5 @@
 ---
-description: "Progressive Office authoring and CLI operation skills for document workflows."
+description: "Unified Office instructions with compatible authoring and CLI skill names."
 kind: "package-reference"
 ---
 
@@ -9,128 +9,42 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The catalog lists the Office router and six authoring or operation skills. Full instructions load on demand. Authoring skills use the selected Python libraries; operation skills supply the configured Node and LibreOffice Kit CLI paths. SDK and Desktop mount the skill provider and dependency query separately.
+`office` is the primary workflow for creating, reading, editing, and validating Word, PowerPoint, and Excel files, rendering documents or PDFs, converting formats, and refreshing formula caches. When [document tools](../../document/tool-document/README.md) are mounted, a successful skill load enables their three calls on the next model step.
 
-## Table of Contents
-
-- [Use this package](#use-this-package)
-  - [Progressive loading](#progressive-loading)
-- [Understand the implementation](#understand-the-implementation)
-- [Further Exploration](#further-exploration)
-- [Model Experience](#model-experience)
-- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
-- [Dev Note](#dev-note)
-
------
-
-<a id="use-this-package"></a>
 ## Use this package
 
-Mount the skill provider beside the skill registry and `dsh-tool-skill`. The provider supplies skill instructions; operation skills append absolute interpreter and CLI paths when loaded.
-
-```yaml
-- name: '@deepseek-ai/dsh-skill-office'
-
-```
+Mount this provider beside the skill registry and `dsh-tool-skill`; mount the document tools and [Office kit](../../document/office-kit/README.md) for shared rendering, conversion, and recalculation. The provider registers instructions only. The ordinary skill loader records loaded content; PTC programs must print or return the skill result to expose it to the model.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `assetRoot` | Carrier resources or packaged `assets/` | Absolute directory containing the seven skill folders. |
-| `node` | Host Node.js | Standalone Node executable for operation skills; packaged carriers supply it explicitly. |
-| `cli` | Installed Kit CLI | Absolute CLI entry; `false` disables operation execution. |
+| `assetRoot` | Packaged `assets/` | Absolute directory containing skill folders. |
+| `legacySkills` | `false` | Expose only `office`. Set `true` to enable six legacy model/user skill names. |
+| `node` | Host Node.js | Standalone Node executable for legacy CLI workflows; packaged carriers supply it. |
+| `cli` | Installed Kit CLI | Absolute legacy CLI entry; `false` explicitly disables legacy CLI instructions. |
 
-Invalid skill assets reject registration. Authoring instructions do not resolve renderer paths; loading operation instructions validates existing interpreter and CLI files without preparing engines. Bash or PowerShell owns approvals, sandboxing, cancellation, and output management. Resources and execution tools must refer to the same host.
+Setting `legacySkills: true` retains `office-docx`, `office-pptx`, `office-xlsx`, `office-render`, `office-recalculate`, and `office-export-pdf`. Their existing files, instructions, resource paths, direct invocations, and configured CLI execution remain available. Disabling legacy names affects discovery and loading, not the files shipped in the package. The unified entry uses document tools; the old operation entries retain their explicit CLI workflow for deployments using that API.
 
-<a id="progressive-loading"></a>
-### Progressive loading
+Invalid selected assets reject registration before any candidate is published. Setting `legacySkills: false` requires only the `office` asset. CLI paths are resolved and validated only when a legacy operation skill loads; loading `office` never requires a standalone Node executable or CLI. The shell continues to own approvals, sandboxing, and output management for legacy CLI commands. Resources and executors must refer to the same host.
 
-The model chooses skills from the task; the host does not inject complete instructions based on file extensions. All seven skills are listed and loadable by name through `skill` or explicit user invocation. Requested appearance changes, including spreadsheet cell fills and text alignment, require rendering even without an explicit visual-check request; an explicit request to skip rendering takes precedence. Pure operations can enter the corresponding skill directly.
-
-```mermaid
-flowchart TD
-    A["Initial catalog: seven Office summaries"]
-    A -->|Non-Office task| N["Continue without loading Office instructions"]
-    A -->|Office task| B["skill(office): task routing"]
-
-    B -->|Create or edit| C["skill(office-docx / office-pptx / office-xlsx)"]
-    C --> D["Author and validate content, structure and data"]
-    D -->|No additional operation needed| F["Deliver"]
-
-    B -->|Images, visual inspection, or appearance changes| R["skill(office-render)"]
-    D -->|Images, visual inspection, or appearance changes| R
-    R --> RC["Shell: render into a private workspace temporary directory"]
-    RC -->|Usable preview| V["Inspect requested images"]
-    V --> F
-    RC -->|Failed or blank preview| L["Report content checks and unfinished visual inspection separately"]
-    L --> F
-
-    B -->|Formula recalculation| X["skill(office-recalculate)"]
-    D -->|Formula recalculation| X
-    X --> XC["Shell: CLI recalculate and verify values"]
-    XC --> F
-
-    B -->|PDF export| P["skill(office-export-pdf)"]
-    D -->|PDF export| P
-    P --> PC["Shell: CLI convert"]
-    PC --> F
-```
-
-New files and content, data, or formula edits do not require rendering solely because they include incidental basic formatting. Preview images use a private, randomly named temporary directory inside the workspace and are removed after inspection; replies report the inspection in text without linking them. PDF export validates the command result and `%PDF-` signature without searching for PDF readers. Loaded instructions remain in session history after an operation finishes. The diagram describes ordinary presets across supported clients; it does not change the shell-only definition of minimal or sdk-minimal.
-
------
-
-<a id="understand-the-implementation"></a>
-## Understand the implementation
-
-<details>
-<summary>Implementation internals — click to expand</summary>
-
-The provider reads descriptions at registration and bodies on demand. Registry precedence, scope, and invocation permissions apply to every skill. Each loaded skill includes its resource directory for relative references. Disposal unregisters all candidates.
-
-The provider registers no tools or activation projection. Loaded skill results remain logged through the generic skill loader. In PTC programs, print or return the full `tools.skill(...)` result so its instructions reach the model. Resume and fork use existing session history and tool declaration reconciliation. Interpreter and CLI paths are resolved only when an operation skill is loaded.
-
-| File | Responsibility |
-|---|---|
-| [`src/index.ts`](src/index.ts) | Resource registration and unchanged skill bodies. |
-
-| [`assets/`](assets/) | Router and six subskills. |
-
-</details>
-
------
-
-<a id="further-exploration"></a>
-## Further Exploration
-
-- [Skill registry](../skill/README.md) — discovery and precedence.
-- [Skill tool](../tool-skill/README.md) — model catalogs and loaded bodies.
-- [File delivery](../../deliverables/tool-present/README.md) — current source-path delivery.
-
------
-
-<a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through `dsh-tool-skill`, which renders the initial Office summary and returns routing or selected subskill instructions from `skill(name)`.
+### Skill catalog and loaded instructions
+
+#### What the model sees
+
+Only skill summaries enter the initial catalog. Full content is loaded on demand and retained through the existing Session history. The unified entry supplies authoring cautions, original-file preservation, and next-step document-tool guidance. The default catalog contains only `office`; explicit legacy compatibility preserves seven summaries. No new request, tool, or file is created by loading this provider.
+
+#### Token effect
+
+The default catalog retains one summary; `legacySkills: true` retains seven for compatibility. Loaded bodies add only the selected instructions; no independent model request is made.
 
 #### KV Cache effect
 
-Skill results append to history without changing tool declarations, and loaded text or images remain after an operation finishes. Character estimates use `ceil(characters / 4)`: the summary is at most 50 tokens and the router body at most 200; authoring bodies are at least 35% smaller than the combined authoring and operation guides. Skill wrappers, the generic catalog, shell declarations, and `load_workspace_dependencies` are separate costs, and these estimates are not server usage.
+Loaded skill results append to history. Document-tool activation and request reconciliation belong to the document-tool package, not this provider.
 
 ## Known Limitations and Deferred Work
 
-<a id="known-limitations-and-deferred-work"></a>
-
-- The provider does not install authoring libraries.
-- LibreOffice output can differ from native Office applications.
-- Legacy, encrypted, and macro-enabled files need an appropriate separate workflow.
-
-<a id="dev-note"></a>
-### Dev Note
-
-<details>
-<summary>Working context for maintainers — click to expand</summary>
-
-None.
-
-</details>
+- Legacy invocations require explicit `legacySkills: true`; their published assets and CLI workflows remain available.
+- Keeping loaded instructions does not guarantee PTC tool activation survives resume; load `office` again when its calls are missing.
+- Authoring libraries do not render pages or calculate formulas. Rendering fidelity and formula caches require the configured document service or the explicit legacy CLI workflow.
+- The provider does not install Python libraries, LibreOffice Kit engines, or replacement renderers, and does not verify generated documents itself.

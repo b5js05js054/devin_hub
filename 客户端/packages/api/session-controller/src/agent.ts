@@ -282,11 +282,21 @@ export class ApiSessionAgentController {
   }
 
   /**
-   * Install or return the Session-local model selection used by prompt assembly.
+   * Read the driver-owned selection, or install a legacy reference for another Agent implementation.
    * @param agent - live Agent that owns the selection.
-   * @returns the installed mutable selection reference.
+   * @returns a driver-backed selection facade or the installed legacy reference.
    */
   selectionFor(agent: Agent): InstalledSelection {
+    const model = agent.model
+    if (model !== undefined) {
+      const defaults = this.ctx.agentDefaultModel
+      return {
+        get current() { return model.current() ?? defaults.currentSelection() },
+        set current(selection) { model.select(selection) },
+        assembled: undefined,
+        consume: () => false,
+      }
+    }
     const installed = this.selections.get(agent)
     if (installed !== undefined) return installed
     const projectionState = this.ctx.sessionProjections.stateOf(agent.session, 'modelSelection')
@@ -332,11 +342,15 @@ export class ApiSessionAgentController {
   }
 
   /**
-   * Commit and cache one validated selection for the next prompt assembly.
+   * Commit one validated selection through the driver, or record it for a legacy Agent.
    * @param agent - live Agent that owns the selection.
    * @param selection - validated selection to record and apply.
    */
   selectForNextRequest(agent: Agent, selection: AgentModelSelection): void {
+    if (agent.model !== undefined) {
+      agent.model.select(selection)
+      return
+    }
     agent.session.append('model/selection', selection)
     this.selectionFor(agent).current = selection
   }
@@ -583,6 +597,7 @@ export class ApiSessionAgentController {
   }
 
   private installSelection(agent: Agent): void {
+    if (agent.model !== undefined) return
     this.selectionFor(agent)
   }
 

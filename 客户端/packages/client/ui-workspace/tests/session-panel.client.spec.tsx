@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, createEvent, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect } from 'vitest'
 import { ClientRoster } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/roster.ts'
 import { createClientTest } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/vitest.ts'
@@ -8,6 +8,7 @@ import type {} from '../src/client/index.ts'
 import type { SessionFollowRequest, SessionProjectionValues } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { JobFollowRequest, JobListRequest, JobView } from '@deepseek-ai/dsh-api-job-controller/types'
 import type {} from '@deepseek-ai/dsh-client-ui-subagent/types'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session/types'
 
 const SESSION = SessionId('session-information')
@@ -34,7 +35,7 @@ const roster = ClientRoster.of([
   ...[
     'api-gateway', 'api-job-controller', 'api-remote-access', 'api-session-controller', 'api-workspace-controller',
     'client-connection', 'client-file-upload', 'client-locale', 'client-resources', 'client-shortcuts',
-    'client-ui-conversation', 'client-ui-jobs', 'client-ui-layout', 'client-ui-renderer', 'client-ui-session',
+    'client-ui-chat', 'client-ui-input-trigger', 'client-ui-conversation', 'client-ui-jobs', 'client-ui-layout', 'client-ui-renderer', 'client-ui-session',
     'client-ui-settings', 'client-ui-sidebar-right', 'client-ui-subagent', 'client-ui-theme', 'client-ui-workspace',
     'typert-registry',
   ].map(name => ({ name: '@deepseek-ai/dsh-' + name, inject: [], immediately: false })),
@@ -152,6 +153,38 @@ test('orders registered sections and removes a section when its plugin unloads',
   expect(headings()).toEqual(['Environment', 'Files'])
   expect(panel.queryByText('Checks are up to date')).toBeNull()
   expect(panel.getByText('One file changed')).toBeTruthy()
+}, 60_000)
+
+test('dismisses an overlay from outside without changing the docking preference', async ({ selected: _selected }) => {
+  const trigger = await screen.findByRole('button', { name: 'Session information' })
+  fireEvent.click(trigger)
+  const panel = await screen.findByRole('complementary', { name: 'Session information' })
+  expect(panel.getAttribute('data-session-panel')).toBe('overlay')
+  fireEvent.pointerDown(document.body)
+  expect(screen.queryByRole('complementary', { name: 'Session information' })).toBeNull()
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+}, 60_000)
+
+test('drags a section beside another without moving Environment and persists the shared order', async ({ selected: _selected }) => {
+  fireEvent.click(await screen.findByRole('button', { name: 'Session information' }))
+  const panel = await screen.findByRole('complementary', { name: 'Session information' })
+  const files = within(panel).getByRole('region', { name: 'Files' })
+  const checks = within(panel).getByRole('region', { name: 'Checks' })
+  const head = within(checks).getByRole('heading', { name: 'Checks' }).parentElement!
+  expect(head.draggable).toBe(true)
+  const transfer = { setData: () => {}, effectAllowed: '', dropEffect: '' }
+  fireEvent.dragStart(head, { dataTransfer: transfer })
+  const over = createEvent.dragOver(files, { dataTransfer: transfer })
+  Object.defineProperty(over, 'clientY', { value: -1 })
+  fireEvent(files, over)
+  const drop = createEvent.drop(files, { dataTransfer: transfer })
+  Object.defineProperty(drop, 'clientY', { value: -1 })
+  fireEvent(files, drop)
+  const titles = () => within(panel).getAllByRole('heading', { level: 3 }).map(heading => heading.textContent)
+  expect(titles().slice(0, 3)).toEqual(['Environment', 'Checks', 'Files'])
+  expect(localStorage.getItem('dsh.workspace.view.v5')).toContain('checks-test')
+  const environment = within(panel).getByRole('region', { name: 'Environment' })
+  expect(within(environment).getByRole('heading', { name: 'Environment' }).parentElement!.draggable).toBe(false)
 }, 60_000)
 
 test('shows bound subagents and jobs with expert identity and preserves the sidebar route', async ({ selected, mock }) => {

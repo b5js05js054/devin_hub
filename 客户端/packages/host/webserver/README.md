@@ -60,11 +60,13 @@ Set `compression: 'gzip'` to wrap eligible socket-backed responses without chang
 
 `register(route)` adds a named `exact` or `prefix` HTTP route, `registerUpgrade(route)` adds an upgrade route for an exact pathname, and both return a disposer that removes the registration. A duplicate path within either table throws — route patterns are a composition-level contract, so a collision is a misconfiguration. HTTP matching is exact over the whole table, then longest prefix, then the fallback handler; upgrades match exactly and unmatched connections are closed.
 
+The `webserver/request` waterfall runs before named-route and fallback dispatch. A listener may own a matching response; every other request must delegate with `await next()`. Listeners are scoped to their plugin fiber and do not claim the fallback seat. Upgrades do not pass through this event.
+
 ### The fallback seat
 
 `registerFallback(handler)` claims the one handler for every request no named route matches. A second registration throws; while no fallback is registered the server answers 404. In the shipped Web composition the [SPA dist server](../frontend-static/README.md) owns the seat and calls `renderIndex` on every index response it renders.
 
-Index startup inputs are two layers. `collectIndexInjections()` gathers a fresh injection table — one `webserver/index-inject` emit per call, each subscriber pushing its current rows — and `renderIndex(html)` renders those rows into the index.html body before applying the raw `tapIndex(transform)` transforms in registration order. A `script-preload` row renders an advisory classic-script preload link. Static deployments carry the same rows in their boot payload. `applyIndexTaps(html)` applies only the raw transforms; it is the escape hatch for markup no row expresses.
+Index startup inputs are two layers. `collectIndexInjections()` gathers a fresh injection table — one `webserver/index-inject` emit per call, each subscriber pushing its current rows — and `renderIndex(html)` renders those rows into the index.html body before applying the raw `tapIndex(transform)` transforms in registration order. A `script-preload` row renders an advisory classic-script preload link. Static deployments carry the same rows in their boot payload. `collectIndexInjections(request?)` and `renderIndex(html, request?)` pass an optional `IncomingMessage` to injection listeners without authenticating it or retaining identity. The fallback owner passes the current request after its own authentication; callers without an HTTP request retain the one-argument rendering and request-free boot behavior. `applyIndexTaps(html)` applies only the raw transforms; it is the escape hatch for markup no row expresses.
 
 ### Behavior under failure
 

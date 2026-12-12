@@ -42,6 +42,10 @@ The service defines account operations and reconnectable state snapshots. The pl
 
 Account model failures with `ACCOUNT_SIGN_IN_REQUIRED` emit `deepseek-account/model-sign-in-required`; the Client receives this live event for sign-in guidance. Other request errors do not emit it.
 
+`getNotifications` returns unconsumed server notifications and `nextPollAfterSeconds` without reading profile data. `getNotificationContent` reads localized content, including consumed notifications, without reporting an interaction. `reportNotificationEvent` sends an explicit `displayed`, `cta_clicked`, or `dismissed` event; true means the request was accepted, not that the server consumed the notification. The provider does not poll, report, or retry events automatically. Reads return null and reports return false while signed out or after a grant change; other failures reject. Notification values contain plain text, supported actions, a nullable display deadline, and optional JSON business data, never Host credentials.
+
+These three methods are required on every `DeepSeekAccount` provider; custom providers must implement them when adopting this definition. Existing account operations retain their names and behavior.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

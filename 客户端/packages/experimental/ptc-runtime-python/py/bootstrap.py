@@ -1352,6 +1352,7 @@ async def _run(channel: ProtocolChannel) -> None:
                     view = view[_os_write_local(channel._fd, view):]
 
     max_value_bytes = int(boot["maxValueBytes"])
+    discard_completion = boot.get("discardCompletion") is True
     done: dict[str, Any] | str
     try:
         # filename="<model>" keeps the source label consistent with the later
@@ -1395,7 +1396,7 @@ async def _run(channel: ProtocolChannel) -> None:
         # the value frame's peak stands alone against the address space.
         flush_out()
         flush_err()
-        done = done_with_value_bound(value, max_value_bytes)
+        done = {"type": "done"} if discard_completion else done_with_value_bound(value, max_value_bytes)
     except _BaseException as exc:  # noqa: BLE001 -- report every failure to host; `_BaseException` is a pre-program local, not a rebindable module global
         done = {
             "type": "done",

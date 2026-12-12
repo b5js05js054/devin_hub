@@ -218,6 +218,7 @@ function standaloneProps(
   const inputActions: InputActions = {
     captureInsertion: () => ({ start: 0, end: 0, draftRev: 0 }),
     insertText: () => false,
+    insertQuote: () => false,
     setDraft: () => {},
     persistDraft: () => {},
     addAttachments: () => false,
@@ -236,6 +237,9 @@ function standaloneProps(
     useSessionRetainInfo: () => undefined,
     useWorkspaces: emptyWorkspaces(),
     ...allowAllAccess,
+    useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+    useMediaQuery: () => false,
+    useMobile: () => false,
     useConversation: bindSnapshotSelector(createSnapshotStore(conversationSnapshot(trajectory))),
     useInput: bindSnapshotSelector(input),
     inputActions,
@@ -279,11 +283,13 @@ async function bench(snapshot = historySnapshot(NODES)) {
     chat: createSnapshotStore<ChatSnapshot | undefined>(undefined),
     trajectory: trajectoryStore,
     'tool-todo-history': createSnapshotStore<ConversationViewSnapshotMap['tool-todo-history'] | undefined>(undefined),
+    stats: createSnapshotStore<ConversationViewSnapshotMap['stats'] | undefined>(undefined),
   }
   const binding: ConversationBinding = {
     snapshot: conversationStore,
     openTurn: createSnapshotStore<number | undefined>(undefined),
     activate: () => {},
+    setInheritedHistoryFolded: () => { throw new Error('Trajectory fixture does not fold inherited history') },
     target: target => targetSources[target],
   }
   vi.spyOn(uiConversation, 'binding').mockReturnValue(binding)
@@ -347,6 +353,7 @@ function mount(fixture: Awaited<ReturnType<typeof bench>>) {
   const inputActions: InputActions = {
     captureInsertion: () => ({ start: 0, end: 0, draftRev: 0 }),
     insertText: () => false,
+    insertQuote: () => false,
     setDraft: vi.fn(),
     persistDraft: vi.fn(),
     addAttachments: vi.fn(() => false),
@@ -367,6 +374,9 @@ function mount(fixture: Awaited<ReturnType<typeof bench>>) {
     useSessionRetainInfo: () => undefined,
     useWorkspaces,
     ...allowAllAccess,
+    useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+    useMediaQuery: () => false,
+    useMobile: () => false,
     useProjection,
     useInput,
     inputActions,

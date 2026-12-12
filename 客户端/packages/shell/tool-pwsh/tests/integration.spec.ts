@@ -9,7 +9,10 @@
  * gate.
  */
 
-import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import Worlds from '@deepseek-ai/dsh-execution-world'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -17,6 +20,8 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session/types'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
@@ -45,7 +50,7 @@ function call(name: string, args: unknown, agentObj?: object, signal?: AbortSign
     callId: ToolCallId(`it-${++callCounter}`),
     name,
     arguments: args,
-    ...agentObj ? { agent: agentObj as never } : {},
+    ...agentObj ? { agent: Object.assign(agentObj, { ctx }) as never } : {},
   })
 }
 
@@ -60,9 +65,12 @@ describe.skipIf(!hasPwsh)('pwsh tool over the real pwsh executor', () => {
 
     ctx = new Context()
 
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(LocalFileSystem)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectory)
+    await ctx.plugin(Worlds)
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(ToolJobs)
     await ctx.plugin(LocalSubprocessRuntime)
@@ -77,7 +85,10 @@ describe.skipIf(!hasPwsh)('pwsh tool over the real pwsh executor', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
-  const agent = () => ({ session: { header: { id: 'session-int', cwd: dir } } })
+  const agent = () => {
+    const id = SessionId('session-int')
+    return { ctx, session: Session.create(id, undefined, { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd: dir, isSeeded: false }) }
+  }
 
   it('runs a command and returns stdout with no marker on a clean exit', async () => {
     const result = await call('pwsh', { command: 'Write-Output hi', description: 'say hi' }, agent())

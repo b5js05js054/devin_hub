@@ -96,6 +96,9 @@ function props(
     useWorkspaces: unused,
     useResource: unused,
     ...allowAllAccess,
+    useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+    useMediaQuery: () => false,
+    useMobile: () => false,
     useProjection: unused,
     useConversation: unused,
     useInput: unused,
@@ -104,6 +107,7 @@ function props(
     inputActions: {
       captureInsertion: unused,
       insertText: unused,
+      insertQuote: unused,
       setDraft: unused,
       persistDraft: unused,
       addAttachments: unused,

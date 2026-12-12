@@ -1,0 +1,2 @@
+.form { display: grid; gap: 16px; min-width: min(420px, 70vw); color: var(--dsw-alias-label-primary); }
+.form label { display: grid; gap: 8px; }

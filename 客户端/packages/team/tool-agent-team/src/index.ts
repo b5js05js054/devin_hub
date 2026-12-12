@@ -1,0 +1,516 @@
+/** Scoped model-facing tools for the opt-in Agent Teams runtime. */
+
+import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
+import { parentAgentOptionsForDelegation } from '@deepseek-ai/dsh-subagent'
+import {
+  ChildAgentOptionsSchema,
+  SUBAGENT_TASK_PARAMETERS,
+  SMART_SUBAGENT_ROUTING_GUIDANCE,
+  subagentTaskFromRequest,
+  SubagentPresetSelection,
+  assertAllowedModelSelection,
+  captureSubagentModelSelection,
+  hasConfiguredLlmSelection,
+  hasDelegationModelRequest,
+  preflightChildLlmRoute,
+  requestedAgentOptions,
+  registerListSubagentModels,
+  subagentModelSelectionProjectionDefinition,
+  subagentSmartRoutingProjectionDefinition,
+} from '@deepseek-ai/dsh-subagent/internal'
+import type { DelegationModelRequest, ModelSelectionPolicy, PresetSelectionConfig, PresetSelectionRequest } from '@deepseek-ai/dsh-subagent/internal'
+import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
+import { TeamTaskId } from '@deepseek-ai/dsh-agent-team'
+import type { TeamMemberView } from '@deepseek-ai/dsh-agent-team'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerWaitAgent } from '@deepseek-ai/dsh-tool-subagent-control/internal/wait-agent'
+import type { InferValue, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+
+/** Cordis plugin name. */
+export const name = 'tool-agent-team'
+/** Services required by the Team tool plugin. */
+export const inject = ['agents', 'agentTeams', 'tools', 'systemPrompt', 'subagents', 'sessionProjections', 'subagentModelDiscovery']
+
+/** Tool routing configuration. */
+export interface Config extends PresetSelectionConfig {
+  /** Register `interrupt_agent` and its policy guidance. Defaults to true; false leaves the domain API available. */
+  readonly interrupt?: boolean
+  /** Continuable-subagent provider used for fresh teammates. */
+  readonly freshProvider?: string
+  /** Continuable-subagent provider used for completed-prefix fork teammates. */
+  readonly forkProvider?: string
+  /** Child LLM defaults for fresh teammates; omitted fields inherit compatible parent values. */
+  readonly agentOptions?: AgentOptions
+  /** Sample the same Host route-selection preference used by ordinary subagents for each Session. */
+  readonly modelSelectionSettings?: boolean
+}
+
+/** Loader schema for the opt-in Team tool plugin. */
+export const Config: z<Config> = z.object({
+  interrupt: z.boolean().default(true),
+  freshProvider: z.string().default('spawn'),
+  forkProvider: z.string().default('fork'),
+  agentOptions: ChildAgentOptionsSchema,
+  modelSelectionSettings: z.boolean().default(false),
+  agentPreset: z.string().min(1),
+  allowedAgentPresets: (z.array(z.string().min(1)).min(1) as z<string[] | undefined>).default(undefined),
+})
+
+type ResolvedConfig = Config & Required<Pick<Config, 'interrupt' | 'freshProvider' | 'forkProvider'>>
+
+/** Model-facing collaboration guidance shared by Lead and teammates. */
+function teamPolicy(interrupt: boolean): string {
+  return `Agent Teams is available in this session
+
+The Team Lead and all local subagents share one task board. Edits in a shared checkout are visible to the other agents working there. Split write work into disjoint scopes, record expected write scopes on shared tasks, and use task dependencies when work must be ordered. Write-scope overlap is advisory, not a lock.
+
+Prefer read/edit/write for file changes. If a file operation returns FS_STALE_VERSION, read the current file, rebase your intended change onto the new content, and retry. Bash, formatters, code generators, and scripts are not fully protected by the filesystem version guard; coordinate them explicitly and have the Lead review the final diff and run tests.
+
+Use list_agents to find local experts, including those still working. Copy the exact target into send_message or the shared task owner field. Formal teammates have names. A local expert has a unique named path or legacy subagent:<session id> target and a description that can match another expert.${interrupt ? ' The Lead can use interrupt_agent with a formal teammate name.' : ''} send_message steers a running target at its nearest step boundary and starts or resumes an inactive target. inactive means no turn is executing; it does not describe task completion, success, failure, or waiting for other agents. provisioning means member creation is in progress; failed means member creation failed. A peer message starts with its sender name. A successful send does not mean the recipient has processed it. Shared-task workflow is list, get, claim with the current revision, perform the work, then complete. Task readiness never starts an owner. Before wait_agent, use list_agents and send_message to wake each required inactive member. wait_agent observes your next-step inbox without consuming it; new pending input returns immediately, otherwise it waits for new input or timeout. It never wakes a member or observes task-board changes. Input reaches the model only after code execution finishes; repeated waits in one tool call ignore input already reported by that call. Re-list after wakeup or timeout. The Lead must wait for required teammates before giving the final answer.`
+}
+
+/**
+ * One model-facing roster row. The Lead pseudo-row omits the
+ * teammate-only provisioning fields, so only identity, role, status, and
+ * diagnostics are required.
+ */
+const MEMBER_VIEW_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    target: { type: 'string', required: true },
+    role: { type: 'string', required: true, enum: ['lead', 'teammate', 'subagent'] },
+    status: { type: 'string', required: true, enum: ['running', 'inactive', 'provisioning', 'failed'] },
+    description: { type: 'string' },
+    provider: { type: 'string' },
+    context: { type: 'string', enum: ['fresh', 'fork'] },
+    model: { type: 'string' },
+    diagnostics: { type: 'array', required: true, items: { type: 'string' } },
+  },
+} as const
+
+/** Expose the member name as its model-facing target. */
+function modelMember<R extends TeamMemberView['role']>(member: TeamMemberView & { role: R }): InferValue<typeof MEMBER_VIEW_SCHEMA> & { role: R } {
+  const { id: _id, name, ...details } = member
+  return { target: name, ...details }
+}
+
+/** One shared task, matching the public `TeamTaskView`. */
+const TASK_VIEW_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string', required: true },
+    revision: { type: 'integer', required: true },
+    subject: { type: 'string', required: true },
+    description: { type: 'string', required: true },
+    status: { type: 'string', required: true, enum: ['pending', 'in_progress', 'completed', 'deleted'] },
+    ownerName: { type: 'string' },
+    blockedBy: { type: 'array', required: true, items: { type: 'string' } },
+    writeScopes: { type: 'array', required: true, items: { type: 'string' } },
+    ready: { type: 'boolean', required: true },
+    writeScopeWarnings: { type: 'array', required: true, items: { type: 'string' } },
+  },
+} as const
+
+const SPAWN_VALUE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    member: {
+      ...MEMBER_VIEW_SCHEMA, required: true,
+      properties: { ...MEMBER_VIEW_SCHEMA.properties, role: { type: 'string', required: true, enum: ['teammate'] } },
+    },
+  },
+} as const
+
+const MEMBER_LIST_VALUE_SCHEMA = { type: 'array', items: MEMBER_VIEW_SCHEMA } as const
+
+const SEND_VALUE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    sent: { type: 'boolean', required: true, const: true },
+    messageId: { type: 'string', required: true },
+  },
+} as const
+
+const INTERRUPT_VALUE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    previousStatus: { type: 'string', required: true, enum: ['running', 'inactive'] },
+  },
+} as const
+
+const TASK_LIST_VALUE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    tasks: { type: 'array', required: true, items: TASK_VIEW_SCHEMA },
+    nextCursor: { type: 'integer' },
+  },
+} as const
+
+/**
+ * Declare one canonical output schema with compact model-facing JSON. Every
+ * Team result is a fixed record, so the declared schema is what makes the
+ * compiler check `execute` against the value the model is promised.
+ * @param schema - canonical value schema for one tool.
+ * @returns the `output` declaration accepted by {@link defineTool}.
+ */
+function jsonOutput<const S extends ValueSchemaSpec>(schema: S): {
+  schema: S
+  render: (args: unknown, value: InferValue<S>) => [{ type: 'text'; text: string }]
+} {
+  return {
+    schema,
+    render: (_args: unknown, value: InferValue<S>) => [{ type: 'text', text: JSON.stringify(value) }],
+  }
+}
+
+/** Recover the exact caller guaranteed by Agent-scoped tool discovery. */
+function callingAgent(agent: Agent | undefined, toolName: string): Agent {
+  /* v8 ignore next 2 -- Team tools are registered only in an exact Agent scope, so discovery supplies this carrier. */
+  if (agent === undefined) throw new Error(`${toolName} requires a calling Agent`)
+  return agent
+}
+
+/** Register the complete Team tool set in one exact Agent scope. */
+function install(
+  agent: Agent,
+  ctx: Context,
+  config: ResolvedConfig,
+  presets: SubagentPresetSelection,
+  selectionPolicy: ModelSelectionPolicy | undefined,
+): () => void {
+  const scoped = agent.ctx
+  const disposers: Array<() => unknown> = []
+  const register = (disposer: () => unknown): void => { disposers.push(disposer) }
+  try {
+    if (selectionPolicy !== undefined) register(registerListSubagentModels(scoped, selectionPolicy))
+    register(scoped.systemPrompt.section({
+      name: 'team:policy',
+      order: scoped.systemPrompt.getSectionOrder('TEAM_POLICY'),
+      text: selectionPolicy?.smartRouting === undefined
+        ? teamPolicy(config.interrupt)
+        : `${teamPolicy(config.interrupt)}
+
+${SMART_SUBAGENT_ROUTING_GUIDANCE}`,
+    }))
+    register(scoped.systemPrompt.context({
+      name: 'team:identity',
+      order: scoped.systemPrompt.getContextOrder('TEAM_IDENTITY'),
+      required: true,
+      text: () => {
+        const { role, name } = ctx.agentTeams.membership(agent)
+        const findTarget = 'Use list_agents({}) to find member targets. Copy the recipient\'s target into send_message.'
+        if (role === 'lead') return `You are the Team Lead named "lead".\n${findTarget}`
+        const identity = role === 'teammate'
+          ? `You are teammate "${name}".`
+          : `You are a local subagent with target "${name}". You share the Lead's task board.`
+        return `${identity}\nYour Team Lead is named "lead".\nTo message your Team Lead, use send_message({ target: "lead", message: "..." }).\n${findTarget}`
+      },
+    }))
+
+    register(scoped.tools.register(defineTool({
+      name: 'spawn_teammate',
+      description: 'Create one named, durable teammate. Only the Team Lead may call this tool.',
+      parameters: {
+        name: { type: 'string', required: true, description: 'Unique lower-kebab-case teammate name.' },
+        description: { type: 'string', required: true, description: 'Short description of the delegated responsibility.' },
+        prompt: { type: 'string', required: true, description: 'Complete initial task for the teammate.' },
+        ...SUBAGENT_TASK_PARAMETERS,
+        context: {
+          type: 'string',
+          enum: ['fresh', 'fork'],
+          description: 'fresh starts without Lead history; fork inherits completed Lead turns and cannot select another preset. Defaults to fresh.',
+        },
+        ...presets.choices === undefined ? {} : {
+          agent_preset: { type: 'string' as const, enum: [...presets.choices], description: presets.description + ' Fresh teammates only; forks inherit the Lead preset.' },
+        },
+        ...selectionPolicy === undefined ? {} : {
+          provider: { type: 'string' as const, description: 'Allowed child LLM provider. Supply together with model; omit both to use configured child defaults.' },
+          model: { type: 'string' as const, description: 'Allowed exact child model id. Supply together with provider.' },
+          reasoning_effort: { type: 'string' as const, description: 'Adapter-owned effort for the selected child route. Omit to retain a compatible effort or use the new route default.' },
+        },
+      },
+      output: jsonOutput(SPAWN_VALUE_SCHEMA),
+      async execute(args, exec) {
+        const agent = callingAgent(exec.agent, 'spawn_teammate')
+        const context = args.context ?? 'fresh'
+        const task = subagentTaskFromRequest(args)
+        const presetRequest = args as PresetSelectionRequest
+        if (context === 'fork' && presetRequest.agent_preset !== undefined) {
+          throw new Error('fork teammates inherit the Lead preset and cannot select agent_preset')
+        }
+        const agentPreset = context === 'fresh' ? presets.resolve(presetRequest) : undefined
+        const provider = context === 'fork' ? config.forkProvider : config.freshProvider
+        const subagentProvider = ctx.subagents.getProvider(provider)
+        if (subagentProvider === undefined) throw new Error(`subagent provider "${provider}" is not registered`)
+        if (context === 'fresh') presets.assertProvider(subagentProvider)
+        const modelRequest = args as DelegationModelRequest
+        const smartRouting = selectionPolicy?.smartRouting !== undefined && context === 'fresh'
+          && subagentProvider.prepareContinuable !== undefined && !subagentProvider.inheritsParentContext
+        const configured = context === 'fresh' ? config.agentOptions : undefined
+        const requiresPreflight = !smartRouting
+          && (hasDelegationModelRequest(modelRequest) || hasConfiguredLlmSelection(configured))
+        const parentOptions = parentAgentOptionsForDelegation(agent)
+        const providerDefaults = subagentProvider.agentRouteDefaults
+        const options = smartRouting
+          ? configured?.maxTokens === undefined ? undefined : { maxTokens: configured.maxTokens }
+          : requestedAgentOptions(
+            parentOptions,
+            requiresPreflight && providerDefaults !== undefined ? { ...providerDefaults, ...configured } : configured,
+            modelRequest,
+            selectionPolicy !== undefined,
+          )
+        if (!smartRouting) assertAllowedModelSelection(selectionPolicy, parentOptions, options, modelRequest)
+        if (options !== undefined && !subagentProvider.capabilities.agentOptions) {
+          throw new Error(`subagent provider "${provider}" does not support child agentOptions`)
+        }
+        if (requiresPreflight) {
+          const llm = ctx.get('llm')
+          if (llm === undefined) throw new Error('cannot resolve the selected child LLM route because the `llm` service is unavailable')
+          await preflightChildLlmRoute(llm, parentOptions, options, exec.signal, providerDefaults === undefined)
+          if (ctx.subagents.getProvider(provider) !== subagentProvider) {
+            throw new Error(`subagent provider "${provider}" changed while resolving the child LLM route; retry the delegation`)
+          }
+        }
+        exec.signal.throwIfAborted()
+        const result = await ctx.agentTeams.spawnTeammate(agent, {
+          name: args.name,
+          description: args.description,
+          prompt: [{ type: 'text', text: args.prompt }],
+          context,
+          provider,
+          ...task === undefined ? {} : { task },
+          ...options === undefined ? {} : { agentOptions: options },
+          ...agentPreset === undefined ? {} : { agentPreset },
+          signal: exec.signal,
+        })
+        return { member: modelMember(result.member) }
+      },
+    })))
+
+    register(scoped.tools.register(defineTool({
+      name: 'send_message',
+      description: 'Send one message to another Team member. A running target receives it at the nearest step boundary; an inactive target starts or resumes a turn. Returns an accepted inbox messageId, not a read, processing, or completion receipt.',
+      parameters: {
+        target: { type: 'string', required: true, description: 'Use lead, a formal teammate name, or the exact subagent:<session id> target from list_agents.' },
+        message: { type: 'string', required: true, description: 'Self-contained message for the target.' },
+      },
+      output: jsonOutput(SEND_VALUE_SCHEMA),
+      async execute(args, exec) {
+        const { messageId } = await ctx.agentTeams.sendMessage(callingAgent(exec.agent, 'send_message'), {
+          target: args.target,
+          content: [{ type: 'text', text: args.message }],
+          signal: exec.signal,
+        })
+        return { sent: true, messageId }
+      },
+    })))
+
+    register(scoped.tools.register(defineTool({
+      name: 'list_agents',
+      description: 'List the Lead, formal teammates and addressable local experts. Each expert has a unique target and its launch label as description. inactive means no turn is executing, not a task result. provisioning and failed describe member creation.',
+      parameters: {},
+      output: jsonOutput(MEMBER_LIST_VALUE_SCHEMA),
+      async execute(_args, exec) {
+        const caller = callingAgent(exec.agent, 'list_agents')
+        const members = ctx.agentTeams.listMembers(caller)
+        const known = new Set(members.map(member => member.id))
+        const root = ctx.subagents.rootOf(caller)
+        const descendants = await ctx.subagents.listDescendants(root.id, exec.signal)
+        for (const entry of descendants) {
+          if (entry.kind !== 'child' || entry.mode !== 'continuable' || known.has(entry.id)) continue
+          known.add(entry.id)
+          members.push({ id: entry.id, name: entry.path ?? `subagent:${entry.id}`, role: 'subagent',
+            description: entry.label, diagnostics: [],
+            status: ctx.agents.get(entry.id)?.status === 'running' ? 'running' : 'inactive' })
+        }
+        return members.map(modelMember)
+      },
+    })))
+
+    register(registerWaitAgent(scoped))
+
+    if (config.interrupt) {
+      register(scoped.tools.register(defineTool({
+        name: 'interrupt_agent',
+        description: 'Interrupt one teammate\'s current turn while preserving its pending inbox. Team Lead only.',
+        parameters: {
+          target: { type: 'string', required: true, description: 'Formal teammate name from spawn_teammate or a list_agents row with role teammate.' },
+        },
+        output: jsonOutput(INTERRUPT_VALUE_SCHEMA),
+        execute(args, exec) {
+          return Promise.resolve(ctx.agentTeams.interrupt(callingAgent(exec.agent, 'interrupt_agent'), args.target))
+        },
+      })))
+    }
+
+    register(scoped.tools.register(defineTool({
+      name: 'team_task_create',
+      description: 'Create one unowned pending task on the shared Team task board.',
+      parameters: {
+        subject: { type: 'string', required: true, description: 'Concise task title.' },
+        description: { type: 'string', required: true, description: 'Complete task details and acceptance criteria.' },
+        blocked_by: { type: 'array', items: { type: 'string' }, description: 'Task ids that must complete first.' },
+        write_scopes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Advisory workspace-relative file or directory prefixes this task expects to modify.',
+        },
+      },
+      output: jsonOutput(TASK_VIEW_SCHEMA),
+      async execute(args, exec) {
+        return await ctx.agentTeams.createTask(callingAgent(exec.agent, 'team_task_create'), {
+          subject: args.subject,
+          description: args.description,
+          ...args.blocked_by === undefined ? {} : { blockedBy: args.blocked_by.map(TeamTaskId) },
+          ...args.write_scopes === undefined ? {} : { writeScopes: args.write_scopes },
+        })
+      },
+    })))
+
+    register(scoped.tools.register(defineTool({
+      name: 'team_task_list',
+      description: 'List shared tasks, including readiness, owner, revision, blockers, and write-scope warnings.',
+      parameters: {
+        status: {
+          type: 'string',
+          enum: ['pending', 'in_progress', 'completed'],
+          description: 'Optional exact status filter.',
+        },
+        owner: { type: 'string', description: 'Optional member target from spawn_teammate or list_agents, matching ownerName; use unowned for tasks without an owner.' },
+        ready: { type: 'boolean', description: 'Optional readiness filter.' },
+        cursor: { type: 'integer', description: 'Zero-based result offset. Defaults to 0.' },
+        limit: { type: 'integer', description: 'Number of rows, 1 through 100. Defaults to 50.' },
+      },
+      output: jsonOutput(TASK_LIST_VALUE_SCHEMA),
+      execute(args, exec) {
+        const status = args.status
+        const filtered = ctx.agentTeams.listTasks(callingAgent(exec.agent, 'team_task_list')).filter(task =>
+          (status === undefined || task.status === status)
+          && (args.owner === undefined || (args.owner === 'unowned' ? task.ownerName === undefined : task.ownerName === args.owner))
+          && (args.ready === undefined || task.ready === args.ready))
+        const cursor = args.cursor ?? 0
+        const limit = args.limit ?? 50
+        if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Error('cursor must be a non-negative safe integer')
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('limit must be an integer from 1 through 100')
+        return Promise.resolve({
+          tasks: filtered.slice(cursor, cursor + limit),
+          ...(cursor + limit < filtered.length ? { nextCursor: cursor + limit } : {}),
+        })
+      },
+    })))
+
+    register(scoped.tools.register(defineTool({
+      name: 'team_task_get',
+      description: 'Read the complete latest value of one shared task before changing or executing it.',
+      parameters: {
+        task_id: { type: 'string', required: true, description: 'Shared task id.' },
+      },
+      output: jsonOutput(TASK_VIEW_SCHEMA),
+      async execute(args, exec) {
+        return Promise.resolve(ctx.agentTeams.getTask(
+          callingAgent(exec.agent, 'team_task_get'),
+          TeamTaskId(args.task_id),
+        ))
+      },
+    })))
+
+    register(scoped.tools.register(defineTool({
+      name: 'team_task_update',
+      description: 'Compare-and-set a shared task action using the latest revision from team_task_get or team_task_list.',
+      parameters: {
+        task_id: { type: 'string', required: true, description: 'Shared task id.' },
+        expected_revision: { type: 'integer', required: true, description: 'Current task revision used as the CAS precondition.' },
+        action: {
+          type: 'string',
+          required: true,
+          enum: ['claim', 'release', 'edit', 'set_dependencies', 'complete', 'reopen', 'reassign', 'delete'],
+          description: 'Task transition to apply.',
+        },
+        subject: { type: 'string', description: 'Replacement title for edit.' },
+        description: { type: 'string', description: 'Replacement details for edit.' },
+        blocked_by: { type: 'array', items: { type: 'string' }, description: 'Complete blocker list for set_dependencies.' },
+        write_scopes: { type: 'array', items: { type: 'string' }, description: 'Replacement advisory write scopes for edit.' },
+        owner: { type: 'string', description: 'Member target from spawn_teammate or list_agents for Lead-only reassign; omit to unassign.' },
+      },
+      output: jsonOutput(TASK_VIEW_SCHEMA),
+      async execute(args, exec) {
+        return await ctx.agentTeams.updateTask(callingAgent(exec.agent, 'team_task_update'), {
+          taskId: TeamTaskId(args.task_id),
+          expectedRevision: args.expected_revision,
+          action: args.action,
+          ...args.subject === undefined ? {} : { subject: args.subject },
+          ...args.description === undefined ? {} : { description: args.description },
+          ...args.blocked_by === undefined ? {} : { blockedBy: args.blocked_by.map(TeamTaskId) },
+          ...args.write_scopes === undefined ? {} : { writeScopes: args.write_scopes },
+          ...args.owner === undefined ? {} : { owner: args.owner },
+        })
+      },
+    })))
+  } catch (error: unknown) {
+    for (const dispose of disposers.reverse()) void dispose()
+    throw error
+  }
+  return () => {
+    for (const dispose of disposers.reverse()) void dispose()
+  }
+}
+
+/** Install Team tools in every live or subsequently published Team member scope. */
+export async function apply(ctx: Context, config: Config = {}): Promise<void> {
+  const presets = new SubagentPresetSelection(config)
+  if (presets.configured) await presets.validate(ctx)
+  const settings = config.modelSelectionSettings === true ? ctx.get('subagentModelSelection') : undefined
+  if (config.modelSelectionSettings === true && settings === undefined) {
+    throw new Error('tool-agent-team: modelSelectionSettings requires the Host subagent-model-selection-settings service')
+  }
+  ctx.sessionProjections.register(subagentModelSelectionProjectionDefinition)
+  ctx.sessionProjections.register(subagentSmartRoutingProjectionDefinition)
+  const resolved: ResolvedConfig = {
+    ...(config.agentOptions === undefined ? {} : { agentOptions: config.agentOptions }),
+    ...(config.agentPreset === undefined ? {} : { agentPreset: config.agentPreset }),
+    ...(config.allowedAgentPresets === undefined ? {} : { allowedAgentPresets: config.allowedAgentPresets }),
+    ...(config.modelSelectionSettings === undefined ? {} : { modelSelectionSettings: config.modelSelectionSettings }),
+    interrupt: config.interrupt ?? true,
+    freshProvider: config.freshProvider ?? 'spawn',
+    forkProvider: config.forkProvider ?? 'fork',
+  }
+  const installed = new Map<Agent, () => void>()
+  const composition = scopeOf(ctx)
+  const maybeInstall = (agent: Agent): void => {
+    if (ctx.agentTeams.tryMembership(agent) === undefined) return
+    if (!ctx.agentTeams.isEnabled(agent)) {
+      installed.get(agent)?.()
+      installed.delete(agent)
+      return
+    }
+    if (installed.has(agent)) return
+    const membership = ctx.agentTeams.tryMembership(agent)
+    if (membership === undefined) return
+    if (composition !== undefined && !scopeChainOf(scopeOf(membership.root.ctx)).includes(composition)) return
+    const selectionPolicy = captureSubagentModelSelection(ctx, agent.session, settings)
+    installed.set(agent, install(agent, ctx, resolved, presets, selectionPolicy))
+  }
+  ctx.on('session/event', (_session, event) => {
+    if (event.type !== 'team/mode') return
+    for (const agent of ctx.agents.list()) maybeInstall(agent)
+  }, { global: true })
+  for (const agent of ctx.agents.list()) maybeInstall(agent)
+  // An expert may select a different preset from its Lead. Filter by the root on every publication.
+  ctx.on('agent/created', ({ agent }) => { maybeInstall(agent) }, { global: true })
+  ctx.on('agent/disposed', ({ agent }) => {
+    installed.get(agent)?.()
+    installed.delete(agent)
+  }, { global: true })
+  ctx.effect(() => () => {
+    for (const dispose of installed.values()) dispose()
+    installed.clear()
+  }, 'tool-team.scopedTools()')
+}

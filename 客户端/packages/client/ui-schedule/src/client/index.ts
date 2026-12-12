@@ -176,7 +176,7 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: recoveryId, locale: MANAGER_NS,
     children: { 'activity.recovery.section': { kind: 'keyed', scope: 'session' } },
-    inject: sessionId => {
+    inject: (sessionId) => {
       const isCurrentSession = () => ctx.sidebarRight.mounted.getSnapshot() === sessionId
       return {
         hooks: manager.hooks, onRetry: manager.onRetry, isCurrentSession,
@@ -192,8 +192,12 @@ export function apply(ctx: ClientContext): void {
     locale: MANAGER_NS,
     inject: (): TaskManagerInjected => ({
       ...detail,
-      // The page has no creation form: a new reminder starts in a Session.
       onNewTask: () => { ctx.uiWorkspace.startSession() },
+      onCreate: async (request) => {
+        const result = await ctx.remote.schedule.createManual(request)
+        await manager.onRetry(manager.hooks.catalog.getSnapshot().readRequest)
+        return result
+      },
     }),
   }, TaskManagerPage))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({

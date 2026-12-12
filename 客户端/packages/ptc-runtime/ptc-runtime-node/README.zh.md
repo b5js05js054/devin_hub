@@ -1,5 +1,5 @@
 ---
-description: "在全新 Node 进程中运行 TypeScript 程序，使用会话文件系统沙箱、受管清理以及可配置的执行与输出限制。"
+description: "在按所有者保留或全新的 Node 进程中运行 TypeScript 程序，使用文件约束、受管清理以及可配置的执行与输出限制。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-执行模型编写的 TypeScript，并提供宿主异步函数。默认的 `per-call` 模式每次启动新 Node 进程，使用与 Bash 相同的平台沙箱策略。显式启用的 `persistent-in-memory` 模式为每个 Agent 跨调用保留受限 REPL。两种模式都返回捕获的日志、精确 JSON 值或结构化失败。直接 Node API 受所选模式的限制。执行时限、输出上限和 V8 堆上限约束运行；取消与逐次执行完成后清理托管进程范围。请求受限模式而沙箱后端不可用时，执行失败。
+执行模型编写的 TypeScript，并提供宿主异步函数。默认的 `persistent-in-memory` 模式为每个 Agent 跨调用保留受限作用域 REPL，使用与 Bash 相同的平台沙箱策略。显式选择 `per-call` 时，每次启动新的 Node 进程。两种模式都返回捕获的日志、精确 JSON 值或结构化失败。直接 Node API 受所选模式的限制。执行时限、输出上限和 V8 堆上限约束运行；取消与逐次执行完成后清理托管进程范围。请求受限模式而沙箱后端不可用时，执行失败。
 
 ## 目录
 
@@ -46,7 +46,9 @@ kind: "package-reference"
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `executionMode` | `per-call` | `per-call` 每次按文件策略启动新进程；`persistent-in-memory` 为每个所有者保留受限 REPL |
+| `executionMode` | `persistent-in-memory` | 按所有者保留作用域 REPL；`per-call` 使用新的函数体；`vm-script` 使用原生 Script 声明 |
+| `replScoped` | 内存模式为 `true` | 将旧顶层绑定复制到独立作用域；设为 `false` 保留旧 Node REPL 语义 |
+| `scriptPersistence` | `false` | 仅在 `vm-script` 模式启用时，为精确所有者保留 Script 声明 |
 | `timeoutMs` | `120,000` | 默认经过时间截止，包括嵌套工具与审批等待 |
 | `maxTimeoutMs` | `600,000` | 解析器应用的经过时间截止上限 |
 | `maxOutputBytes` | `67,108,864` | 序列化日志与完成值或诊断的合计预算 |
@@ -67,7 +69,7 @@ kind: "package-reference"
 <a id="persistent-repl"></a>
 ### 内存保留模式
 
-在现有 `@deepseek-ai/dsh-ptc-runtime-node` 插件上设置 `executionMode: persistent-in-memory` 即可保留状态。两种模式都需要 `fs`、`subprocess`、`sandbox` 和 `sandboxPolicy`；两种模式都应用所选文件沙箱策略。通过配置档补丁显式启用：
+在现有 `@deepseek-ai/dsh-ptc-runtime-node` 插件上设置 `executionMode: persistent-in-memory` 即可保留状态。两种模式都需要 `fs`、`subprocess`、`sandbox` 和 `sandboxPolicy`；两种模式都应用所选文件沙箱策略。可用配置档补丁显式保持该默认值：
 
 ```yaml
 - id: ptc-runtime
@@ -75,13 +77,19 @@ kind: "package-reference"
     executionMode: persistent-in-memory
 ```
 
-保存补丁，在使用 PTC 工具展示的配置中通过 `dsh headless --patch <path>` 加载。默认的 `per-call` 模式不跨调用保留程序内存。修改配置会重载提供方并释放其执行资源。单文件打包宿主使用内存保留模式时，需要使用 `node-script` 启动方式，将 `launch.executable` 指向 Node，并将 `launch.bootstrapPath` 指向本包构建出的 `persistent-process.js`。
+保存补丁，在使用 PTC 工具展示的配置中通过 `dsh headless --patch <path>` 加载。显式选择的 `per-call` 模式不跨调用保留程序内存。修改配置会重载提供方并释放其执行资源。单文件打包宿主使用内存保留模式时，需要使用 `node-script` 启动方式，将 `launch.executable` 指向 Node，并将 `launch.bootstrapPath` 指向本包构建出的 `persistent-process.js`。
 
-每个存活 Agent 保留独立进程，跨 `run_code` 调用和轮次保留顶层变量、函数及导入模块。使用 `await import(...)`、`console.log(...)` 和末尾 JSON 表达式；不支持顶层 `return`。Node REPL 使用非严格模式，给未声明的名称赋值会创建保留的全局变量。`_` 和 `_error` 是普通的保留全局变量，不使用交互式 REPL 的结果设置器。声明遵循 Node REPL 规则，包括重复声明已有 `let`、`const` 或 `class` 名称时报错；应给可变绑定赋值或选择新名称。开头的 `{ ... }` 按语句块执行，可以包含顶层 await 和临时声明；需要返回对象表达式时，用圆括号包裹。保留的函数和工具方法引用调用当前执行的绑定。必须等待所有工具调用；已完成执行的回调不能在后续执行中调用工具。
+默认作用域 REPL 使用严格模式，每次调用复制较早程序的顶层绑定，允许重新声明已有名称。对象仍共享身份；函数保持创建时捕获的绑定，后续赋值不会回写旧闭包。使用 `console.log(...)` 或显式 `return` 输出；未带 `return` 的末尾表达式被丢弃。为保留白岚既有 `run_code` 规范返回约定，显式 `return` 的无损 JSON 仍输出；这与上游丢弃所有完成值不同。直接运行时请求可设置 `discardCompletion: true`，在 JSON 校验前丢弃完成值。
 
-内存按尽力保留处理，不保存到磁盘。重启、Agent 销毁、提供方卸载、取消、超时、协议失败、输出超限或进程退出都会清除内存。缺失变量产生普通引用错误，模型需要重新获取句柄和创建声明。当前执行中的异常只结算一次，并保留此前发生的修改。已完成执行的回调抛出的异常不会在后续结果中报告；结束执行前应等待异步工作完成。Session 仍记录程序、工具分派和可见结果；恢复 Session 或派生 Agent 时从空内存开始。每次执行都会将进程工作目录重置为本次解析的 cwd；程序中的 `process.chdir()` 不跨执行保留。直接 Node 访问遵循已解析的文件策略。保留状态的所有者必须先释放环境，才能更改权限模式、工作区根目录或 Session 身份。
+显式设置 `replScoped: false` 使用以下旧 Node REPL 语义。每个存活 Agent 保留独立进程，跨 `run_code` 调用和轮次保留顶层变量、函数及导入模块。使用 `await import(...)`、`console.log(...)` 和末尾 JSON 表达式；不支持顶层 `return`。Node REPL 使用非严格模式，给未声明的名称赋值会创建保留的全局变量。`_` 和 `_error` 是普通的保留全局变量，不使用交互式 REPL 的结果设置器。声明遵循 Node REPL 规则，包括重复声明已有 `let`、`const` 或 `class` 名称时报错；应给可变绑定赋值或选择新名称。开头的 `{ ... }` 按语句块执行，可以包含顶层 await 和临时声明；需要返回对象表达式时，用圆括号包裹。保留的函数和工具方法引用调用当前执行的绑定。必须等待所有工具调用；已完成执行的回调不能在后续执行中调用工具。
+
+内存按尽力保留处理，不保存到磁盘。重启、Agent 销毁、提供方卸载、取消、超时、协议失败、完成值超限或进程退出都会清除内存。仅捕获文本被截断时，执行与内存仍保留。缺失变量产生普通引用错误，模型需要重新获取句柄和创建声明。当前执行中的异常只结算一次，并保留此前发生的修改。已完成执行的回调抛出的异常不会在后续结果中报告；结束执行前应等待异步工作完成。Session 仍记录程序、工具分派和可见结果；恢复 Session 或派生 Agent 时从空内存开始。每次执行都会将进程工作目录重置为本次解析的 cwd；程序中的 `process.chdir()` 不跨执行保留。直接 Node 访问遵循已解析的文件策略。保留状态的所有者必须先释放环境，才能更改权限模式、工作区根目录或 Session 身份。
 
 服务消费者通过 `stateOwner` 对象复用环境，并在结束时等待 `release(owner)`。没有所有者的请求在临时进程中执行。权限设置同步记录新模式。Session 模式变化时，运行时立即禁止复用受影响的进程并开始取消，包括空闲环境。下一次程序执行前等待这些进程清理；清理失败会阻止本次程序启动，并允许重试。权限设置成功时，旧进程可能仍在停止过程中。单次获准的提权使用独立环境，返回前等待清理；该次执行无法访问原环境的变量，也不会保留新声明。执行及必要清理完成之前，同一所有者的并发调用会被拒绝；不同所有者可以并发。空闲环境没有过期计时器，进程保留到释放或失败为止。原始 stdout/stderr 不携带执行标识：执行期间收到的字节计入本次输出预算，包括较早启动的子进程此时写出的内容；空闲期间丢弃 stdout，只保留限额内的 stderr 诊断尾部。结束本次执行前，应等待子进程完成。进程退出诊断包含退出码和保留的 stderr 尾部；空闲期间的失败写入宿主日志。清理期间无法观测进程范围时，释放所有者会重试终止；清理成功前拒绝新执行。确认进程退出后仍未排空的管道会产生诊断，但不阻止释放环境。
+
+### VM Script 模式
+
+显式选择 `executionMode: vm-script` 时，使用原生 Script 声明与完成值，支持顶层 `await`，拒绝顶层 `return`。仅同时设置 `scriptPersistence: true` 和 `stateOwner` 时跨调用保留状态，否则每次从新环境开始。保留的词法声明遵循原生重复声明规则；需要在新环境重用词法名称时，先释放所有者。Script 模式不支持 `replScoped: true`；Script 模式之外不支持 `scriptPersistence: true`。
 
 ### 截止时间与取消
 
@@ -93,7 +101,7 @@ PTC 消费方按 [dsh-tools](../../core/tools/README.zh.md#ptc-mode) 的说明�
 
 ### 失败
 
-程序解析错误与抛出异常为 `exception`；解析错误的消息以 `SyntaxError:` 开头并说明程序未被执行，以区别于已产生副作用之后抛出的异常。截止到期为 `timeout`；取消为 `abort`；畸形或超量控制通信为 `protocol`；约束不可用为 `sandbox-unavailable`；进程提前退出或受管清理失败为 `worker-exit`。进程提供方保留与执行基底无关的失败名 `worker-exit`。有损完成值为 `invalid-output`，外层结果超限为 `output-limit`，并保留能容纳的日志前缀。无效或不支持的选项，以及资源释放后的调用，以调用方误用拒绝。
+程序解析错误与抛出异常为 `exception`；解析错误的消息以 `SyntaxError:` 开头并说明程序未被执行，以区别于已产生副作用之后抛出的异常。截止到期为 `timeout`；取消为 `abort`；畸形或超量控制通信为 `protocol`；约束不可用为 `sandbox-unavailable`；进程提前退出或受管清理失败为 `worker-exit`。进程提供方保留与执行基底无关的失败名 `worker-exit`。有损完成值为 `invalid-output`，请求的完成值超限为 `output-limit`。捕获文本按顺序保留可容纳的 UTF-8 前缀，并设置 `outputTruncated: true`，不会终止已成功执行的操作；截断后若发生真实失败，其原始失败类型仍有效。无效或不支持的选项，以及资源释放后的调用，以调用方误用拒绝。
 
 写入文件时，如果用反引号包住的 HTML 正文中疑似又嵌入了模板字符串，两种模式都会在 `Expression expected` 后给出引号用法提示。可以用双引号 JSON 字符串字面量传入正文，例如 ``await tools.write({ file_path: "page.html", content: "<script>\nconst label = name => `Hi ${name}`;\n</script>" })``。写入工具收到的是原有的换行、反引号和 `${...}` 文本。
 
@@ -167,9 +175,9 @@ Host 擦除可擦除类型，在配置的执行世界中解析可执行文件与
 - **约束继承所选后端的限制**——完整与部分强制能力分开报告；沙箱策略与受管进程约束是不同保证。
 - **堆上限不是进程树内存限制**——原生分配与后代进程内存不属于 V8 老生代上限。不提供进程树 CPU 计量器。
 - **清理继承子进程的可观测范围**——使用 fallback 的平台上，逃逸的后代可能仍在受管范围之外；参见子进程提供方声明的限制。
-- **默认执行是一次性的**：保留状态需要设置 `executionMode: persistent-in-memory`；两种模式都不提供 yield/wait API。
+- **状态只保留在进程中**：默认作用域 REPL 与显式持久化的 Script 模式仅在精确所有者和进程存活期间保留内存；所有模式均不提供 yield/wait API。
 - **内存保留环境为每个存活所有者保留一个进程**——空闲所有者保留进程及堆内存，直到显式释放、所有者销毁或执行失败。并行创建多个所有者会保留多个进程；空闲过期机制留待后续处理。
-- **输出上限拒绝超量内容，而不保留每个字节**——溢出只能保存本提供方交付的有界结果。
+- **输出上限只保留前缀**——动作完成时捕获文本可能已被截断；溢出只能保存本提供方交付的有界结果。
 - **绑定在传输接纳时受限**——控制限制不约束 Host 绑定生成结果期间分配的内存。
 - **console shim 有五个方法**——`log`、`info`、`warn`、`error` 与 `debug`。
 

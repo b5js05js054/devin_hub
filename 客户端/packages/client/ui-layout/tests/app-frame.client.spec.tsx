@@ -100,6 +100,9 @@ function mountFrame(windowWidth = frameWidth) {
       useResource={useResource}
       useWorkspaces={sel => sel(workspaceState)}
       {...allowAllAccess}
+      useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+      useMediaQuery={() => false}
+      useMobile={() => false}
       t={key => key === 'brand.localBuild' ? 'DSH Local Build' : key}
     />
   )

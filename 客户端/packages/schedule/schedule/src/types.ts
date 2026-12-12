@@ -6,6 +6,7 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type {} from '@deepseek-ai/dsh-session/types'
 // Type-only: the Workspace registry's archive-admission family map this plugin merges `schedule` into.
 import type {} from '@deepseek-ai/dsh-workspace/types'
@@ -201,6 +202,8 @@ export interface ScheduleDeliveryReceipt {
   readonly deliveredAt: string
   /** Identity of the delivered message, shared by tasks in one recurring batch. */
   readonly messageId: MessageId
+  /** Actual accepting Session; legacy receipts without it use their original binding. */
+  readonly targetSessionId?: SessionId | undefined
 }
 
 /** Saved inbox delivery with its immutable sent prompt when recorded by this Host. */
@@ -209,12 +212,26 @@ export interface ScheduleDeliveryRecord extends ScheduleDeliveryReceipt {
   readonly prompt?: string
 }
 
+/** Explicit destination of a manually managed task; legacy tasks keep their original binding. */
+export type ScheduleTarget =
+  | { readonly kind: 'session'; readonly sessionId: SessionId }
+  | { readonly kind: 'new_once' | 'new'; readonly workspaceId: WorkspaceId }
+
+/** Manual creation keeps the six existing timing selectors and requires an explicit destination. */
+export interface ScheduleManualCreateRequest extends ScheduleCreateRequest {
+  readonly target: ScheduleTarget
+}
+
 /** Browser-safe retained reminder with its original Session binding. */
 export type ScheduleCatalogEntry = ScheduleRecord & {
-  /** Session receiving this reminder when it becomes due. */
+  /** Immutable management binding; explicit targets may name another Session or a pending identity. */
   readonly sessionId: SessionId
   /** Inactive reminders remain visible but never schedule another delivery. */
   readonly status: 'active' | 'inactive'
+  /** Explicit destination; absent on tasks created through the legacy Session-bound API. */
+  readonly target?: ScheduleTarget
+  /** Monotonic mutation revision; absent legacy rows compare as zero. */
+  readonly revision?: number
   /** Most recent durably acknowledged inbox delivery, when available. */
   readonly lastDelivery?: ScheduleDeliveryReceipt
 }
@@ -418,6 +435,10 @@ export interface ScheduleUpdateContent {
 export interface ScheduleUpdateRequest extends ScheduleDeleteRequest, ScheduleUpdateContent {
   /** Complete record observed when editing began, including the committed target. */
   readonly expected: ScheduleRecord
+  /** Revision captured with the draft; omission preserves the legacy complete-record comparison. */
+  readonly expectedRevision?: number
+  /** Explicit replacement destination; omission retains the stored destination. */
+  readonly target?: ScheduleTarget
   /** New timing; its kind may differ from the stored record's kind, and an omitted value keeps the committed target. */
   readonly change?: ScheduleTimingChange
 }

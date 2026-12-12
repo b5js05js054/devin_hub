@@ -23,6 +23,7 @@ import {
 import { aggregateBuildArgs, aggregateCheckArgs, contractSteps, libraryBuildSteps } from './compile-referenced-projects.ts'
 import type { LibraryStep } from './compile-referenced-projects.ts'
 import { pnpmCommand } from './release/process.ts'
+import { implementationArgs, resolveCompiler } from './tsc-compat.ts'
 import { defaultParallelism, describeDefaultParallelism } from './parallelism.ts'
 import { runAggregate } from './run-gates.ts'
 import type { Gate } from './run-gates.ts'
@@ -100,6 +101,15 @@ export function buildGates(
     for (const step of contractSteps(root, 'all')) gates.push(libraryGate(step, step.needs, env))
   }
   if (scope !== 'artifacts') {
+    gates.push({
+      id: 'test-host-src',
+      label: 'test Host compiler',
+      displayCommand: 'tsc -b tsconfig.test-host.json',
+      command: process.execPath,
+      args: implementationArgs(resolveCompiler(), ['-b', 'tsconfig.test-host.json']),
+      needs: scope === 'check' ? [] : scope === 'typecheck' ? ['host-src', 'host-typert'] : ['host-bundle'],
+      env,
+    })
     for (const face of ['host', 'client'] as const) {
       gates.push({
         id: `${face}-check`,
@@ -109,7 +119,7 @@ export function buildGates(
         args: scope === 'typecheck' ? aggregateBuildArgs(face) : aggregateCheckArgs(face),
         // No Host aggregate file imports a generated `/typert` or `/remote` subpath, so
         // host-check never reads what a concurrent host-typert step writes.
-        needs: scope === 'check' ? [] : [`${face}-src`],
+        needs: [...scope === 'check' ? [] : [`${face}-src`], ...face === 'client' ? ['test-host-src'] : []],
         env,
       })
     }

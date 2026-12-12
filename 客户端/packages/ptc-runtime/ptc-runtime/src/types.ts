@@ -75,10 +75,13 @@ export interface PtcRunRequest {
    * The program source, in the runtime's {@link ../index.ts | language}. It
    * follows the provider's programFormat: an async function body supports
    * top-level `await` and `return`; a REPL supports top-level declarations,
-   * `await`, and a final expression. The completion value becomes
-   * {@link PtcRunResult.value}.
+   * `await`, and a final expression. Scoped REPLs copy prior bindings and accept
+   * explicit return while discarding implicit final expressions. The completion
+   * value becomes {@link PtcRunResult.value} unless discardCompletion is true.
    */
   program: string
+  /** Discard the completion before JSON validation when true; omission preserves an explicit return. */
+  discardCompletion?: boolean
   /**
    * Object-identity owner for optional in-memory state. Omission requests a fresh
    * environment. Consumers must await runtime.release(owner) when the owner ends.
@@ -149,6 +152,8 @@ export interface PtcRunFailure {
  * an exception path.
  */
 export interface PtcRunResult {
+  /** Captured output or diagnostic text was truncated; the actual execution outcome is unchanged. */
+  outputTruncated?: boolean
   /** Applied file policy and observed denial, when the provider enforces file policy. */
   sandbox?: PtcRunSandbox
   /**

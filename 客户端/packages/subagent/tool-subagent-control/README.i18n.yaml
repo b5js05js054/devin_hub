@@ -9,26 +9,29 @@
   en: 465d36925c792167
   zh: 269cac314f638827
 /deepseek-ai-dsh-tool-subagent-control/summary:
-  en: 7464eb99b6f618eb
-  zh: 8c7628c8e9f163ca
+  en: 5a584266ba82c1f2
+  zh: bf1dc8fa9565eed0
 /deepseek-ai-dsh-tool-subagent-control/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-tool-subagent-control/use-this-package:
-  en: 27c5bbe682f0b72b
-  zh: b16aeb2c43f3692e
+  en: 6bbf776739ad6c0b
+  zh: 9c3670648a198635
 /deepseek-ai-dsh-tool-subagent-control/use-this-package/minimal-configuration:
-  en: 4a52c81317ec9001
-  zh: ebd9f1ba920da50a
+  en: ba10b355563cc7f7
+  zh: 32e90e850c6509f3
 /deepseek-ai-dsh-tool-subagent-control/use-this-package/send-message:
-  en: d80bb1df2eb740b7
-  zh: e3203d9868a82910
+  en: 9f63172c855632ac
+  zh: f04143587ac3bb28
 /deepseek-ai-dsh-tool-subagent-control/use-this-package/interrupt-agent:
   en: af01696cc8deaf83
   zh: 86e40bc28d5362b1
+/deepseek-ai-dsh-tool-subagent-control/use-this-package/wait-agent:
+  en: 923371e4cc1ef068
+  zh: bd7bcda797392c88
 /deepseek-ai-dsh-tool-subagent-control/use-this-package/list-agents:
-  en: 631c0a34dadcb8f8
-  zh: dbc536512cae070f
+  en: 6f75dd8cbbb0bb8f
+  zh: 85f5f7554fd7ca88
 /deepseek-ai-dsh-tool-subagent-control/understand-the-implementation:
   en: c5cdf01a78c990f2
   zh: 53c180d726ce4502
@@ -42,11 +45,11 @@
   en: 70e344022e6e535e
   zh: 355488590648a82e
 /deepseek-ai-dsh-tool-subagent-control/understand-the-implementation/source-map:
-  en: 95f73146f8735ab1
-  zh: 9c67e064c4000613
+  en: 903980d21f402f7a
+  zh: 2df5d70854737855
 /deepseek-ai-dsh-tool-subagent-control/further-exploration:
-  en: df2bf39d0ffffd43
-  zh: 4cd02551f7433c90
+  en: 637491895c5fcd5d
+  zh: 59bd9d20a036656f
 /deepseek-ai-dsh-tool-subagent-control/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -54,8 +57,8 @@
   en: e4c7376d4f29dbd5
   zh: 6b7a9eaf69c9ea53
 /deepseek-ai-dsh-tool-subagent-control/model-experience/tool-schema/what-the-model-sees:
-  en: b32bc9bcb45a8c77
-  zh: 4bd3eba1e8612da7
+  en: 1ac529d2320eebfc
+  zh: 862e2bc0ce30aa4c
 /deepseek-ai-dsh-tool-subagent-control/model-experience/tool-schema/token-effect:
   en: db207dc8d5860684
   zh: ad2663b4967fbca9
@@ -78,8 +81,8 @@
   en: ab964e307bd37dca
   zh: 03f975252f838a42
 /deepseek-ai-dsh-tool-subagent-control/model-experience/delivery-result/what-the-model-sees:
-  en: 4a0a4955589012ae
-  zh: 2bbbb5196a8aa4fd
+  en: 8fd4a067a2532022
+  zh: 35033b79d3853b25
 /deepseek-ai-dsh-tool-subagent-control/model-experience/delivery-result/token-effect:
   en: 0f134e37e4bd9965
   zh: ceb858d01266e976
@@ -90,8 +93,8 @@
   en: 094e55d258f2ec2e
   zh: f364bc9046530bff
 /deepseek-ai-dsh-tool-subagent-control/model-experience/listing-result/what-the-model-sees:
-  en: efbbd1e36c7b2edd
-  zh: a8a95475666ed1dc
+  en: 06fffd46521e0cf2
+  zh: 5c893c3449e01fda
 /deepseek-ai-dsh-tool-subagent-control/model-experience/listing-result/token-effect:
   en: 4688e849b3143dfc
   zh: f22b5520c454f9e7
@@ -99,8 +102,8 @@
   en: 4a629edb36a17e32
   zh: 5a7539cfbf404c54
 /deepseek-ai-dsh-tool-subagent-control/known-limitations-and-deferred-work:
-  en: 31cd8a1934cf0093
-  zh: 2fd07e05c8e58e9a
+  en: 993677b275e45c94
+  zh: 441ec6eb551e19f5
 /deepseek-ai-dsh-tool-subagent-control/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

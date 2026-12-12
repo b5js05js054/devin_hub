@@ -1,0 +1,4 @@
+# Optional publishing service. This profile has no model, account, or Desktop runtime.
+- insert:
+    - id: desktop-publisher
+      name: '@deepseek-ai/dsh-desktop-publisher'

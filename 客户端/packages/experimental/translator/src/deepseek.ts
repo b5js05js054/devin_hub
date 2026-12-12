@@ -1,8 +1,7 @@
 /** Native-route admission and independent audited Flash translation without Agent history. */
 import { FiberState, type Context, type Fiber } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-import { credentialRef } from '@deepseek-ai/dsh-credentials'
-import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
+import type {} from '@deepseek-ai/dsh-deepseek-auth'
 import { BlockAssembler, ReasoningEffortId, type LlmRuntime, type GenerateOptions, type RequestUserInput, type FinishReason, type TextBlock } from '@deepseek-ai/dsh-llm'
 import type { Config as AccountNativeConfig } from '@deepseek-ai/dsh-llm-deepseek-account'
 import type { Config as OfficialNativeConfig } from '@deepseek-ai/dsh-llm-deepseek-api-key'
@@ -91,12 +90,13 @@ async function eligible(ctx: Context, provider: PaidTranslationProvider, signal:
   if (owner === undefined) return undefined
   const modelConfig = modelConfigOf(owner)
   const apiKeyRef = owner.provider === 'deepseek-official' ? owner.config.apiKeyEnv.get() : undefined
-  if (apiKeyRef !== undefined) {
-    const credentials = ctx.get('credentials')
-    if (credentials === undefined) {
-      if ((launchEnvironmentOf(ctx).get(apiKeyRef)?.value.length ?? 0) === 0) return undefined
-    } else if (!(await awaitMetadata(() => credentials.describe(credentialRef(apiKeyRef)), signal, track)).configured) return undefined
-  }
+  const auth = owner.fiber.ctx.get('deepseekAuth')
+  const kind = provider === 'deepseek-account' ? 'account' : 'api-key'
+  if (auth === undefined || auth.routeKind(provider) !== kind) return undefined
+  const candidate = auth.candidates({ consumer: 'translator', accepts: [kind], billing: kind, route: provider,
+    destination: { path: '/v1/messages' } })[0]
+  if (candidate === undefined || 'unresolved' in candidate
+    || !await awaitMetadata(() => candidate.configured(), signal, track)) return undefined
   const catalog = await awaitMetadata(() => owner.llm.listModels(provider), signal, track)
   signal.throwIfAborted()
   if (!catalog.some(model => model.id === MODEL)) return undefined

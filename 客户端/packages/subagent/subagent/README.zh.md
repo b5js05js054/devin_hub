@@ -90,11 +90,13 @@ sharedBudget:
 
 ### 消息、中断与发现
 
-agent 编写的后续消息携带 `agent-message` relay 来源，标明实际发送者。其用户角色表示不等于人类指令或新增权限授予。初始任务保留核心 `user` 来源，仍是委派请求，不代表新的人类授权。返回消息 id 只确认 inbox 接收，不代表已读、已处理或完成。
+每个本地 child 都有同胞间唯一的短名，省略时分配 `agent-N`。根名为 `lead`；后代使用以斜杠分隔的完整路径寻址。`namesOf()` 读取在线成员的地址；`resolveName()` 仅在调用方经验证的树内解析名称或旧 Session id。`rootOf()` 与共享模型预算采用同一条确切在线所有权链；脱离该链的 child 或伪造的 parent header 不能建立树权限。冷恢复还要求 child 属于直接 parent 自有目录，并复用正常的容量、预算、权限与组装检查。
+
+agent 编写的后续消息携带 `agent-message` relay 来源，标明实际发送者。可信运行时适配器可以提供 `senderPrefix`，仅替换一次标准 Agent 标题；source 仍标明确切的在线发送者。其用户角色表示不等于人类指令或新增权限授予。初始任务保留核心 `user` 来源，仍是委派请求，不代表新的人类授权。返回消息 id 只确认 inbox 接收，不代表已读、已处理或完成。
 
 工作流要自行收集冷恢复子级的结果，可以先订阅 `subagent/end`，再使用 `{ signal, resumeDelivery: 'caller' }` 调用 `sendMessage()`。调用返回已接收消息的 id，父级免收完成通知。冷恢复后首条被接收的消息决定结果接收方，默认为父级。命令可以为维护操作恢复子级，单独执行维护时不发送父级完成通知。维护期间接收的首条消息确定随后轮次的结果接收方，后续消息沿用该选择。
 
-每个确切在线 Agent 都可以对直接可继续 child 使用 `sendMessage()`；驻留的可继续 child 还可以对自己的直接 parent 使用它。正在工作的目标通过 Steer 在最近 step 接收 Agent 消息；空闲目标启动轮次，且只有直接 child 可以冷恢复。parent 也可以随时中断正在运行的后代或列举自己的子级。浏览器发出的继续执行 prompt 会独立选择 Queue 或 Steer，并且可以携带图片部分：Host 先通过附件存储完成整批图片的准入与持久化，子级 inbox 才接受这条消息；当子级声明的模型不接受图片输入时拒绝投递。 直接子级发现读取 parent 自有的 `subagentCatalog` projection。`listChildren(parentSessionId, signal?)` 持有一次优先实时来源的 Session 观察，异步返回目录，不读取子级日志。它转发取消信号，并在物化后释放观察。物化以 O(D) 时间保留 D 条事实的父日志事件顺序。外部条目是叶节点，不需要观察子 Session。后代发现按父事件顺序递归读取子级目录，每个可达 Session 观察一次。无法读取目录的分支会被跳过，并返回诊断；两条路径都不加载或恢复子级 Agent。
+每个确切在线 Agent 都可以对同一棵经验证树内的其他可继续成员使用 `sendMessage()`，包括同胞与嵌套后代。正在工作的目标通过 Steer 在最近 step 接收 Agent 消息；空闲目标启动轮次。冷目标在同一根下沿经验证的创建者链恢复，不绕过预算或 parent 授权。parent 也可以随时中断正在运行的后代或列举自己的子级。浏览器发出的继续执行 prompt 会独立选择 Queue 或 Steer，并且可以携带图片部分：Host 先通过附件存储完成整批图片的准入与持久化，子级 inbox 才接受这条消息；当子级声明的模型不接受图片输入时拒绝投递。 直接子级发现读取 parent 自有的 `subagentCatalog` projection。`listChildren(parentSessionId, signal?)` 持有一次优先实时来源的 Session 观察，异步返回目录，不读取子级日志。它转发取消信号，并在物化后释放观察。物化以 O(D) 时间保留 D 条事实的父日志事件顺序。外部条目是叶节点，不需要观察子 Session。后代发现按父事件顺序递归读取子级目录，每个可达 Session 观察一次。无法读取目录的分支会被跳过，并返回诊断；两条路径都不加载或恢复子级 Agent。
 
 ### 宿主结果终结处理
 
@@ -157,11 +159,11 @@ agent 编写的后续消息携带 `agent-message` relay 来源，标明实际发
 
 管理器预留子级身份与容量，创建本地 Agent 或外部执行，并接受初始任务。本地 Agent 活动、待处理输入及所拥有的后代均结束后，管理器在最终 Session flush 后重新验证活动状态并关闭准入。本地与外部 activation 都在句柄清理后通过 parent 作用域的 `subagent/result` waterfall 终结结果，再归还容量并发布结算通知。宿主等待会汇合仍在推进的后代及其清理，包括失败的执行；空闲停放子树继续驻留，但不延迟宿主完成。关闭准入并释放句柄可防止迟到工作进入已释放的 Agent。父级投递在结算后发送通知；调用方投递由等待中的工作流收集。Headless 宿主交替等待 `agent.whenIdle()` 与 `waitForChildren(agent)`，直至没有子级工作，且父级在检查子级期间保持空闲、Session 序号不变，让完成通知可驱动父级生成最终答案。
 
-本地 Agent 发生失败且后续没有成功提交 `turn/end` 时，会在所拥有的后代结束后以 `error` 结算。未认领的输入不会使该失败 activation 一直驻留。后续成功提交的轮次结束记录会取代实时失败，提供恢复后的结果。
+本地 Agent 发生失败时，会在所拥有的后代结束后以 `error` 结算。失败轮次退回收件箱的输入不会使该 activation 一直驻留。后续提交的非错误轮次结束记录会取代实时失败，提供恢复后的结果。
 
 对模型不可见的 `subagentTiming` 投影报告子级自有 descriptor 之后已结束轮次的耗时与最近一次已提交轮次结果。它将 `completed` 映射为已完成，`error` 映射为失败，`aborted` 映射为已取消，`interrupted` 或 `forked` 映射为已中断，其他原因映射为已停止。新的 `turn/start` 同时清除 `lastTurnOutcome` 和 `lastTurnCompleted`；轮次未结束或未运行均不表示成功完成。这些值描述一个轮次，而非多轮任务的完成情况，不改变 Session 日志或结果交付策略。
 
-本地创建成功后，无论结果交付给谁，都会向父 Session 追加 `subagent/catalog` 事实。外部创建仅在使用 `delivery: 'parent'` 时追加目录事实；调用方拥有的外部执行保留调用方自己的成员记录。外部条目以 `mode: 'external'` 标记没有本地 Session 的子级。目录仅在创建时记录一次成员关系，不携带执行状态。完整结果交给调用方或父级完成通知。投影排除继承事实。直接列表读取一个父级投影，因此已完成的本地工作流子级仍可被发现、打开或继续。Catalog 载荷 v0 记录本地模式，v1 还接受未知模式，v2 记录外部执行，读取器支持三版。历史迁移在 descriptor 不可用时根据可读子 header 追加 v1 `subagent/catalog`；本地创建保留 v0。其 `mode: 'unknown'` 投影让子会话保持可见，但不表示支持继续执行；已有完整条目仍具有权威性。
+本地创建成功后，无论结果交付给谁，都会向父 Session 追加 `subagent/catalog` 事实。外部创建仅在使用 `delivery: 'parent'` 时追加目录事实；调用方拥有的外部执行保留调用方自己的成员记录。外部条目以 `mode: 'external'` 标记没有本地 Session 的子级。目录仅在创建时记录一次成员关系，不携带执行状态。完整结果交给调用方或父级完成通知。投影排除继承事实。直接列表读取一个父级投影，因此已完成的本地工作流子级仍可被发现、打开或继续。Catalog 载荷 v0 记录本地模式，v1 还接受未知模式，v2 记录外部执行。具名本地创建写入 v3；具名外部创建写入 v4。读取器继续支持所有历史版本。历史迁移在 descriptor 不可用时根据可读子 header 追加 v1 `subagent/catalog`，不会写入当前具名事实。其 `mode: 'unknown'` 投影让子会话保持可见，但不表示支持继续执行；已有完整条目仍具有权威性。
 
 <a id="restoring-child-composition"></a>
 ### 恢复子级组装
@@ -174,7 +176,7 @@ agent 编写的后续消息携带 `agent-message` relay 来源，标明实际发
 
 - **管理器拥有已接受工作**——未发布的失败会回滚；已发布句柄取消对应 activation，并等待子级优先释放。
 - **注册受 effect 作用域约束**——移除提供方会阻止新启动，但绝不撤销已接受的运行。
-- **Agent 消息权限基于确切相邻关系**——`sendMessage()` 要求确切在线 sender；每个 sender 都可以指定直接可继续 child，只有具备驻留可继续 Activation 的 sender 可以指定自己的直接 parent。
+- **Agent 消息权限基于经验证的树**——`sendMessage()` 要求确切在线 sender，且与可继续目标具有同一经验证的根。驻留的非根目标必须具有自有的 continuable descriptor；在线 one-shot 目标在 inbox 接收前被拒绝。冷恢复逐级校验 parent 目录与持久 child 关系。
 - **描述符仅进日志**——它是会话事件，不进入模型历史，并跨压缩（compaction）保留；写入器记录解析后的子级提供方、模型与推理强度，用于冷恢复。历史 one-shot 描述符仍可读取。
 - **本 runtime 为子代理回答归档准入**（[接缝](../../workspace/workspace/README.zh.md)）——`workspace/session-activity` 把回合中的在线子代理子孙作为 `subagent` 族报告：按本包记录的持久化血缘查找（带 subagent 来源的 `parentSession`，任意深度，从不包括 fork），组合了 Session query 服务时经一次活会话 observation 从各 child 的描述符取名称，否则只报 id；`workspace/session-stop` 以父级原因逐个取消它们，一个拒绝取消的 child 只记日志，其兄弟仍会停止。父级自身的回合、它的任务以及已归档血缘的步骤门禁归 API Session Controller。
 
@@ -244,13 +246,13 @@ You are a delegated subagent: your permission scope was fixed when you were star
 
 - **后代读取串行执行**——每个可达目录（包括一次性子级）都需要一次观察。冷 Session 缺少有效的 prepared 观察时需要读取完整日志；大型冷会话树可能累积存储延迟。
 - **外部子级执行一次**——ACP、DSH SDK、Codex 与 Claude Code 没有本地子 Session，也不接受后续输入。释放后仍可发现父级拥有的执行记录。
-- **仅允许相邻模型消息**——`sendMessage()` 要求确切在线 sender；每个 sender 都可以指定直接可继续 child，只有具备驻留可继续 Activation 的 sender 可以指定自己的直接 parent。浏览器提示使用独立的人类 Queue 或 Steer 控制路径。
-- **child 到 parent 的投递要求直接 parent 保持在线**——服务没有持久 parent mailbox；parent 缺失时会拒绝消息，而非接受无法唤醒的工作。
+- **模型消息仅限经验证的树内**——`sendMessage()` 不授予跨树消息权限。浏览器提示使用独立的人类 Queue 或 Steer 控制路径。
+- **sender 的创建者链必须保持在线**——确切在线所有权建立树权限；脱离该链的 child 不能凭存储的 parent 元数据获取权限。
 - **取消收敛期间存在唤醒缺口**——中断信号发出后、Agent 进入 idle 前被接受的后续消息会保持排队，直到另一条唤醒发送到达。
 - **待处理的注入上下文会保留 Activation**——settlement 会保守地把每个 Inbox occurrence 都视为未完成。Agent 进入 idle 后停放的上下文会让 child 及其在线祖先继续驻留，直到唤醒投递将其 claim、queue 变更将其移除，或 manager teardown 将其丢弃。宿主完成检查等待活动工作、待创建子级与资源清理，但不会等待仅包含空闲停放 Inbox 的子树；它既不结算这些 activation 的结果，也不丢弃其消息。
 - **驻留仅限进程内**——Activation inbox 与所有权图不会在两个 harness 进程之间协调；对单个持久化存储的并发访问需要持久化邮箱与跨进程租约协议。
 - **不回放已接受但未记录的消息**——崩溃可能丢失从未写入子会话日志、已被接受的提示词；丢失的消息不会自动回放。
-- **没有持久化 parent mailbox**——child 到 parent 的消息要求驻留的可继续 child 与在线直接 parent，提供的是接受标识，不保证恰好一次投递。
+- **没有持久化树邮箱**——已接受消息提供 inbox 标识，不保证恰好一次投递；冷恢复不是持久化跨进程队列。
 - **生命周期事件只供观察**——`subagent/end` 仍仅供观察；`subagent/result` 可以调整终结结果，但不授权或恢复子级运行。
 
 <a id="dev-note"></a>

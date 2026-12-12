@@ -1,14 +1,15 @@
 /** Host-wide durable reminders and shared human/model management. */
+import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import z from '@deepseek-ai/schemastery'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { delegationDepthOf } from '@deepseek-ai/dsh-subagent'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import { ScheduleRuntime } from './runtime.ts'
-import { scheduleDomain } from './storage.ts'
+import { scheduleDomain, targetSchema } from './storage.ts'
 import { deliveryHistoryPage } from './delivery-history.ts'
 import { resolveScheduleUpdate } from './update.ts'
 import {
@@ -19,7 +20,7 @@ import {
 import type {
   DeliveryRetentionBounds, ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteRequest, ScheduleDeleteResult,
   ScheduleDeliveryHistoryRequest, ScheduleDeliveryHistoryResult, ScheduleListRequest, ScheduleRecord,
-  ScheduleUpdateRequest, ScheduleUpdateResult, SubagentSessionError,
+  ScheduleUpdateRequest, ScheduleUpdateResult, SubagentSessionError, ScheduleManualCreateRequest,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -91,10 +92,9 @@ const DEFAULT_DELIVERY_HISTORY_RECORDS = 200
 /**
  * Shared management service; reads, deletion, and timing edits never activate a Session.
  *
- * `sessionPersistence` is a load-order requirement rather than a directly called
- * service: a delivery commits only when `ctx.sessions.flush()` reports that a
- * `session/flush` listener participated, and the persistence backend providing this
- * service is the plugin that registers that listener.
+ * `sessionPersistence.stat()` validates cold explicit destinations without activation.
+ * Delivery commits only when `ctx.sessions.flush()` reports participation from the
+ * persistence backend’s `session/flush` listener.
  */
 export class ScheduleService extends TypertRemoteService {
   static inject = ['agents', 'sessions', 'storageDomain', 'sessionController', 'sessionPersistence']
@@ -187,7 +187,9 @@ export class ScheduleService extends TypertRemoteService {
     // rows instead of letting them deliver into a closed Session.
     ctx.effect(() => {
       const activity = ctx.on('workspace/session-activity', async ({ sessionId }, next) => {
-        const active = await this.list({ sessionId })
+        const tasks = (await this.getDomain()).table('tasks')
+        const active = [...tasks.entries()].map(([, task]) => task)
+          .filter(task => task.status === 'active' && this.deliversTo(task, sessionId)).map(task => task.record)
         const rest = await next()
         if (active.length === 0) return rest
         const own: SessionActivity = {
@@ -226,6 +228,47 @@ export class ScheduleService extends TypertRemoteService {
    * @returns The durably stored schedule. Cancellation does not roll back an in-flight write.
    */
   async create(sessionId: SessionId, request: ScheduleCreateRequest, signal?: AbortSignal): Promise<ScheduleRecord> {
+    const record = this.createRecord(request)
+    const id = record.id
+    return this.serialize(async () => {
+      const refusal = this.reminderTargetRefusal(sessionId)
+      if (refusal !== undefined) throw new ScheduleInputError('subagent_session', refusal.message)
+      const domain = await this.getDomain()
+      signal?.throwIfAborted()
+      await domain.table('tasks').put(id, {
+        sessionId, record, status: 'active', deliveryHistory: { records: [], earlierRecordsUnavailable: false },
+      })
+      this.emitChanged()
+      this.runtime?.requestDrive()
+      return record
+    })
+  }
+
+  /**
+   * Persist a human-authored task without sending a model request or activating its destination.
+   * @param request - Existing timing selectors, required content, and an explicit destination.
+   * @param signal - Cancellation checked after queueing and before persistence.
+   * @returns The committed catalog entry; storage failures reject.
+   */
+  @Remote('createManual')
+  async createManual(request: ScheduleManualCreateRequest, signal?: AbortSignal): Promise<ScheduleCatalogEntry> {
+    const record = this.createRecord(request)
+    return this.serialize(async () => {
+      const target = targetSchema.parse(request.target)
+      await this.validateTarget(target, signal)
+      const sessionId = target.kind === 'session' ? target.sessionId : SessionId(`session-schedule-${randomUUID()}`)
+      const tasks = (await this.getDomain()).table('tasks')
+      signal?.throwIfAborted()
+      const task = { sessionId, record, target, revision: 1, status: 'active' as const,
+        deliveryHistory: { records: [], earlierRecordsUnavailable: false } }
+      await tasks.put(record.id, task)
+      this.emitChanged()
+      this.runtime?.requestDrive()
+      return { ...record, sessionId, status: task.status, target: task.target, revision: task.revision }
+    })
+  }
+
+  private createRecord(request: ScheduleCreateRequest): ScheduleRecord {
     if (Number(request.at !== undefined) + Number(request.after_seconds !== undefined)
       + Number(request.every_seconds !== undefined) + Number(request.daily !== undefined)
       + Number(request.weekly !== undefined) + Number(request.cron !== undefined) > 1) {
@@ -248,18 +291,7 @@ export class ScheduleService extends TypertRemoteService {
     else if (request.weekly !== undefined) record = createWeeklyScheduleRecord(id, request.prompt, request.weekly, now, title)
     else if (request.cron !== undefined) record = createCronScheduleRecord(id, request.prompt, request.cron, now, title)
     else throw new ScheduleInputError('invalid_selector', 'Exactly one reminder selector is required.')
-    return this.serialize(async () => {
-      const refusal = this.reminderTargetRefusal(sessionId)
-      if (refusal !== undefined) throw new ScheduleInputError('subagent_session', refusal.message)
-      const domain = await this.getDomain()
-      signal?.throwIfAborted()
-      await domain.table('tasks').put(id, {
-        sessionId, record, status: 'active', deliveryHistory: { records: [], earlierRecordsUnavailable: false },
-      })
-      this.emitChanged()
-      this.runtime?.requestDrive()
-      return record
-    })
+    return record
   }
 
   /**
@@ -287,6 +319,8 @@ export class ScheduleService extends TypertRemoteService {
     return [...domain.table('tasks').entries()]
       .map(([, task]) => ({
         ...task.record, sessionId: task.sessionId, status: task.status,
+        ...(task.target === undefined ? {} : { target: task.target }),
+        ...(task.revision === undefined ? {} : { revision: task.revision }),
         ...(task.lastDelivery === undefined ? {} : { lastDelivery: task.lastDelivery }),
       }))
       .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt) || a.id.localeCompare(b.id))
@@ -339,7 +373,7 @@ export class ScheduleService extends TypertRemoteService {
   }
 
   /**
-   * Update the name, instruction, and timing of an active task within the original Session
+   * Update the name, instruction, timing, and destination of an active task within its original Session
    * binding without activating the Session or changing saved deliveries.
    *
    * Each supplied field replaces its stored value; an omitted field keeps it. A name or
@@ -347,7 +381,7 @@ export class ScheduleService extends TypertRemoteService {
    * child owns returns the non-mutating `subagent_session` result, so an edit cannot
    * re-arm a task bound to a Session delivery can never reach, and the Web editor can
    * explain the refusal through the ordinary result it already renders.
-   * @param request - Task binding, complete observed record, and any combination of timing, name, and instruction.
+   * @param request - Management binding, observed record and optional revision, plus replacement fields or destination.
    * @param signal - Cancellation checked after domain readiness and FIFO waits, before persistence begins.
    * @returns The committed record, unchanged record for a no-op, or a non-mutating input/lookup/conflict/refusal result.
    * Storage and lifecycle failures reject; cancellation after a write starts does not roll it back.
@@ -364,13 +398,45 @@ export class ScheduleService extends TypertRemoteService {
         return { id: request.id, updated: false, code: 'schedule_not_found' }
       }
       if (current.status === 'inactive') return { id: request.id, updated: false, code: 'schedule_ended' }
+      if (request.expectedRevision !== undefined && request.expectedRevision !== (current.revision ?? 0)) {
+        return { id: request.id, updated: false, code: 'schedule_conflict' }
+      }
       const result = resolveScheduleUpdate(current.record, request.expected, request.change, Date.now(), request)
-      if (!('record' in result) || !result.updated) return result
-      await tasks.put(request.id, { ...current, record: result.record })
+      if (!('record' in result)) return result
+      const target = request.target === undefined ? current.target : targetSchema.parse(request.target)
+      if (target !== undefined && request.target !== undefined) await this.validateTarget(target, signal)
+      const targetChanged = !isDeepStrictEqual(target, current.target)
+      if (!result.updated && !targetChanged) return result
+      const { pendingTargetSessionId: pending, ...retained } = current
+      await tasks.put(request.id, { ...retained, record: result.record,
+        ...(!targetChanged && pending !== undefined ? { pendingTargetSessionId: pending } : {}),
+        ...(target === undefined ? {} : { target }),
+        ...(current.revision === undefined && target === undefined ? {} : { revision: (current.revision ?? 0) + 1 }),
+        ...(targetChanged && target?.kind === 'new_once' ? { pendingTargetSessionId: SessionId(`session-schedule-${randomUUID()}`) } : {}) })
       this.emitChanged()
       this.runtime?.requestDrive()
-      return result
+      return { ...result, updated: true }
     })
+  }
+
+  /** Recheck external target availability inside the task mutation FIFO without activating an Agent. */
+  private async validateTarget(target: ScheduleManualCreateRequest['target'], signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
+    if (target.kind !== 'session') {
+      const workspace = this.ctx.get('workspaceRegistry')?.get(target.workspaceId)
+      if (workspace === undefined) throw new ScheduleInputError('invalid_rule', 'Choose an existing Workspace for the new Session.')
+      return
+    }
+    if (this.ctx.get('workspaceRegistry')?.archivedSessionIds.includes(target.sessionId)) {
+      throw new ScheduleInputError('invalid_rule', 'The destination Session is archived.')
+    }
+    const live = this.ctx.sessions.get(target.sessionId)
+    const header = live?.header
+      ?? (await this.ctx.sessionPersistence.stat(target.sessionId, signal === undefined ? undefined : { signal }))?.header
+    if (header === undefined) throw new ScheduleInputError('invalid_rule', 'The destination Session does not exist.')
+    if (header.origin === 'subagent' || (header.delegationDepth ?? 0) > 0) {
+      throw new ScheduleInputError('subagent_session', 'Choose an ordinary Session, not a delegated child.')
+    }
   }
 
   /**
@@ -416,6 +482,12 @@ export class ScheduleService extends TypertRemoteService {
     }
   }
 
+  /** Match the actual reused destination rather than the immutable management binding. */
+  private deliversTo(task: import('./storage.ts').ScheduleTask, sessionId: SessionId): boolean {
+    if (task.target === undefined) return task.sessionId === sessionId
+    return task.target.kind === 'session' && task.target.sessionId === sessionId
+  }
+
   /**
    * Remove every active task stored for one Session, inside the queue the tools
    * use.
@@ -431,7 +503,7 @@ export class ScheduleService extends TypertRemoteService {
     await this.serialize(async () => {
       const tasks = (await this.getDomain()).table('tasks')
       const active = [...tasks.entries()]
-        .filter(([, task]) => task.sessionId === sessionId && task.status === 'active')
+        .filter(([, task]) => this.deliversTo(task, sessionId) && task.status === 'active')
         .map(([, task]) => task.record.id)
       if (active.length === 0) return
       // One row per write: the domain table has no batch delete, and each row is

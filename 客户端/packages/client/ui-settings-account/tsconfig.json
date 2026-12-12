@@ -53,6 +53,7 @@
     {
       "path": "../ui-layout"
     },
+    { "path": "../ui-account-notifications/tsconfig.client.json" },
     {
       "path": "../../settings/settings"
     },

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { provideWorkingDirectoryFixture, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -9,7 +9,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { renderToolsSdk } from '@deepseek-ai/dsh-tools'
 import type { ToolSdkSchema } from '@deepseek-ai/dsh-tools/src/ts-types.ts'
 import TerminalSessionService, { TerminalSessionId } from '@deepseek-ai/dsh-terminal'
-import type { TerminalBackend, TerminalBackendSession, TerminalSendOperation, TerminalSendRead, TerminalSendRequest, TerminalSessionStatus, TerminalSignal } from '@deepseek-ai/dsh-terminal'
+import type { TerminalBackendSpawnSpec, TerminalBackend, TerminalBackendSession, TerminalSendOperation, TerminalSendRead, TerminalSendRequest, TerminalSessionStatus, TerminalSignal } from '@deepseek-ai/dsh-terminal'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import * as ToolPty from '@deepseek-ai/dsh-tool-terminal'
@@ -151,6 +151,20 @@ function backgroundJobId(result: Awaited<ReturnType<typeof call>>): string {
 }
 
 describe('tool-terminal foreground API', () => {
+  it('passes the raw requested directory and exact execution to the backend without ambient directory I/O', async () => {
+    const { ctx, agent } = await setup(false)
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    let received: TerminalBackendSpawnSpec | undefined
+    ctx.terminals.registerBackend({ type: 'captured', async spawn(spec) { received = spec; return new StubSession() } })
+    ctx.workingDirectory.ensure = async () => { throw new Error('Host directory I/O must stay backend-owned') }
+    const result = await call(ctx, 'terminal_open', { type: 'captured', cwd: 'raw/relative' }, agent)
+    expect(result).toMatchObject({ isError: false })
+    expect(received?.cwd).toBe('raw/relative')
+    expect(received?.exec?.name).toBe('terminal_open')
+    expect(received?.owner === agent).toBe(true)
+    expect(received?.exec?.agent === agent).toBe(true)
+  })
+
   it('registers exactly six schemas and drives the full owner-scoped lifecycle', async () => {
     const { ctx, agent } = await setup(false)
     expect(TOOL_NAMES.every(name => ctx.tools.get(name) !== undefined)).toBe(true)

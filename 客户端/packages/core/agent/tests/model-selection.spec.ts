@@ -72,6 +72,17 @@ async function preStep(
 }
 
 describe('installModelSelection()', () => {
+  it('does not duplicate a switch notice when a legacy installer shares the driver scope', async () => {
+    const { agent, ctx, selection } = await switchHarness(
+      { provider: 'beta', model: 'next' }, { provider: 'alpha', model: 'previous' },
+    )
+    installModelSelection(ctx, selection)
+    await ctx.systemPrompt.assemble()
+    const decision = await preStep(ctx, agent)
+    expect(decision).toMatchObject({ messages: [INPUT, expectedNotice('alpha/previous', 'beta/next')] })
+    await ctx.fiber.dispose()
+  })
+
   it('snapshots prompt variables and request routing together, then disposes its listeners', async () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)

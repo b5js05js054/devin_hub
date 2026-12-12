@@ -10,6 +10,12 @@ import type { PtcJsonWire } from './json-wire.ts'
 export interface ProgramBootData {
   /** The type-stripped (plain JS) program body. */
   code: string
+  /** Discard completion before validating or serializing it; omission retains it. */
+  discardCompletion?: boolean
+  /** Independent top-level scopes instead of legacy Node REPL completion semantics. */
+  replScoped?: boolean
+  /** Native Script context instead of a REPL evaluator. */
+  vmScript?: boolean
   /** Binding namespaces to materialize; functions themselves stay host-side. */
   namespaces: {
     global: string
@@ -54,6 +60,8 @@ interface OutputLimitMessage {
  */
 export interface DoneMessage {
   type: 'done'
+  /** A bounded terminal diagnostic omitted trailing text; the real failure kind is preserved. */
+  outputTruncated?: boolean
   value?: PtcJsonWire
   error?: { kind: 'exception' | 'invalid-output' | 'output-limit'; message: string }
 }

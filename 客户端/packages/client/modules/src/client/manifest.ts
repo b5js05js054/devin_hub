@@ -31,6 +31,7 @@
 
 import type {} from '@deepseek-ai/cordis'
 import type { DshClientManifest } from '@deepseek-ai/dsh-package-manifest'
+import type { SyncedConfigValues } from '@deepseek-ai/dsh-client-config/types'
 import type { ClientEntries } from './entries.ts'
 import type { ClientModuleSystem } from './system.ts'
 
@@ -65,6 +66,10 @@ export interface WebBootEntry {
   immediately?: boolean
   /** Non-baseline module specifiers this row requests; omitted when it requests none. */
   external?: string[]
+  /** Complete public volatile configuration values; omitted when none are available. */
+  config?: SyncedConfigValues
+  /** Explicit script-global isolation; omitted for the main page. */
+  isolation?: 'script'
 }
 
 /** Initial scheduling phase for one revisioned combo script. */
@@ -120,6 +125,8 @@ export interface BootModuleRow {
   inject: string[]
   /** Module specifiers this row requests from the module table ([] when the wire omits them). */
   external: string[]
+  /** True only for explicitly isolated scripts; absent on legacy in-process test rows. */
+  isolation?: { readonly script: boolean }
 }
 
 /** The cordis-plugin view of one boot row: what entry composition needs (optional wire fields normalized). */
@@ -130,6 +137,8 @@ export interface BootPluginRow {
   inject: string[]
   /** Stage-one prefetch tier (false when the wire omits it). */
   immediately: boolean
+  /** Complete public volatile values; absent fields read undefined. */
+  config?: SyncedConfigValues
 }
 
 /** The parsed boot manifest: one wire, two consumer views. */
@@ -264,15 +273,26 @@ export function parseBootManifest(wire: unknown): BootManifest {
     if (row.immediately !== undefined && typeof row.immediately !== 'boolean') {
       throw new Error(`client-modules: boot manifest entry ${where} immediately must be a boolean`)
     }
+    if (row.isolation !== undefined && row.isolation !== 'script') {
+      throw new Error(`client-modules: boot manifest entry ${where} isolation must be script when present`)
+    }
+    if (row.isolation === 'script' && row.immediately === true) {
+      throw new Error(`client-modules: boot manifest entry ${where} cannot isolate scripts of a stage-one row`)
+    }
     moduleFields.push({
       id: row.id,
       url: row.url,
       rev: row.rev,
+      ...(row.isolation === 'script' ? { isolation: { script: true } } : {}),
       inject: inject === undefined ? [] : [...inject],
       external: external === undefined ? [] : [...external],
     })
+    if (row.config !== undefined && (typeof row.config !== 'object' || row.config === null || Array.isArray(row.config))) {
+      throw new Error(`client-modules: boot manifest entry ${where} config must be an object`)
+    }
     plugins.push({
       id: row.id,
+      ...(row.config === undefined ? {} : { config: row.config as SyncedConfigValues }),
       inject: inject === undefined ? [] : [...inject],
       immediately: row.immediately === true,
     })
@@ -305,6 +325,9 @@ export function parseBootManifest(wire: unknown): BootManifest {
       if (!entryIds.has(id)) {
         throw new Error(`client-modules: boot manifest ${phase} batch names unknown entry "${id}"`)
       }
+      if (moduleFields.find(row => row.id === id)?.isolation?.script === true) {
+        throw new Error(`client-modules: boot manifest batch names script-isolated entry ${JSON.stringify(id)}`)
+      }
       if (initialUrls.has(id)) {
         throw new Error(`client-modules: boot manifest entry "${id}" belongs to more than one batch`)
       }
@@ -312,6 +335,7 @@ export function parseBootManifest(wire: unknown): BootManifest {
     }
   }
   const modules = moduleFields.map((row): BootModuleRow => {
+    if (row.isolation?.script === true) return { ...row, initialUrl: row.url }
     const initialUrl = initialUrls.get(row.id)
     if (initialUrl === undefined) {
       throw new Error(`client-modules: boot manifest entry "${row.id}" belongs to no initial-load batch`)
@@ -429,6 +453,8 @@ export interface ClientModuleLoader {
   manifest: BootManifest
   /** Page-owned entry reconciliation, shared by boot, graph updates and HMR. */
   entries: ClientEntries
+  /** Await script environments and carrier operations after plugin teardown. */
+  dispose(): Promise<void>
   /** Materialized-module registry: entry or package-local chunk id → record. */
   loadCache: Map<string, ClientModuleRecord>
   /**

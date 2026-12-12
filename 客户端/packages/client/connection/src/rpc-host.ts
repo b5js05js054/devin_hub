@@ -1,6 +1,7 @@
 /** Host registry and HTTP adapter for generic Connection RPC channels. */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+import Authentication from '@deepseek-ai/dsh-host-authentication'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { PeerId, PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConnectionInteractions } from './connect-protocol.ts'
@@ -69,7 +70,9 @@ declare module '@deepseek-ai/cordis' {
 /** Host Connection service whose channel registrations belong to the caller fiber. */
 export class HostConnectionService extends Service implements HostConnectionHandle {
   /** The Peer every authenticated browser connection shares. */
-  readonly browserPeer: PeerScope
+  private readonly legacyBrowserPeer: PeerScope
+  readonly authentication: Authentication
+  private readonly verifierRegistry: Authentication
   private readonly peers = new Map<PeerId, PeerRecord>()
   private readonly owner: Context
   private disposed = false
@@ -87,11 +90,13 @@ export class HostConnectionService extends Service implements HostConnectionHand
   constructor(
     ctx: Context,
     private readonly trustedHosts: readonly string[],
-    private readonly browserAuth: BrowserAuth,
+    private readonly browserAuth?: BrowserAuth,
   ) {
     super(ctx, 'connection')
     this.owner = ctx
-    this.browserPeer = new Peer(ctx, { principal: { kind: 'owner' } })
+    this.verifierRegistry = new Authentication(ctx)
+    this.authentication = this.verifierRegistry
+    this.legacyBrowserPeer = new Peer(ctx, { principal: { kind: 'owner' } })
     ctx.effect(() => async () => {
       this.disposed = true
       const peers = [this.browserPeer, ...Array.from(this.peers.values(), record => record.peer)]
@@ -100,6 +105,9 @@ export class HostConnectionService extends Service implements HostConnectionHand
     }, 'client-connection: Peer scopes')
     this.allowsRemoteAuthorities = trustedHosts.some(isRemoteAuthority)
   }
+
+  /** Legacy owner Peer; the token provider owns the browser identity when mounted. */
+  get browserPeer(): PeerScope { return this.owner.get('authenticationToken')?.browserPeer ?? this.legacyBrowserPeer }
 
   /** Generic channel registry scoped to the Context reading this service. */
   get rpc(): HostConnectionRpc {
@@ -130,10 +138,12 @@ export class HostConnectionService extends Service implements HostConnectionHand
     if (!this.isTrusted(request)) return { rejection: 403 }
     if (this.disposed) return { rejection: 401 }
     const secure = this.owner.get('webServer')?.protocol === 'https:'
-    if (this.browserAuth.isAuthenticated(request, secure)) return { peer: this.browserPeer }
-    const id = this.browserAuth.authenticateApi(request, secure)
+    const registered = this.verifierRegistry.authenticate(request)
+    if ('peer' in registered) return registered
+    if (this.browserAuth?.isAuthenticated(request, secure)) return { peer: this.browserPeer, purpose: 'browser' }
+    const id = this.browserAuth?.authenticateApi(request, secure)
     const record = id === undefined ? undefined : this.peers.get(id)
-    return record === undefined ? { rejection: 401 } : { peer: record.peer }
+    return record === undefined ? { rejection: 401 } : { peer: record.peer, purpose: 'api' }
   }
 
   /** Create one in-process Peer owned by the Context that read this service. */
@@ -145,13 +155,15 @@ export class HostConnectionService extends Service implements HostConnectionHand
   admitConnection(request: ConnectionTrustRequest): ConnectionAdmission {
     const admission = this.admit(request)
     if ('rejection' in admission) return admission
+    const tokenClaim = this.owner.get('authenticationToken')?.claim(admission.peer.id)
+    if (tokenClaim !== undefined) return 'rejection' in tokenClaim ? tokenClaim : { ...admission, release: tokenClaim.release }
     const record = this.peers.get(admission.peer.id)
     if (record === undefined) return { ...admission, release: () => Promise.resolve() }
     if (record.ownsSocket) return { rejection: 409 }
     record.ownsSocket = true
     let released: Promise<void> | undefined
     return {
-      peer: record.peer,
+      ...admission,
       release: () => {
         if (released !== undefined) return released
         this.peers.delete(record.peer.id)
@@ -161,7 +173,12 @@ export class HostConnectionService extends Service implements HostConnectionHand
     }
   }
 
-  private isTrusted(request: ConnectionTrustRequest): boolean {
+  /**
+   * Apply the source policy without establishing identity.
+   * @param request - headers supplied by the actual HTTP carrier.
+   * @returns whether Host and browser-origin checks accept this request.
+   */
+  isTrusted(request: ConnectionTrustRequest): boolean {
     const carrier = this.owner.get('webServer')
     return isTrustedApiRequest(request, this.trustedHosts, carrier?.host, carrier?.protocol ?? 'http:')
   }
@@ -183,6 +200,9 @@ export class HostConnectionService extends Service implements HostConnectionHand
       response.end(this.disposed ? 'unauthorized' : 'forbidden')
       return
     }
+    const token = this.owner.get('authenticationToken')
+    if (token !== undefined) { token.authorizeConnect(request, response); return }
+    if (this.browserAuth === undefined) { response.writeHead(401); response.end('unauthorized'); return }
     this.browserAuth.authorizeConnect(request, response,
       this.owner.get('webServer')?.protocol === 'https:', interactions => this.publishPeer(interactions))
   }
@@ -191,11 +211,22 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * Authenticate an index request; native TLS listeners mint Secure cookies.
    */
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean {
-    return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+    if (!this.isTrusted(request)) { response.writeHead(403); response.end('forbidden'); return false }
+    const admission = this.verifierRegistry.authenticate(request)
+    if ('peer' in admission && admission.purpose !== 'api') return true
+    const token = this.owner.get('authenticationToken')
+    if (token !== undefined) return token.authorizeIndex(request, response)
+    if (this.browserAuth !== undefined) return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+    response.writeHead(401, { 'cache-control': 'no-store' })
+    response.end('Host authentication required')
+    return false
   }
 
   /** Add this process's launch token to the clean application URL. */
   authenticatedUrl(baseUrl: string): string {
+    const token = this.owner.get('authenticationToken')
+    if (token !== undefined) return token.authenticatedUrl(baseUrl)
+    if (this.browserAuth === undefined) throw new Error('Host token authentication is not enabled')
     return this.browserAuth.authenticatedUrl(baseUrl)
   }
 
@@ -270,8 +301,10 @@ export class HostConnectionService extends Service implements HostConnectionHand
         await bridge(req, res, fetchHandler, admission.peer)
       },
     }
+    const webServer = this.owner.get('webServer')
+    if (webServer === undefined) throw new Error('connection: a WebServer is required for a dedicated RPC channel')
     return owner.effect(
-      () => owner.webServer.register(route),
+      () => webServer.register(route),
       `client-connection: ${channel} rpc channel`,
     )
   }

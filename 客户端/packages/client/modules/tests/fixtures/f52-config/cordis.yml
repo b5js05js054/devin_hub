@@ -1,0 +1,12 @@
+- id: settings
+  name: ./plugin.ts
+  config:
+    label: owner-label
+    credentials: owner-secret
+    ordinary: host-only-override
+    details:
+      visible: owner-visible
+      password: owner-nested-secret
+      undeclared: owner-undeclared-secret
+- id: modules
+  name: cordis:client-modules

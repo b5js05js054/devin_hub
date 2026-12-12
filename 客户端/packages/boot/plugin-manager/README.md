@@ -13,6 +13,8 @@ Application-owned profiles supply their bundled package-manager invocation throu
 
 Manage the current profile's plugins without editing configuration by hand. Enable or disable individual plugin entries, select installed bundles, and install or remove external bundles. With HMR enabled in YAML, configuration changes apply immediately; without HMR, the running composition remains until restart. Changes affect every session using the profile.
 
+`readBundleDetail(name, language)` reads a listed local bundle without fetching or executing code. It prefers the first locale `meta.detail` along the language chain and otherwise reads its README. Malformed metadata fails explicitly; no document returns `none`. `detailMaxBytes` limits each locale file and document (default 1 MiB).
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)
@@ -44,6 +46,8 @@ A plugin toggle updates only `disabled` in the last matching override in the pro
 A selected bundle that cannot load remains in `listBundles` with an `error`; `enabled` records the saved selection, not successful loading. The plugin page shows the error and allows deselection. A broken bundle cannot be enabled. Management bundles remain protected if their files become unreadable.
 
 `listBundles` includes optional display `meta` for each bundle and its declared plugin rows, including disabled bundles. The Client selects a language from these values. The separate `description` field is the bundle's raw `package.json.description`; a metadata diagnostic does not block management. `source` gives a profile dependency as a spec `pnpm add` accepts: a git address or URL as recorded without the user information of an http(s) URL (a query string stays as recorded), a `file:` or `link:` path made absolute against the profile or the home directory for `~`, and a registry range, tag, or alias after the package name, as is any spec of a package installed under another name; a bundle the installation supplies has none, even when the profile also depends on it, because the installation's copy is the one that loads. The `plugin_manager` tool omits UI display metadata from list results.
+
+`listBundles` omits an installation-provided bundle with `dsh.bundle.listedByDefault: false` only while the profile neither selects nor declares it. Explicitly selected or profile-installed bundles remain manageable; omitted or `true` keeps ordinary discovery. Invalid nonboolean values are rejected by the manifest reader.
 
 `listBundles` marks shipped optional bundles and on-demand catalog entries as `official`, independently of package installation. `availability` identifies a readable installation-provided or profile package, or `missing`; on-demand catalog entries exclude undeclared transitive copies. `installed` only records whether the profile declares the dependency. A catalog bundle declared by the installation is `optional` and uses the ordinary activation switch. Other catalog entries offer a host-derived `installTarget` containing the running DSH version and install spec. Their localized metadata is available offline. Profile-declared packages with unreadable files retain their declaration and expose the normal error.
 

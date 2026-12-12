@@ -9,6 +9,10 @@ kind: "package-reference"
 
 ## 概述
 
+本兼容入口重新导出规范的 [`dsh-agent-team`](../../team/agent-team/README.zh.md) 实现。Team 模式默认关闭，根持久化选择该模式；兼容 profile 显式开启原有工作流。当前模式、消息、任务与投影语义归该规范参考所有。
+
+根入口、`/types` 与 `/client` 使用规范包的标准导出；旧辅助模块通过其正式发布的 `/internal/*` 入口转发，并共享同一运行时身份。
+
 `dsh-experimental-agent-team` 为一个会话提供 Lead、具名 teammate、直接消息和持久共享任务板。发送使用目标 agent（智能体）的 inbox，并可冷恢复已存储的 teammate。Team 保留 roster 与任务状态，消息持久化遵循目标 Agent 的常规策略。挂载 `dsh-experimental-tool-agent-team` 可提供模型工具。本包为实验性功能，需要持久会话存储。
 
 ## 目录
@@ -129,7 +133,7 @@ Lead 可以停止 teammate 的当前轮次，而不会删除其排队的消息�
 
 `sendMessage()` 检查确切调用方的成员身份，拒绝自发消息，并限制包含发送者前缀的完整 UTF-8 内容大小。它返回现有 inbox 身份，并仅在接收后发出 Team activity。目标保存带真实 `senderSessionId` 的 `agent-message` source；首个内容块为 `Team message from <name>:`。这些发送不写入新的 `team/message/queued` 或 `team/message/delivered` 记录。Team 不额外保证同目标发送顺序；投递顺序由目标 inbox 管理。客户端使用普通 Agent 消息标题和图标展示这些消息；正文保留发送者名称。
 
-投递给 Lead 时直接调用 `Agent.steer()`。投递给子代理时，由它当前的直接父代理授权续写，消息来源保留实际发送者。目录从 Lead 沿本地子会话目录向下遍历，可以经过仍在运行的一次性父代理。在祖先链仍然在线时，嵌套专家可被寻址。普通宿主 fork 拥有独立团队。
+投递复用规范 subagent runtime 的经验证树内消息机制，消息来源保留实际发送者。冷恢复按正常容量与预算准入校验目标创建者链。普通宿主 fork 拥有独立团队。
 
 ### 共享任务板
 
@@ -141,11 +145,11 @@ Lead 可以停止 teammate 的当前轮次，而不会删除其排队的消息�
 
 ### 持久性模型
 
-roster 与任务变更将 `team/member` 和 `team/task` 追加到精确的 live Lead 会话，并在报告成功或唤醒等待者之前 flush。历史 `team/message/queued` 与 `team/message/delivered` 记录仍可读取；Team 不再写入这两种记录。这四种事件仅存在于日志：它们从不进入会话表面，因此派生模型历史不受协作记录影响。顺序与时间由会话事件的 `seq` 与 `time` 负责，快照不重复保存。
+模式、roster 与任务变更将 `team/mode`、`team/member` 和 `team/task` 追加到精确的 live Lead 会话，并在报告成功或唤醒等待者之前 flush。历史 `team/message/queued` 与 `team/message/delivered` 记录仍可读取；Team 不再写入这两种记录。这五种事件仅存在于日志：它们从不进入会话表面，因此派生模型历史不受协作记录影响。顺序与时间由会话事件的 `seq` 与 `time` 负责，快照不重复保存。
 
 历史 mailbox 事件与 `team-message` source 仍可读取，投影仍报告 queued-minus-delivered 记录。Team 不会投递或确认这些记录：目标尚未记录的历史消息保持未投递。
 
-Mailbox 投影与 checkpoint 准入保留本地声明的校验器之外获准内容中全部已解码 JSON 字段，包括自有 `__proto__` 键。本地字段检查覆盖 `text`、`reasoning`、`image` 和 `tool-call`；获准的未知标签保持不透明。Team 投影缓存版本 4 从 Session 日志重建较早缓存版本的 checkpoint；Session 格式版本保持不变。
+Mailbox 投影与 checkpoint 准入保留本地声明的校验器之外获准内容中全部已解码 JSON 字段，包括自有 `__proto__` 键。本地字段检查覆盖 `text`、`reasoning`、`image` 和 `tool-call`；获准的未知标签保持不透明。Team 投影缓存版本 5 从 Session 日志重建较早缓存版本的 checkpoint；Session 格式版本保持不变。
 
 ### Dispose
 

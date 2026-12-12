@@ -106,7 +106,7 @@ function setup() {
   const slots: TextPreviewProps['renderSlot'] = (key: string, input: unknown, options?: { hookContext?: unknown }) => {
     if (key === 'sidebar.right.tab.document.action') {
       return <OfficeFontAction {...{ ...input as OwnerOf<'sidebar.right.tab.document.action'>, useTabInfo: options?.hookContext, useStore: useOffice,
-        actions: office.actions, t: makeTranslate(en) } as OfficeFontActionProps} />
+        actions: office.actions, t: makeTranslate(en), renderSlot: () => null } as OfficeFontActionProps} />
     }
     if (key !== 'sidebar.right.tab.document') return null
     const owner = input as OwnerOf<'sidebar.right.tab.document'>
@@ -115,9 +115,9 @@ function setup() {
     // The component fixture supplies the standard seats used by Office; the real slot binding is exercised by the browser scenario.
     const props = { ...h.props(), ...owner, useTabInfo: options?.hookContext, useStore: useOffice,
       actions: office.actions, ...injected, retainTab,
-      t: makeTranslate(en), renderSlot: (_name: string, child: { content: DocumentContent }) => (
-        <p data-test-pdf>{child.content.kind === 'bytes' ? new TextDecoder().decode(child.content.data) : ''}</p>
-      ),
+      t: makeTranslate(en), renderSlot: (name: string, child: { content: DocumentContent }, options?: { fallback?: import('react').ReactNode }) => name === 'sidebar.right.tab.document.office.native'
+        ? options?.fallback
+        : <p data-test-pdf>{child.content.kind === 'bytes' ? new TextDecoder().decode(child.content.data) : ''}</p>,
     } as OfficeBodyProps
     return <OfficeBody {...props} />
   }

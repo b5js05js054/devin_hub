@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
+import { retryAfterMs } from './transport.ts'
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { DeepSeekFileId } from './file-id.ts'
 import type { DeepSeekFileId as DeepSeekFileIdType } from './file-id.ts'
@@ -45,15 +46,17 @@ export class DeepSeekFilesError extends LlmError {
    * @param message - user-readable provider failure.
    * @param status - HTTP status returned by the Files API.
    * @param detail - provider error fields joined for classification.
+   * @param headers - response headers; omission retains no provider retry delay.
    */
-  constructor(message: string, status: number, detail: string) {
+  constructor(message: string, status: number, detail: string, headers?: Headers) {
+    const wait = retryAfterMs(headers)
     super(message, status === 401 || status === 403
       ? 'AUTH'
       : status === 429
         ? 'RATE_LIMIT'
         : status >= 500
           ? 'SERVER'
-          : 'FILES_API', { status })
+          : 'FILES_API', { status, ...wait === undefined ? {} : { providerRetryAfterMs: wait } })
     this.name = 'DeepSeekFilesError'
     this.detail = detail
   }
@@ -66,6 +69,7 @@ export class DeepSeekFilesError extends LlmError {
  */
 export function isFilesQuotaError(error: unknown): error is DeepSeekFilesError {
   return error instanceof DeepSeekFilesError
+    && error.code !== 'AUTH'
     && /(?:quota|storage|stored files|file count|too many files)/iu.test(error.detail)
 }
 
@@ -203,14 +207,17 @@ export class DeepSeekFilesClient {
     let parsed: unknown
     try {
       parsed = await response.json()
-    } catch {
-      // A status remains sufficient to report the provider failure.
+    } catch (_nonJsonErrorBody) {
+      signal?.throwIfAborted()
+      // A status remains sufficient to report a non-JSON provider failure.
     }
+    signal?.throwIfAborted()
     const { message, detail } = providerErrorDetail(parsed)
     throw new DeepSeekFilesError(
       message ?? `DeepSeek Files API error (HTTP ${response.status})`,
       response.status,
       detail,
+      response.headers,
     )
   }
 

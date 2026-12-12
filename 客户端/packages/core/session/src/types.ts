@@ -112,10 +112,11 @@ export interface SessionHeader {
    */
   readonly isSeeded: boolean
   /**
-   * Coarse product classification for a session created as a subagent child.
-   * This is presentation metadata, not proof that the child is continuable.
+   * Coarse product classification for a subagent child or an independent side chat.
+   * Side chats are ordinary Sessions and do not imply delegation depth.
+   * This is presentation metadata, not proof that a child is continuable.
    */
-  readonly origin?: 'subagent'
+  readonly origin?: 'subagent' | 'side'
   /**
    * Delegation depth: absent (zero) for a top-level session, parent depth + 1
    * for a subagent child. Persisted so a recursion budget survives restart and
@@ -154,7 +155,7 @@ export interface CreateSessionOptions {
     readonly parentSession?: SessionId
     readonly createdAt?: number
     readonly isSeeded?: boolean
-    readonly origin?: 'subagent'
+    readonly origin?: 'subagent' | 'side'
     readonly delegationDepth?: number
     readonly agentPreset?: string
   }

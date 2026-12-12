@@ -2,7 +2,7 @@
 
 import { isAbsolute } from 'node:path'
 import { SessionFormatError, SessionFormatUnsupportedMigrationError, isSessionFormatJsonObject, sessionFormatCount } from '@deepseek-ai/dsh-session-format'
-import type { SessionFormatArtifact, SessionFormatEvent } from '@deepseek-ai/dsh-session-format'
+import type { SessionFormatArtifact, SessionFormatEvent, SessionFormatJsonValue, SessionFormatJsonObject } from '@deepseek-ai/dsh-session-format'
 import { assertV4DeveloperData } from './developer.ts'
 import { assertV4LifecycleRelationships } from './relationships.ts'
 import { assertV4MessageSources } from './message-sources.ts'
@@ -36,8 +36,8 @@ export function assertReleasedV4Header(header: unknown): void {
       throw new SessionFormatError(`format v4 header ${key} must be a string`)
     }
   }
-  if (header.origin !== undefined && header.origin !== 'subagent') {
-    throw new SessionFormatError('format v4 header origin must be "subagent"')
+  if (header.origin !== undefined && header.origin !== 'subagent' && header.origin !== 'side') {
+    throw new SessionFormatError('format v4 header origin must be "subagent" or "side"')
   }
 }
 
@@ -99,6 +99,33 @@ export function validateDeliveryAccepted(event: SessionFormatEvent, currentVersi
   return id
 }
 
+/** Current V4 named facts are not admitted by historical V3 catalog migration. */
+function currentCatalogFact(value: SessionFormatJsonValue): SessionFormatJsonObject {
+  if (!isSessionFormatJsonObject(value) || (value['version'] !== 3 && value['version'] !== 4)) return catalogFact(value)
+  const name = value['name']
+  const mode = value['version'] === 3 ? 'continuable' : 'external'
+  if (value['mode'] !== mode || typeof name !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/u.test(name) || name === 'lead') {
+    throw new SessionFormatError('subagent/catalog requires a valid named catalog fact')
+  }
+  catalogFact({ ...value, version: mode === 'continuable' ? 0 : 2 })
+  return value
+}
+
+/**
+ * Validate a known native V4 catalog payload without inspecting log relationships.
+ * Unknown event types remain uninterpreted. Callers own required-event refusal,
+ * inherited membership, child uniqueness, and lifecycle validation.
+ * @param row - parsed physical row or decoded event whose catalog payload is inspected.
+ * @param knownEventTypes - installed event types whose payloads this reader interprets.
+ * @returns nothing after validation or when the row is not a known catalog event.
+ * @throws SessionFormatError when a known catalog payload has an unsupported version or invalid fields.
+ */
+export function assertV4CatalogRowAdmission(row: unknown, knownEventTypes: ReadonlySet<string>): void {
+  if (!isSessionFormatJsonObject(row) || row['type'] !== 'subagent/catalog'
+    || !knownEventTypes.has(row['type'])) return
+  currentCatalogFact(row['data'] as SessionFormatJsonValue)
+}
+
 /**
  * Validate native developer fields, message sources, lifecycle, catalog, and delivery
  * relationships without changing event vocabulary or tail recovery.
@@ -111,6 +138,10 @@ export function assertReleasedV4Relationships(artifact: SessionFormatArtifact, k
   const ids = new Set<string>()
   for (const event of artifact.events) {
     if (!knownEventTypes.has(event.type)) continue
+    if (event.type === 'team/mode' && (!isSessionFormatJsonObject(event.data)
+      || typeof event.data['enabled'] !== 'boolean' || Object.keys(event.data).some(key => key !== 'enabled'))) {
+      throw new SessionFormatError('team/mode requires an enabled boolean')
+    }
     assertV4DeveloperData(event)
     assertV4MessageSources(event)
     const deliveryId = validateDeliveryAccepted(event, 4)
@@ -120,7 +151,8 @@ export function assertReleasedV4Relationships(artifact: SessionFormatArtifact, k
       throw new SessionFormatError('current-generation delivery marker names the wrong Session')
     }
     if (event.type === 'subagent/catalog' && event.seq >= artifact.inheritedEventCount) {
-      const fact = catalogFact(event.data)
+      assertV4CatalogRowAdmission(event, knownEventTypes)
+      const fact = event.data as SessionFormatJsonObject
       const id = fact['childId'] as string
       if (ids.has(id)) throw new SessionFormatError(`duplicate catalog child ${id}`)
       ids.add(id)

@@ -1,0 +1,2 @@
+.description { min-width: 0; overflow-wrap: anywhere; color: var(--dsw-alias-text-primary); }
+.description img { max-width: 100%; height: auto; }

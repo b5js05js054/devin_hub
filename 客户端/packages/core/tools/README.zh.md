@@ -31,6 +31,12 @@ kind: "package-reference"
 
 `availability(scope)` 读取一份权威作用域解析结果供检查：可见名称、已准入的待激活候选、被过滤的继承名称、原生直接调用、PTC SDK 调用以及 PTC 运行时就绪状态。只有发现执行器获准使用时，才把延迟名称报告为可发现；对发现执行器的显式拒绝列入受限名称。缺失或不支持的 PTC 运行时不报告可运行的直接或嵌套调用。这些是读取时的准入事实，不保证权限或工具自身检查允许执行。
 
+### 每个 Agent 与步骤的工具
+
+`AgentToolRegistry` 由提供方持有，通过 `ctx.tools.include(registry)` 加入注册作用域。`registry.set(agent, names)` 只替换该确切 Agent 的可见集合，后代不自动继承其选择；允许／拒绝限制和 `available(scope)` 仍在执行时检查。卸载提供方会撤销包含关系。
+
+循环在模型请求前调用 `ToolStep.capture(ctx.tools, agent)`，把同一实例传给提示词组装和所有直接或嵌套调用。该步骤独立保存参数、输出 schema 和回调引用，运行中修改定义不会改变本步分类、执行或渲染。新增定义等到下一步；撤回或替换已声明定义使尚未启动的调用失败。`getAll(scope)` 返回直接可调用定义；旧 `get` 和 `schemas` 保留实际嵌套工具，供权限、诊断和展示消费。显式[原生根](../tool-registry-native/README.zh.md)或 [PTC 根](../tool-registry-ptc/README.zh.md)通过 `setRoot` 选择入口；卸载后该作用域被阻止，直到安装替代根，不改变 `presentAs` 的资源释放行为。
+
 ### 注册工具
 
 `defineTool` 构建类型化工具定义：面向模型的名称、描述与参数 schema、规范输出声明，以及只返回所声明 JSON 值的 `execute` 主体。模型参数在执行前被校验；无效输入变成普通错误结果。
@@ -94,6 +100,8 @@ ctx.tools.register(defineTool({
 ### 按 agent 限制工具
 
 `ctx.tools.restrict(filter)` 对单个 agent 继承的全局工具应用允许或拒绝掩码；掩码取交集，作用域注册保持可见，限制在 dispose（资源释放）时解除。显式拒绝某个能力也会隐藏 `deniedWith` 包含该能力的继承工具。允许名单仅匹配工具本身的名称。`ctx.tools.get(name, scope)` 按一个作用域的视角解析工具。使用 Host 本地展示转换器的消费方如需匹配实际执行的定义，会传入发起调用的 agent。`ctx.tools.schemas(scope)` 返回该作用域获准的 schema，包括尚未激活的注册，便于宿主在激活前按工具设置策略。
+
+生产方可在 `register` 中传入 `available(scope)`，仅在该 Agent 加载后公开已获准的注册。不可用注册不会出现在 schema、发现、查找或执行中；`isAdmitted(name, scope)` 只检查已有允许／拒绝规则，不加载工具，也不授权调用。可用性不能替代执行策略。
 
 ### 对调用实施策略
 
@@ -228,7 +236,7 @@ Program-only SDK bindings:
 
 #### 模型看到什么
 
-循环会保留模型发出的参数与注册表的最终内容。任何抛出异常或遭到拒绝的调用，都会转换为确切的 `Error: <message>`；结构化的用户可见失败详情不会加入该消息。PTC mode 只返回外层程序打印的行与呈现后的返回值；两者都为空时返回 `(run_code completed with no output)`；失败时返回 `Error: code run failed (<kind>): <message>`，并根据是否存在已捕获内容，在其后附加 `Captured output:` 与捕获的行。内部分发事件只保留在日志中；成功且含图片的子结果会在外层结果之后作为带来源归属的上下文追加。
+循环会保留模型发出的参数与注册表的最终内容。任何抛出异常或遭到拒绝的调用，都会转换为确切的 `Error: <message>`；结构化的用户可见失败详情不会加入该消息。PTC mode 只返回外层程序打印的行与呈现后的返回值；两者都为空时返回 `(run_code completed with no output)`；失败时返回 `Error: code run failed (<kind>): <message>`，并根据是否存在已捕获内容，在其后附加 `Captured output:` 与捕获的行。内部分发事件只保留在日志中；成功且含图片的子结果会在外层结果之后作为带来源归属的上下文追加。成功输出被截断时保留 `outputTruncated: true`，并提醒模型检查当前状态，不要重复已完成动作。已知保留环境丢失后，仅向其所属 Agent 提议恢复上下文；直到对应 `user/message` 提交，通知一直待处理。
 
 #### Token 影响
 
@@ -251,7 +259,7 @@ Program-only SDK bindings:
 - **定义中的 `timeoutMs` 仅作声明之用**：注册表绝不会强制执行截止时间；要强制执行，必须使用 `@deepseek-ai/dsh-tool-call-timeout-policy` 包装层。
 - **PTC mode 的 SDK 语言由当前加载的运行时决定，且呈现方式按 agent 而非按工具**：`mode: ptc` 会拒绝组装提示词，除非 `ctx.ptcRuntime.language` 有已注册的 SDK 渲染器；同一个 agent 内不能让一个工具仅使用 Native，而另一个仅使用 PTC。
 - **PTC mode 中间值只存在于执行局部，且没有字节上限**：它们无法从会话回放重建，并可能耗尽进程或 worker 内存；只有外层 `run_code` 输出受 worker 可配置的硬上限约束。
-- **状态由运行时决定**：默认后端每次重新开始；REPL 后端按存活 Agent 保留内存。Agent 销毁时等待环境释放。重启与执行失败可能清除内存；模型说明会指导重新创建缺失变量。程序与结果仍写入 Session 日志，不序列化运行中的对象。
+- **状态由运行时决定**：默认 Node 后端按存活 Agent 保留作用域 REPL 内存；显式逐次执行或非持久化 Script 每次重新开始。Agent 销毁时等待环境释放。重启与执行失败可能清除内存；模型说明会指导重新创建缺失变量。程序与结果仍写入 Session 日志，不序列化运行中的对象。
 
 关闭发现时，注册表把工具定义本身的 `deferLoading: true` 标志透传给提供方。开启发现时，注册表暂缓发送尚未激活的定义，激活后再正常声明。路由决定提供方如何接收后续的新增和移除。详见 [LLM 包](../../../packages/llm/llm/README.zh.md#known-limitations-and-deferred-work)。
 

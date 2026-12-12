@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+This compatibility entry re-exports [`dsh-tool-agent-team`](../../team/tool-agent-team/README.md). Its tools follow the root’s durable Team mode and use the shared caller-inbox `wait_agent`; current tool behavior and limitations belong to the canonical reference.
+
 This package gives the model tools to create formal teammates, message local experts, inspect availability, wait for progress, and coordinate on a shared task board. Its registrations shadow global tools with the same names in the enabled trees.
 
 ## Table of Contents
@@ -70,14 +72,14 @@ The nine tools group into four capabilities:
 
 - **Create a teammate** — `spawn_teammate` takes a name, a description, and the initial task; only the Lead can call it.
 - **Send messages** — `send_message` steers a running member at its nearest step boundary, starts or resumes an inactive member.
-- **See and wait** — `list_agents` returns each member’s `target` and availability; `wait_agent` waits for the next team change; `interrupt_agent` stops a teammate's current turn (Lead only).
+- **See and wait** — `list_agents` returns each member’s `target` and availability; `wait_agent` observes the caller’s next-step inbox; `interrupt_agent` stops a teammate's current turn (Lead only).
 - **Manage the task board** — `team_task_create`, `team_task_list`, `team_task_get`, and `team_task_update` add, browse, read, and update shared tasks.
 
 Copy the `target` from `list_agents` into `send_message` or the task tools’ `owner` parameter. A formal teammate uses its name. A continuable local expert has role `subagent`, its launch label in `description`, and a unique `subagent:<session id>` target. Experts appear while running, and labels can repeat. `ownerName` uses the same target. Only the Lead may interrupt formal teammates or reassign tasks. An `inactive` agent can receive a follow-up.
 
 ### What success and failure look like
 
-`send_message` returns `{ "sent": true, "messageId": "<accepted inbox id>" }` using the domain service's actual target-inbox identity. It acknowledges acceptance, not reading, processing, task completion, or a synchronous storage flush; send failures are tool errors with no success receipt. Peer content retains its sender's `agent-message` source and is agent-authored input, not a human instruction or permission grant. `wait_agent` returns `noProgress` right away when no other member is running or provisioning, telling the caller to wake a teammate first; otherwise it waits for the next change and the caller re-reads state afterward. Task edits based on an outdated revision are rejected rather than overwriting newer work.
+`send_message` returns `{ "sent": true, "messageId": "<accepted inbox id>" }` using the domain service's actual target-inbox identity. It acknowledges acceptance, not reading, processing, task completion, or a synchronous storage flush; send failures are tool errors with no success receipt. Peer content retains its sender's `agent-message` source and is agent-authored input, not a human instruction or permission grant. `wait_agent` returns `{ timedOut: false }` when new next-step input is pending without consuming it; otherwise it waits for new input or timeout. It does not wake another member or observe task-board changes. Repeated waits in one model tool call do not repeatedly report the same pending input. Task edits based on an outdated revision are rejected rather than overwriting newer work.
 
 -----
 

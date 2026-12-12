@@ -20,9 +20,19 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { DEFAULT_MAX_INSTRUCTION_BYTES, RECONNECT_DEFAULTS, resolveReconnectPolicy, startConnection } from './connection.ts'
 import type { ReconnectConfig } from './connection.ts'
 import { registerServerContext } from './server-context.ts'
+import { registerStatusCell } from './status.ts'
+import { OAuthSchema, type McpOAuthConfig, type McpOAuthConfigInput } from './oauth-options.ts'
 // Side-effect type import: declaration-merges `ctx.tools` onto Context.
 import type {} from '@deepseek-ai/dsh-tools'
 
+export { McpClientHost } from './host.ts'
+export type { McpOAuthConfig, McpOAuthConfigInput } from './oauth-options.ts'
+export type { McpOAuthAuthorization } from './oauth.ts'
+export type { McpOAuthAttemptId, McpOAuthAttemptView } from './types.ts'
+export type { McpServerInstance } from './host.ts'
+export type { McpConnectionStatusHandle } from './status.ts'
+export type { McpCloseResult, McpProbeResult, McpConnectionStatus } from './types.ts'
+export type { McpProbeOptions } from './probe.ts'
 export { createMcpToolDefinition } from './tools.ts'
 export type { McpResult, McpToolDefinitionOptions } from './tools.ts'
 export type { ReconnectConfig, ResolvedReconnectPolicy } from './connection.ts'
@@ -74,10 +84,20 @@ export interface StdioConfig {
   maxInstructionBytes?: number
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
+  /** Explicit loading mode; omission preserves legacy discovery configuration. */
+  toolLoading?: 'eager' | 'on-demand'
+  /** Startup budget; absence uses the SDK's own request deadline. */
+  startupTimeoutMs?: number
+  /** Cleanup budget; omission uses the existing five-second grace. */
+  closeTimeoutMs?: number
+  /** Resolve explicit credential templates; omission keeps all strings literal. */
+  expandTemplates?: boolean
 }
 
 /** Config for connecting to an MCP server over Streamable HTTP (SSE). */
 export interface StreamableHttpConfig {
+  /** Saved grant identity; passive connections never open browser consent. */
+  oauth?: McpOAuthConfig
   /** Selects Streamable HTTP transport. */
   transport: 'streamable-http'
   /**
@@ -98,6 +118,14 @@ export interface StreamableHttpConfig {
   maxInstructionBytes?: number
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
+  /** Explicit loading mode; omission preserves legacy discovery configuration. */
+  toolLoading?: 'eager' | 'on-demand'
+  /** Startup budget; absence uses the SDK's own request deadline. */
+  startupTimeoutMs?: number
+  /** Cleanup budget; omission uses the existing five-second grace. */
+  closeTimeoutMs?: number
+  /** Resolve explicit credential templates; omission keeps all strings literal. */
+  expandTemplates?: boolean
 }
 
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -105,9 +133,10 @@ export type Config = StdioConfig | StreamableHttpConfig
 
 type StdioConfigInput = Omit<StdioConfig, 'args' | 'env' | 'cwd' | 'toolCallTimeoutMs' | 'failOnStartupError'>
   & Partial<Pick<StdioConfig, 'args' | 'env' | 'cwd' | 'toolCallTimeoutMs' | 'failOnStartupError'>>
-type StreamableHttpConfigInput = Omit<StreamableHttpConfig, 'headers' | 'toolCallTimeoutMs' | 'failOnStartupError'>
-  & Partial<Pick<StreamableHttpConfig, 'headers' | 'toolCallTimeoutMs' | 'failOnStartupError'>>
-type ConfigInput = StdioConfigInput | StreamableHttpConfigInput
+type StreamableHttpConfigInput = Omit<StreamableHttpConfig, 'headers' | 'toolCallTimeoutMs' | 'failOnStartupError' | 'oauth'>
+  & Partial<Pick<StreamableHttpConfig, 'headers' | 'toolCallTimeoutMs' | 'failOnStartupError'>> & { oauth?: McpOAuthConfigInput }
+/** One server before transport defaults are resolved. */
+export type ConfigInput = StdioConfigInput | StreamableHttpConfigInput
 
 const Reconnect: z<ReconnectConfig> = z.object({
   enabled: z.boolean().default(RECONNECT_DEFAULTS.enabled),
@@ -128,9 +157,14 @@ export const Config = z.union([
     failOnStartupError: z.boolean().default(false),
     maxInstructionBytes: z.number().step(1).min(1).default(DEFAULT_MAX_INSTRUCTION_BYTES),
     reconnect: Reconnect,
+    toolLoading: z.union(['eager', 'on-demand']),
+    startupTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
+    expandTemplates: z.boolean().default(false),
+    closeTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
   }),
   z.object({
     transport: z.const('streamable-http'),
+    oauth: z.union([z.const(undefined), OAuthSchema]),
     serverName: z.string().required().pattern(SERVER_NAME_PATTERN),
     url: z.string().required(),
     headers: z.dict(String).default({}),
@@ -138,6 +172,10 @@ export const Config = z.union([
     failOnStartupError: z.boolean().default(false),
     maxInstructionBytes: z.number().step(1).min(1).default(DEFAULT_MAX_INSTRUCTION_BYTES),
     reconnect: Reconnect,
+    toolLoading: z.union(['eager', 'on-demand']),
+    startupTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
+    expandTemplates: z.boolean().default(false),
+    closeTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
   }),
 ]) as z<ConfigInput, Config>
 
@@ -178,7 +216,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // The supervisor owns the client/transport generations, the reconnect
   // loop, and the live tool registrations; disposal stops reconnection,
   // quiesces in-flight work, and unregisters the current generation.
-  const connection = startConnection(ctx, config, reconnect)
+  const status = registerStatusCell(ctx.fiber, (message, error) => { ctx.logger.warn(message, error) })
+  const connection = startConnection(ctx, config, reconnect, status)
   registerServerContext(ctx, config.serverName, connection)
   let stopping: Promise<void> | undefined
   const dispose = (): Promise<void> => stopping ??= connection.dispose()

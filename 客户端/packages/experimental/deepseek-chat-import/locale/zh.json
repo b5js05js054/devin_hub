@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "导入 DeepSeek 聊天",
+    "description": "仅拥有者可导入 DeepSeek 导出 ZIP；导入期间不发送模型请求。"
+  }
+}

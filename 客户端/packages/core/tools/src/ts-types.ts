@@ -247,7 +247,7 @@ export function jsonSchemaToTs(schema: unknown, indent = 0): string {
 }
 
 /** Render the argument and call instructions for the selected execution syntax. */
-function renderSdkInstructions(programFormat: 'function-body' | 'repl'): string {
+function renderSdkInstructions(programFormat: 'function-body' | 'repl' | 'scoped-repl' | 'script'): string {
   const programDescription = programFormat === 'function-body'
     ? 'the body of an async TypeScript function (erasable syntax only — no `enum` or namespaces; type annotations are advisory, the code runs type-stripped)'
     : 'the program to execute'
@@ -257,7 +257,7 @@ function renderSdkInstructions(programFormat: 'function-body' | 'repl'): string 
 }
 
 /** Render tool execution and output instructions for the selected execution syntax. */
-function renderSdkProgramInstructions(programFormat: 'function-body' | 'repl'): string {
+function renderSdkProgramInstructions(programFormat: 'function-body' | 'repl' | 'scoped-repl' | 'script'): string {
   const outputInstruction = programFormat === 'function-body'
     ? 'Emit results with `return` and/or `console.log(...)`. Only what you print or return is program output.'
     : 'Only values emitted as program output enter the conversation.'
@@ -279,7 +279,7 @@ function acceptsExampleString(schema: JsonSchemaNode | undefined, value: string)
 }
 
 /** Render the bash example only when its literal arguments satisfy the current parameter schema. */
-function renderBashExample(schemas: ToolSdkSchema[], programFormat: 'function-body' | 'repl'): string {
+function renderBashExample(schemas: ToolSdkSchema[], programFormat: 'function-body' | 'repl' | 'scoped-repl' | 'script'): string {
   const bash = schemas.find(schema => schema.name === 'bash')
   if (bash === undefined) return ''
   const parameters = bash.parameters as JsonSchemaNode
@@ -309,7 +309,7 @@ function renderBashExample(schemas: ToolSdkSchema[], programFormat: 'function-bo
  * @param programFormat - Runtime syntax; function bodies support returning a result, REPLs print it.
  * @returns the complete section text.
  */
-export function renderToolsSdk(schemas: ToolSdkSchema[], programFormat: 'function-body' | 'repl' = 'function-body'): string {
+export function renderToolsSdk(schemas: ToolSdkSchema[], programFormat: 'function-body' | 'repl' | 'scoped-repl' | 'script' = 'function-body'): string {
   const sorted = [...schemas].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
   const argsMembers: string[] = []
   const outputMembers: string[] = []

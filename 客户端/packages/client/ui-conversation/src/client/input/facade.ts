@@ -22,9 +22,11 @@ import type {
   SessionInput, SubmitAttempt, SubmitAttachment, SubmitOutcome,
 } from '../contract/input.ts'
 import type {
-  ArbitrateKey, ArbitrateOutcome, ComposerKeyboard, DraftInput, DraftSnapshot, Occurrence, ReferenceInsert, TokenSpan,
+  ArbitrateKey, ArbitrateOutcome, ComposerKeyboard, DraftInput, DraftQuote, DraftSnapshot, Occurrence,
+  QuoteSummary, ReferenceInsert, TokenSpan,
 } from '../contract/draft-editor.ts'
 import type { InputSubmitMode, MessageSubmission, MessageSubmissionState } from '../contract/composer-submission.ts'
+import { serializeDraftPrompt } from './prompt.ts'
 import { SubmitMachine } from './machine.ts'
 import { resolveDraftInput, snapshotDraft } from '../draft.ts'
 import { DraftEditorRuntime } from './editor/runtime.ts'
@@ -41,6 +43,8 @@ export interface PopupDismissFace {
  * owns the lexicon subscription through the Session scope's inject lifecycle.
  */
 export interface SessionInputDeps {
+  /** Localized quote control label; absent labels leave headless editor presentation unnamed. */
+  quoteRemoveLabel?: () => string
   /** Session-scope ctx handed to claim.submit transactions. */
   actx: Context
   /** Snapshot the Session facts before asynchronous command arbitration. */
@@ -91,6 +95,12 @@ function guardOf(phase: InputState['phase']): 'plain' | 'claimed' | 'frozen' {
 function projectionContentChanged(prev: EditorProjection, next: EditorProjection): boolean {
   if (prev.clipboardText !== next.clipboardText || prev.detectText !== next.detectText) return true
   if (prev.command !== next.command) return true
+  if (prev.quotes.length !== next.quotes.length || next.quotes.some((quote, index) => {
+    const old = prev.quotes[index]
+    return old === undefined || old.offset !== quote.offset || old.length !== quote.length || old.text !== quote.text
+      || old.summary?.label !== quote.summary?.label || old.summary?.title !== quote.summary?.title
+      || old.summary?.detail !== quote.summary?.detail || old.summary?.body !== quote.summary?.body
+  })) return true
   if (prev.occurrences.length !== next.occurrences.length) return true
   return next.occurrences.some((occ, i) => {
     const old = prev.occurrences[i]
@@ -129,6 +139,7 @@ const EMPTY_LEXICON: ReadonlyMap<'/' | '@', readonly string[]> = new Map()
 interface DetachedDraft {
   readonly draft: string
   readonly occurrences: readonly Occurrence[]
+  readonly quotes: readonly DraftQuote[]
   readonly attachmentIds: readonly DraftAttachmentId[]
 }
 
@@ -150,6 +161,7 @@ export class SessionInputShell implements SessionInput {
   }
   /** The public provide-channel action face (one stable identity per session). */
   readonly actions: InputActions = {
+    insertQuote: (text, summary) => this.insertQuote(text, summary),
     captureInsertion: () => ({ ...this.caretSpan(), draftRev: this.rev }),
     insertText: (text, span) => {
       if (this.snapshot.phase === 'adjudicating' || this.snapshot.phase === 'submitting' || this.disposed) return false
@@ -205,6 +217,7 @@ export class SessionInputShell implements SessionInput {
   constructor(private readonly deps: SessionInputDeps) {
     this.draftEditor = new DraftEditorRuntime({
       onUpdate: () => { this.onEditorUpdate() },
+      quoteLabels: () => ({ remove: this.deps.quoteRemoveLabel?.() ?? '' }),
       openReference: (source, reference) =>
         this.deps.inputTriggers?.()?.openReference(source, reference) ?? false,
       lexicon: () => this.lexicon.getSnapshot(),
@@ -251,8 +264,8 @@ export class SessionInputShell implements SessionInput {
   setDraft(text: DraftInput): void {
     const draft = resolveDraftInput(text)
     this.cancelCommandRestore()
-    if (draft.references.length === 0) this.draftEditor.setDraft(draft.text)
-    else this.draftEditor.restoreDraft(draft.text, draft.references)
+    if (draft.references.length === 0 && (draft.quotes?.length ?? 0) === 0) this.draftEditor.setDraft(draft.text)
+    else this.draftEditor.restoreDraft(draft.text, draft.references, draft.quotes)
     if (draft.command === undefined) return
     this.pendingCommand = { token: draft.command.token, rev: this.rev }
     this.restoreCommand()
@@ -302,7 +315,9 @@ export class SessionInputShell implements SessionInput {
   /** Current semantic document, stable until its content revision changes. */
   get draftSnapshot(): DraftSnapshot {
     if (this.draftSnapshotCache?.revision === this.rev) return this.draftSnapshotCache.value
-    const value = snapshotDraft(this.projection.clipboardText, this.projection.occurrences, this.projection.command?.token)
+    const value = snapshotDraft(
+      this.projection.clipboardText, this.projection.occurrences, this.projection.command?.token, this.projection.quotes,
+    )
     this.draftSnapshotCache = { revision: this.rev, value }
     return value
   }
@@ -322,6 +337,10 @@ export class SessionInputShell implements SessionInput {
     if (this.draftInitializationBlocked()) return 'blocked'
     if (options.prompt === undefined && options.clearPreviousDraft !== true) return 'preserved'
     if (options.clearPreviousDraft !== true && (this.snapshot.draft !== '' || this.attachmentIds.length > 0)) {
+      if (options.whenDraftExists === 'append' && options.prompt !== undefined && options.prompt !== '') {
+        const separator = this.snapshot.draft === '' ? '' : '\n\n'
+        return this.appendText(separator + options.prompt) ? 'applied' : 'blocked'
+      }
       return 'preserved'
     }
     this.setDraft(options.prompt ?? '')
@@ -346,15 +365,23 @@ export class SessionInputShell implements SessionInput {
   }
 
   /**
-   * Append an editable Markdown blockquote after all current draft content.
+   * Insert a literal atomic quote after the retained draft selection.
    * @param text - text selected from an Assistant reply.
    * @returns whether the plain draft accepted the quote.
    */
   appendQuote(text: string): boolean {
-    if (this.snapshot.phase !== 'plain' || text.trim() === '') return false
-    const quote = text.replace(/\r\n?/gu, '\n').split('\n').map(line => `> ${line}`).join('\n')
-    const separator = this.snapshot.draft === '' ? '' : '\n\n'
-    if (!this.appendText(`${separator}${quote}\n\n`)) return false
+    return this.insertQuote(text)
+  }
+
+  /**
+   * Insert an atomic quote without clearing draft content or sending it.
+   * @param text - nonblank literal excerpt.
+   * @param summary - optional readable display; omission displays the excerpt.
+   * @returns false after disposal, outside the plain input phase, or for blank text.
+   */
+  insertQuote(text: string, summary?: QuoteSummary): boolean {
+    if (this.disposed || this.snapshot.phase !== 'plain' || text.trim() === '') return false
+    if (!this.draftEditor.insertQuote(text, summary)) return false
     this.focus()
     return true
   }
@@ -845,38 +872,26 @@ export class SessionInputShell implements SessionInput {
     const attachmentIds = [...this.attachmentIds]
     this.attachmentIds = []
     const occurrences = this.projection.occurrences
-    const record = { draft, occurrences, attachmentIds }
+    const quotes = this.projection.quotes
+    const record = { draft, occurrences, quotes, attachmentIds }
     this.detachedDrafts.set(attempt.seq, record)
     if (this.failedRestoreRev === this.rev) {
       this.failedDetached.clear()
       this.failedRestoreRev = undefined
     }
     if (occurrences.length === 0) {
-      this.settleSink(attempt, this.deps.defaultSink(draft.trim(), attachmentIds, mode, attempt.signal))
+      const text = serializeDraftPrompt({ text: draft, references: [], quotes }, async () => '') as string
+      this.settleSink(attempt, this.deps.defaultSink(text, attachmentIds, mode, attempt.signal))
       return
     }
     const inputTriggers = this.deps.inputTriggers?.()
-    void Promise.all(occurrences.map(async (o) => {
-      if (inputTriggers === undefined) throw new Error(`no serializer for reference source "${o.source}"`)
-      return {
-        offset: o.offset,
-        length: o.length,
-        text: await inputTriggers.serializeReference(o.source, o.ref, attempt.signal),
-      }
+    void Promise.resolve(serializeDraftPrompt({ text: draft, references: occurrences, quotes }, async (source, ref) => {
+      if (inputTriggers === undefined) throw new Error(`no serializer for reference source "${source}"`)
+      return inputTriggers.serializeReference(source, ref, attempt.signal)
     })).then(
-      (parts) => {
-        if (this.disposed) return
-        // Splice model forms over their clipboard ranges (offsets are
-        // clipboard-projection; parts arrive offset-sorted since chips walk in
-        // document order).
-        let out = ''
-        let cursor = 0
-        for (const part of parts) {
-          out += draft.slice(cursor, part.offset) + part.text
-          cursor = part.offset + part.length
-        }
-        out += draft.slice(cursor)
-        this.settleSink(attempt, this.deps.defaultSink(out.trim(), attachmentIds, mode, attempt.signal))
+      (text) => {
+        if (this.dead(attempt)) return
+        this.settleSink(attempt, this.deps.defaultSink(text, attachmentIds, mode, attempt.signal))
       },
       (error: unknown) => {
         if (this.dead(attempt)) return
@@ -933,17 +948,19 @@ export class SessionInputShell implements SessionInput {
     const separator = '\n\n'
     let draft = ''
     const occurrences: Occurrence[] = []
+    const quotes: DraftQuote[] = []
     for (const record of records) {
       const base = draft.length + (draft === '' ? 0 : separator.length)
       if (draft !== '') draft += separator
       draft += record.draft
+      for (const quote of record.quotes) quotes.push({ ...quote, offset: base + quote.offset })
       for (const occurrence of record.occurrences) {
         occurrences.push({ ...occurrence, offset: base + occurrence.offset })
       }
     }
     this.restoringFailures = true
     try {
-      this.draftEditor.restoreDraft(draft, occurrences)
+      this.draftEditor.restoreDraft(draft, occurrences, quotes)
       this.draftEditor.clearHistory()
       this.failedRestoreRev = this.rev
     } finally {

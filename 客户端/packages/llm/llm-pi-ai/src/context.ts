@@ -122,7 +122,11 @@ async function prepareRequestImages(
   ))
   const versions = new Map<AttachmentId, RequestImageAttachment>()
   for (const [index, ref] of orderedRefs.entries()) {
-    versions.set(ref.attachmentId, prepared[index] as RequestImageAttachment)
+    const version = prepared[index] as RequestImageAttachment
+    if (version.bytes > budget.maxBytes) {
+      throw new LlmError('pi-ai request image exceeds the route image byte limit', 'INVALID_REQUEST')
+    }
+    versions.set(ref.attachmentId, version)
   }
   return versions
 }
@@ -264,6 +268,10 @@ export interface PiImageRequestContext {
   resolveImageAccess: ImageAttachmentAccessResolver
   /** Request-level bound on the base64-encoded payload of retained images; omission leaves the bound unchecked. */
   maxRequestImageBytes?: number
+  /** Maximum retained image occurrences; omission leaves count unchecked. */
+  maxRequestImages?: number
+  /** Oldest occurrences removed per count overflow; omission removes the minimum. */
+  imageOffloadCountQuantum?: number
   /** Route pixel and raw encoded-byte budgets. */
   requestImagePolicy?: PiImageRequestBudget
 }
@@ -272,7 +280,11 @@ export interface PiImageRequestContext {
 export interface PiImageRequestBudget {
   /** Total-pixel budget; larger sources are downscaled proportionally. */
   maxPixels: number
-  /** Encoded-byte target for one request image. */
+  /** Maximum width; omission leaves the axis uncapped. */
+  maxWidth?: number
+  /** Maximum height; omission leaves the axis uncapped. */
+  maxHeight?: number
+  /** Hard encoded-byte limit and preferred soft target for one request image, before base64 expansion. */
   maxBytes: number
 }
 
@@ -283,7 +295,11 @@ export interface PiImageRequestBudget {
  * @returns dimensions and byte target shared by serialization and screenshot coordinate mapping.
  */
 export function requestImageTarget(ref: ImageAttachmentRef, budget: PiImageRequestBudget): ImageRequestTarget {
-  return { ...requestImageDimensions(ref.width, ref.height, budget.maxPixels), maxBytes: budget.maxBytes }
+  const dimensions = requestImageDimensions(ref.width, ref.height, budget.maxPixels, budget.maxWidth, budget.maxHeight)
+  return { ...dimensions, maxBytes: budget.maxBytes, imageTargetBytes: budget.maxBytes, maxImageBytes: budget.maxBytes,
+    ...budget.maxWidth === undefined ? {} : { maxWidth: budget.maxWidth },
+    ...budget.maxHeight === undefined ? {} : { maxHeight: budget.maxHeight },
+  }
 }
 
 /**
@@ -332,7 +348,7 @@ async function toPiContextWithImages(
   images: PiImageRequestContext,
   onReplayDegrade?: (reason: string) => void,
 ): Promise<PiContext> {
-  const { attachments, resolveImageAccess, maxRequestImageBytes } = images
+  const { attachments, resolveImageAccess, maxRequestImageBytes, maxRequestImages, imageOffloadCountQuantum } = images
   const requestImagePolicy = images.requestImagePolicy ?? {
     maxPixels: DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
     maxBytes: DEFAULT_REQUEST_IMAGE_MAX_BYTES,
@@ -340,15 +356,19 @@ async function toPiContextWithImages(
   assertSupportedHistory(options.messages)
   const split = splitSystemPrompt(options)
   const requestImages = await prepareRequestImages(split.messages, attachments, requestImagePolicy, options.signal)
-  if (maxRequestImageBytes !== undefined) {
+  if (maxRequestImageBytes !== undefined || maxRequestImages !== undefined) {
     const offloadImages = requiredImageOffload(
       split.messages,
-      { representation: 'base64', maxBytes: maxRequestImageBytes },
+      { representation: 'base64',
+        ...maxRequestImageBytes === undefined ? {} : { maxBytes: maxRequestImageBytes },
+        ...maxRequestImages === undefined ? {} : { maxImages: maxRequestImages },
+        ...imageOffloadCountQuantum === undefined ? {} : { countQuantum: imageOffloadCountQuantum },
+      },
       block => (requestImages.get(block.attachment.attachmentId) as RequestImageAttachment).bytes,
     )
     if (offloadImages > 0) {
       throw new LlmError(
-        `pi-ai request images exceed the ${maxRequestImageBytes}-byte base64 bound; ${offloadImages} more oldest occurrence(s) must be offloaded.`,
+        `pi-ai request images exceed the route byte or count bound; ${offloadImages} more oldest occurrence(s) must be offloaded.`,
         IMAGE_OFFLOAD_REQUIRED_CODE,
         { offloadImages },
       )

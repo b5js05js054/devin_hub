@@ -1,7 +1,7 @@
 /** Electron Node-mode child lifecycle for the shared Web application. */
 
 import { spawn, type ChildProcess } from 'node:child_process'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { desktopNodeEnvironment } from './node-environment.ts'
 
@@ -134,6 +134,28 @@ export class DesktopHostFatalError extends Error {
   get diagnostic(): string | undefined { return this.#diagnostic }
 }
 
+/** Private child-process operations available to an attached Desktop control channel. */
+export interface DesktopHostChild {
+  readonly pid?: number | undefined
+  readonly connected: boolean
+  send(message: object, callback: (error: Error | null) => void): unknown
+  kill(signal: NodeJS.Signals): unknown
+}
+
+/** A process-scoped control channel; returning true claims the message before lifecycle decoding. */
+export interface DesktopHostChannel {
+  /** @param child - Spawned Host process.
+   * @param owner - Lifecycle facts and the existing failure path.
+   * @returns Message receiver; unclaimed messages retain ordinary Host decoding. */
+  attach(child: DesktopHostChild, owner: { stopping(): boolean; fail(error: Error): void }): (message: unknown) => boolean
+}
+
+/** Optional generic transport hooks; absent hooks retain the existing Host launch and message handling. */
+export interface DesktopHostTransportOptions {
+  readonly frameReceiverPath?: string
+  readonly channels?: readonly DesktopHostChannel[]
+}
+
 /** One Web backend running under the Electron executable in Node mode. */
 export class DesktopHostProcess {
   private child: ChildProcess | undefined
@@ -165,6 +187,7 @@ export class DesktopHostProcess {
    *   `office-skills` resources fail Host startup.
    * @param packageManager - Bundled pnpm entry and Node launcher directory, scoped to package operations.
    * @param onPlatformSession - Private credential updates for embedded Platform views.
+   * @param transport - Optional absolute native receiver path and process-scoped control channels; no plugins are enabled.
    */
   constructor(
     private readonly node: string,
@@ -177,6 +200,7 @@ export class DesktopHostProcess {
     private readonly packageManager?: { readonly pnpm: string; readonly nodeBin: string },
 
     private readonly onPlatformSession?: (session: PlatformSession | null) => void,
+    private readonly transport: DesktopHostTransportOptions = {},
   ) {}
 
   /**
@@ -185,6 +209,9 @@ export class DesktopHostProcess {
    */
   async start(): Promise<DesktopHostReady> {
     if (this.child !== undefined) return this.readyPromise
+    if (this.transport.frameReceiverPath !== undefined && !isAbsolute(this.transport.frameReceiverPath)) {
+      throw new Error('desktop frame receiver path must be absolute')
+    }
     const entry = join(this.runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js')
     const child = spawn(this.node, [
       '--expose-internals',
@@ -194,6 +221,7 @@ export class DesktopHostProcess {
       this.projectDir,
       this.primaryRuntime ?? join(this.runtimeDir, '..', 'runtime', 'primary-runtime'),
       ...this.packageManager === undefined ? [] : [this.packageManager.pnpm, this.packageManager.nodeBin],
+      ...this.transport.frameReceiverPath === undefined ? [] : ['--frame-receiver-path', this.transport.frameReceiverPath],
     ], {
       cwd: this.projectDir,
       env: desktopNodeEnvironment(this.node, undefined, this.environment),
@@ -203,7 +231,15 @@ export class DesktopHostProcess {
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => { this.stderr = (this.stderr + chunk).slice(-MAX_HOST_DIAGNOSTIC_CHARS) })
     child.stdout?.pipe(process.stdout)
+    const channels = this.transport.channels?.map(channel => channel.attach(child, {
+      stopping: () => this.stopping, fail: (error) => { this.fail(error) },
+    })) ?? []
     child.on('message', (message: unknown) => {
+      try { if (channels.some(receive => receive(message))) return } catch (error) {
+        this.fail(error instanceof Error ? error : new Error(String(error)))
+        child.kill('SIGTERM')
+        return
+      }
       if (!isDesktopHostEvent(message)) {
         this.fail(new Error('dsh desktop host sent an invalid IPC event'))
         child.kill('SIGTERM')

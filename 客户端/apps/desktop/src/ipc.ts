@@ -2,6 +2,8 @@
 
 import type { DesktopKeyboardApi, DesktopShortcutsApi } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import type { IpcMainInvokeEvent } from 'electron'
+import type { DesktopFileActions } from '@deepseek-ai/dsh-client-ui-file-actions/types'
+import type { DesktopFileDrag } from '@deepseek-ai/dsh-util-file-drag'
 import type { DesktopBrowserBridge } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 
 /** IPC channel names kept private to the desktop application bundle. */
@@ -28,9 +30,20 @@ export const DESKTOP_IPC = {
   browserOpenRequested: 'dsh-desktop:browser-open-requested',
   directoryPick: 'dsh-desktop:directory-pick',
   promptFilesPick: 'dsh-desktop:prompt-files-pick',
+  fileSave: 'dsh-desktop:file-save',
+  fileReveal: 'dsh-desktop:file-reveal',
+  fileDragPrepare: 'dsh-desktop:file-drag-prepare',
+  fileDragCancel: 'dsh-desktop:file-drag-cancel',
+  fileDragStart: 'dsh-desktop:file-drag-start',
+  fileDragRelease: 'dsh-desktop:file-drag-release',
   deviceInfo: 'dsh-desktop:device-info',
   localeBootstrap: 'dsh-desktop:locale-bootstrap',
   localeChanged: 'dsh-desktop:locale-changed',
+  sharedTexture: 'dsh-desktop:shared-texture',
+  sharedTextureImported: 'dsh-desktop:shared-texture-imported',
+  sharedTextureReleased: 'dsh-desktop:shared-texture-released',
+  updatesChannelStatus: 'dsh-desktop:updates-channel-status',
+  updatesChannelSelect: 'dsh-desktop:updates-channel-select',
   updatesStatus: 'dsh-desktop:updates-status',
   updatesOpen: 'dsh-desktop:updates-open',
   updatesPresentation: 'dsh-desktop:updates-presentation',
@@ -81,10 +94,32 @@ export type DesktopPromptFileResult =
   | { readonly kind: 'cancelled' }
   | { readonly kind: 'error'; readonly code: 'invalid-file' | 'too-large' | 'unavailable' }
 
+/** Borrowed renderer frame; release only after all consuming GPU work has completed. */
+export interface DesktopTextureLease {
+  readonly frame: VideoFrame
+  readonly metadata: unknown
+  release(): void
+}
+
+/** Product-document texture consumption; removing a listener does not release its delivered leases. */
+export interface DesktopTextures {
+  /** @param listener - Single consuming owner of each frame.
+   * @returns Disposer that prevents future delivery without ending existing leases. */
+  onFrame(listener: (lease: DesktopTextureLease) => void): () => void
+}
+
+/** Public feed preferences; the main process alone grants Nightly eligibility. */
+export type DesktopUpdateChannelStatus =
+  | { readonly kind: 'ready'; readonly channel: 'stable' | 'develop' | 'nightly'; readonly unlocked: boolean; readonly configVersion: '0' | '1'; readonly revision: number }
+  | { readonly kind: 'error'; readonly reason: 'settings' | 'cleanup'; readonly revision: number }
+
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
 export interface DshDesktopProductApi {
   readonly protocolVersion: 1
   readonly browser: DesktopBrowserBridge
+  readonly fileActions: DesktopFileActions
+  readonly fileDrag: DesktopFileDrag
+  readonly textures: DesktopTextures
   readonly promptFiles: {
     /** @returns The native selection, cancellation, or a classified read failure. */
     pick(): Promise<DesktopPromptFileResult>
@@ -97,6 +132,13 @@ export interface DshDesktopProductApi {
    */
   deviceInfo(): Promise<string>
   readonly updates: {
+    readonly channels: {
+      /** @returns Applied feed preferences without settings contents or diagnostics. */
+      status(): Promise<DesktopUpdateChannelStatus>
+      /** @param channel - Public feed selection; Nightly requires main-owned native confirmation.
+       * @returns The committed selection result, or cancellation without mutation. */
+      select(channel: 'stable' | 'develop' | 'nightly'): Promise<'applied' | 'unchanged' | 'cancelled'>
+    }
     status(): Promise<DesktopUpdatePresentation>
     open(): Promise<void>
     subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void
@@ -111,7 +153,7 @@ export const SCHEME = 'dsh-app'
  * @param event - IPC caller whose frame URL supplies the origin.
  * @param hostnames - Desktop document hosts allowed for this operation.
  */
-export function assertDesktopSender(event: IpcMainInvokeEvent, hostnames: readonly string[]): void {
+export function assertDesktopSender(event: Pick<IpcMainInvokeEvent, 'senderFrame'>, hostnames: readonly string[]): void {
   const senderFrame = event.senderFrame
   if (senderFrame === null) throw new Error('dsh desktop: rejected IPC without a sender frame')
   const url = new URL(senderFrame.url)

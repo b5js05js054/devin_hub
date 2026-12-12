@@ -8,6 +8,25 @@
   container-type: inline-size;
 }
 
+/* The aside reaches across the Conversation end reserve without adding transcript height. */
+.asideSlot {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 6;
+  height: 0;
+  margin-inline-end: calc(-1 * var(--dsh-chat-end-inset, 0px));
+  pointer-events: none;
+  container-type: inline-size;
+  --dsh-chat-aside-gutter: calc(
+    var(--dsh-chat-end-inset, 0px)
+    + max(0px, (100% - var(--dsh-chat-end-inset, 0px) - var(--dsh-chat-content-width, 100%)) / 2)
+  );
+}
+
+:global([data-conversation-scroll]) .asideSlot {
+  position: sticky;
+}
+
 .root {
   position: relative;
   display: flex;

@@ -89,7 +89,7 @@ function bench(options: {
     awaitingFirstTurn: false,
   })
   const useSessions = bindSnapshotSelector(sessions)
-  const injected: TeamActionInjected = { openTeammate: vi.fn(), openSubagent: vi.fn() }
+  const injected: TeamActionInjected = { openTeammate: vi.fn(), openSubagent: vi.fn(), selectMode: vi.fn(async () => {}) }
   const props: TeamActionProps = {
     sessionId,
     useSession: bindSnapshotSelector(session),
@@ -129,6 +129,19 @@ function setProjection(sessions: ReturnType<typeof bench>['sessions'], sessionId
 }
 
 describe('TeamAction', () => {
+  it('changes the root Team mode through its injected action without hiding existing tasks', async () => {
+    const b = bench()
+    setProjection(b.sessions, SESSION, { ...team, enabled: false })
+    const selectMode = vi.fn(async (_sessionId: SessionId, _enabled: boolean) => {})
+    render(<TeamAction {...b.props} selectMode={selectMode} />)
+    openPanel()
+    const toggle = await screen.findByRole('switch', { name: /团队模式|Team mode/u })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(toggle)
+    expect(selectMode).toHaveBeenCalledWith(SESSION, true)
+    expect(screen.getByText('Implement runtime')).toBeTruthy()
+  })
+
   it('offers identity for owned Team job rows without changing job statuses', () => {
     const identity = vi.fn((_name: string, _input: object) => <span>Provider identity</span>)
     const jobs: JobView[] = ['running', 'completed'].map((status, index) => ({ id: `job-${index}` as JobView['id'],

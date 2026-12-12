@@ -1,0 +1,4 @@
+{
+  "title": "MCP server manager",
+  "description": "Manage configured and plugin-contributed MCP servers without changing operator connections."
+}

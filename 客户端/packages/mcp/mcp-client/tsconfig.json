@@ -9,6 +9,10 @@
   ],
   "references": [
     { "path": "../../storage/storage-domain" },
+    { "path": "../../credentials/authorization" },
+    { "path": "../../host/webserver" },
+    { "path": "../../util/brand" },
+    { "path": "../../util/values" },
     { "path": "../../credentials/credentials" },
     { "path": "../../workspace/workspace" },
     { "path": "../../typert/protocol" },

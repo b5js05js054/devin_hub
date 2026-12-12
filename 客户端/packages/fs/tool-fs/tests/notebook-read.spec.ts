@@ -3,7 +3,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import Worlds from '@deepseek-ai/dsh-execution-world'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import { FsError } from '@deepseek-ai/dsh-fs'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as FsPolicy from '@deepseek-ai/dsh-fs-observation-policy'
@@ -47,19 +49,21 @@ async function setup(contents = initial, config: ToolFs.Config = {}, readOnly = 
   await writeFile(path, contents)
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
-  provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
   if (readOnly) {
-    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SandboxPolicyService, { mode: 'read-only', workspaceRoot: dir })
     await ctx.plugin(SandboxedFileSystem, { cwd: dir })
   } else {
     await ctx.plugin(LocalFileSystem, { cwd: dir })
   }
+  await ctx.plugin(WorkingDirectory, { defaultDirectory: dir })
+  await ctx.plugin(Worlds)
   await ctx.plugin(FsPolicy)
   const fiber = await ctx.plugin(ToolFs, config)
-  const agent = { session: { id: 'notebook-reader', header: { cwd: dir }, seq: 0, snapshotEvents: () => [] } }
+  const agent = { ctx, session: ctx.sessions.create(SessionId('notebook-read'), { meta: { cwd: dir } }) }
   let serial = 0
   const call = (name: string, args: Record<string, unknown>, owner = agent) => ctx.tools.execute({
     signal: new AbortController().signal, callId: ToolCallId(`notebook-read-${++serial}`), name, arguments: args, agent: owner as never,
@@ -280,7 +284,9 @@ it('bounds file acquisition even for unknown or misleading provider sizes', asyn
   const target = await ctx.fs.resolve(file_path)
   const info = await ctx.fs.stat(target)
   if (!info) throw new Error('expected file')
-  vi.spyOn(ctx.fs, 'stat').mockResolvedValue({ version: info.version, type: info.type })
+  const stat = ctx.fs.stat.bind(ctx.fs)
+  vi.spyOn(ctx.fs, 'stat').mockImplementation((candidate, signal) => candidate.targetKey === target.targetKey
+    ? Promise.resolve({ version: info.version, type: info.type }) : stat(candidate, signal))
   const whole = vi.spyOn(ctx.fs, 'readText')
   expect(await read()).toMatchObject({ isError: true, error: { info: { code: 'FS_TOO_LARGE' } } })
   expect(whole).not.toHaveBeenCalled()
@@ -328,7 +334,12 @@ it('fails closed if the bytes precede a concurrent write even when an earlier re
 it('fails closed when the target disappears after its bytes were acquired', async () => {
   const { read, ctx, edit } = await setup()
   const stat = ctx.fs.stat.bind(ctx.fs)
-  vi.spyOn(ctx.fs, 'stat').mockImplementationOnce(stat).mockResolvedValueOnce(undefined)
+  const target = await ctx.fs.resolve(file_path)
+  let fileStats = 0
+  vi.spyOn(ctx.fs, 'stat').mockImplementation((candidate, signal) => {
+    if (candidate.targetKey === target.targetKey && ++fileStats === 2) return Promise.resolve(undefined)
+    return stat(candidate, signal)
+  })
   expect(await read()).toMatchObject({ isError: true, error: { info: { code: 'FS_STALE_VERSION' } } })
   expect(await edit()).toMatchObject({ isError: true, error: { info: { code: 'FS_NOT_OBSERVED' } } })
 })

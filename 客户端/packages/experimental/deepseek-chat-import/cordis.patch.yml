@@ -1,0 +1,4 @@
+# Opt-in bundle: explicit enabling mounts both Host and Client faces.
+- insert:
+    - id: deepseek-chat-import
+      name: '@deepseek-ai/dsh-deepseek-chat-import'

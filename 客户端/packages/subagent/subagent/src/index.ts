@@ -14,7 +14,7 @@
  * `startActivation` establishes every child under the activation manager, which
  * owns execution, result delivery, and resource release. Local providers seed
  * resumable Agents; external providers return a single execution handle.
- * `sendMessage` steers between adjacent local Agents without exposing
+ * `sendMessage` steers between verified local tree members without exposing
  * whether a child is resident. Discovery combines real child Sessions with
  * parent-owned records for external executions.
  * Direct discovery reads parent catalogs; descendants recursively read reachable
@@ -28,6 +28,8 @@
  * @module @deepseek-ai/dsh-subagent
  */
 import type { Volatile } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { ROOT_AGENT_NAME } from './names.ts'
 
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -83,6 +85,7 @@ import { subagentCatalogProjectionDefinition } from './catalog.ts'
 import { deliverSubagentPrompt, withContinuableChild } from './internal.ts'
 
 export type {} from './catalog.ts'
+export { ROOT_AGENT_NAME } from './names.ts'
 export * from './out-of-process.ts'
 export { AssistantOutputFold, finalAssistantOutput } from './assistant-output.ts'
 export { SubagentRunId } from './types.ts'
@@ -361,6 +364,39 @@ export class SubagentRuntime extends TypertRemoteService {
   }
 
   /**
+   * Resolve the verified live root used by collaboration and shared budgets.
+   * @param agent - exact live root or locally owned descendant.
+   * @returns its exact live root; detached child handles are refused.
+   */
+  rootOf(agent: Agent): Agent { return this.requireManager().rootOf(agent) }
+
+  /**
+   * Read the caller’s stable named tree path and its direct parent address.
+   * @param agent - exact live tree member.
+   * @returns names, with historical unnamed links represented by Session ids.
+   */
+  namesOf(agent: Agent): { self: string; parent?: string } { return this.requireManager().namesOf(agent) }
+
+  /**
+   * Resolve a full root-relative path, lead, or a legacy Session id within this tree only.
+   * @param caller - exact live member selecting the tree.
+   * @param name - full named path, lead, or legacy Session id.
+   * @param signal - optional read cancellation.
+   * @returns the durable member identity without activating it.
+   */
+  async resolveName(caller: Agent, name: string, signal?: AbortSignal): Promise<SessionId> {
+    const root = this.rootOf(caller)
+    if (name === ROOT_AGENT_NAME || name === root.id) return root.id
+    const id = brandString<SessionId>(name.startsWith('subagent:') ? name.slice(9) : name)
+    const live = this.ctx.get('agents')?.get(id)
+    if (live !== undefined && this.rootOf(live) === root) return live.id
+    const entries = await this.listDescendants(root.id, signal)
+    const match = entries.find(entry => entry.kind === 'child' && (entry.path === name || entry.id === id))
+    if (match === undefined) throw new SubagentError('The target is not a member of this subagent tree.', 'UNAUTHORIZED')
+    return match.id
+  }
+
+  /**
    * Join progressing descendants without cancelling them. Idle descendants whose
    * inboxes require a later wake stay resident and do not delay host completion.
    * @param parent - the exact parent whose descendant work is observed.
@@ -371,17 +407,17 @@ export class SubagentRuntime extends TypertRemoteService {
   }
 
   /**
-   * Steer one model-authored message to the sender's direct parent or direct
-   * continuable child. A running target admits it at the nearest step boundary;
-   * an idle target starts a turn, and an absent direct child cold-resumes from
-   * persistence. The service derives durable sender attribution from the exact
-   * live sender. Caller cancellation stops only pre-acceptance work.
+   * Steer one model-authored message to another continuable member of the verified
+   * tree. A running target admits it at the nearest step boundary; an idle target
+   * starts a turn. Cold targets restore through their verified creator chain.
+   * Sender attribution comes from the exact live sender; cancellation stops only
+   * pre-acceptance work.
    * @param sender - exact live Agent authorizing and originating the message.
-   * @param targetId - durable direct-parent or direct-child session id.
+   * @param targetId - another continuable tree member’s durable session id.
    * @param content - model-authored content to deliver.
    * @param options - pre-acceptance cancellation and the result recipient for a cold resume.
    * @returns the accepted message's inbox id.
-   * @throws when continuation services are unavailable, adjacency is rejected,
+   * @throws when continuation services are unavailable, tree authority is rejected,
    *   or the message was not admitted.
    */
   async sendMessage(

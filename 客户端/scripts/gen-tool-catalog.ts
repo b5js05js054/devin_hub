@@ -8,8 +8,9 @@
 
 import { globSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime from '@deepseek-ai/dsh-llm'
+import { isDeepStrictEqual } from 'node:util'
+import { Context, FiberState } from '@deepseek-ai/cordis'
+import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -21,6 +22,10 @@ import SqliteSessionQueryEngine from '@deepseek-ai/dsh-session-query-sqlite'
 import GoalService from '@deepseek-ai/dsh-goal'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { type Config as ToolsConfig } from '@deepseek-ai/dsh-tools'
+import ExecutionWorlds from '@deepseek-ai/dsh-execution-world'
+import * as ToolRegistryNative from '@deepseek-ai/dsh-tool-registry-native'
+import * as ToolRegistryPtc from '@deepseek-ai/dsh-tool-registry-ptc'
+import PtcRuntime, { type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import LocalBashExecutor from '@deepseek-ai/dsh-bash-local'
 import * as BashEnvPlugin from '@deepseek-ai/dsh-shell-env'
 import { PwshLocalExecutor } from '@deepseek-ai/dsh-pwsh-local'
@@ -54,6 +59,9 @@ import CordisHostRunner from '@deepseek-ai/dsh-cordis-host-runner'
 import * as ToolCordis from '@deepseek-ai/dsh-tool-cordis'
 import * as ToolPresent from '@deepseek-ai/dsh-tool-present'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
+import * as ToolDocument from '@deepseek-ai/dsh-tool-document'
+import ToolEnvironment from '@deepseek-ai/dsh-experimental-tool-environment'
+import type EnvironmentRegistry from '@deepseek-ai/dsh-experimental-environment'
 import * as ToolFsSearch from '@deepseek-ai/dsh-tool-fs-search'
 import * as ToolStrReplaceEditor from '@deepseek-ai/dsh-tool-str-replace-editor'
 import TerminalSessionService from '@deepseek-ai/dsh-terminal'
@@ -65,6 +73,10 @@ import Lsp from '@deepseek-ai/dsh-lsp'
 import * as ToolLsp from '@deepseek-ai/dsh-tool-lsp'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import * as ToolSessionQuery from '@deepseek-ai/dsh-tool-session-query'
+import * as ToolSessionControl from '@deepseek-ai/dsh-tool-session-control'
+import * as ToolSessionList from '@deepseek-ai/dsh-tool-session-list'
+import type SessionController from '@deepseek-ai/dsh-api-session-controller'
+import type WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import BrowserUseRegistry from '@deepseek-ai/dsh-browser-use'
 import * as ToolBrowser from '@deepseek-ai/dsh-tool-browser'
@@ -79,6 +91,7 @@ import * as PluginMarketTools from '@deepseek-ai/dsh-plugin-market/tools'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import McpResources from '@deepseek-ai/dsh-mcp-resources'
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
+import * as ToolSubagentOar from '@deepseek-ai/dsh-experimental-tool-subagent-oar'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
 import WorkflowEngine from '@deepseek-ai/dsh-workflow'
 import type { WorkflowRun, WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
@@ -139,6 +152,28 @@ function registerCatalogSubagentProvider(ctx: Context, name: string): void {
   ctx.subagents.registerProvider(provider)
 }
 
+/** Runtime descriptor for dynamic run_code schemas; no program may execute during collection. */
+class CatalogPtcRuntime extends PtcRuntime {
+  readonly language = 'typescript'
+  readonly isolation = 'catalog'
+
+  resolve(_request: PtcRunRequest): PtcRunSpec {
+    throw new Error('gen-tool-catalog: program preparation is unavailable during schema harvest')
+  }
+
+  run(_spec: PtcRunSpec): Promise<PtcRunResult> {
+    return Promise.reject(new Error('gen-tool-catalog: program execution is unavailable during schema harvest'))
+  }
+}
+
+/** Entry-point selection without ownership of the tools exposed by that selection. */
+interface RegistryAdapter {
+  source: string
+  mode: 'native' | 'ptc'
+  /** Every observed schema remains attributed to its declaring package. Empty for a native root alone. */
+  schemaOwners: Readonly<Record<string, string>>
+}
+
 /** Minted child-scope keys for packages whose tools are never global. */
 const catalogChildScopes = new WeakMap<Context, Agent>()
 
@@ -171,11 +206,13 @@ export interface ToolPackage {
   scope?: (ctx: Context) => Agent
   /**
    * Config for the caller's `ToolRuntime` mount. The registry itself ships a
-   * model-facing tool (`run_code`, registered under a non-native `mode`), so
-   * ITS catalog entry boots the registry in the mode that exposes it;
+   * model-facing transport (`run_code`, created lazily under a non-native `mode`), so
+   * its catalog entry boots the registry in the mode that exposes it;
    * every other entry uses the default (native) registry.
    */
   toolsConfig?: ToolsConfig
+  /** Explicit non-declaring role; still booted and checked against its declared schema owners. */
+  registryAdapter?: RegistryAdapter
   /**
    * A deployment note rendered after the package's tools, for a fact that
    * booting the package alone cannot show. The registered tool NAME can be a
@@ -245,6 +282,41 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
   },
   {
+    pkg: '@deepseek-ai/dsh-tool-registry-native',
+    dir: 'tool-registry-native',
+    source: {},
+    requires: ['ctx.tools'],
+    writes: ['scope-owned native entry-point selection'],
+    registryAdapter: {
+      source: 'packages/core/tool-registry-native/src/index.ts',
+      mode: 'native',
+      schemaOwners: {},
+    },
+    async mount(ctx) {
+      const fiber = await ctx.plugin(ToolRegistryNative)
+      if (fiber.state !== FiberState.ACTIVE) throw new Error('gen-tool-catalog: native registry adapter did not activate')
+    },
+    note: 'Explicit native registry adapter; it declares no tools or schemas. Admitted definitions remain owned by their contributing plugins. Unloading the selected root blocks calls until a replacement is mounted.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-registry-ptc',
+    dir: 'tool-registry-ptc',
+    source: { run_code: 'packages/core/tools/src/ptc.ts' },
+    requires: ['ctx.tools', 'ctx.ptcRuntime', 'ctx.systemPrompt'],
+    writes: ['scope-owned PTC entry-point selection', 'generated bindings and direct-call instructions'],
+    registryAdapter: {
+      source: 'packages/core/tool-registry-ptc/src/index.ts',
+      mode: 'ptc',
+      schemaOwners: { run_code: '@deepseek-ai/dsh-tools' },
+    },
+    async mount(ctx) {
+      await ctx.plugin(CatalogPtcRuntime)
+      const fiber = await ctx.plugin(ToolRegistryPtc)
+      if (fiber.state !== FiberState.ACTIVE) throw new Error('gen-tool-catalog: PTC registry adapter did not activate')
+    },
+    note: 'Explicit PTC registry adapter; run_code remains declared by @deepseek-ai/dsh-tools, not this plugin. The catalog uses the same non-executing TypeScript function-body descriptor as the transport owner. Runtime language, syntax and supported controls determine the observed schema; no runtime process starts during harvest.',
+  },
+  {
     pkg: '@deepseek-ai/dsh-tool-browser',
     dir: 'tool-browser',
     source: 'packages/browser-use/tool-browser/src/index.ts',
@@ -278,13 +350,13 @@ const TOOL_PACKAGES: ToolPackage[] = [
     source: 'packages/core/tools/src/ptc.ts',
     requires: ['ctx.workingDirectory (Agent executions)', 'ctx.tools', 'ctx.ptcRuntime (execution time)', 'ctx.systemPrompt'],
     writes: ['tool/call', 'one tool/ptc-dispatch-start + tool/ptc-dispatch pair per bridged sub-call', 'tool/result'],
-    // The registry's OWN tool: run_code exists only under a non-native mode
-    // (the registry registers it in its constructor; the PTC runtime is read
-    // at assembly/execution time, so the schema harvest needs none mounted).
     toolsConfig: { mode: 'ptc' },
-    async mount() {},
+    async mount(ctx) {
+      // Runtime metadata selects the production transport's dynamic schema without running a program.
+      await ctx.plugin(CatalogPtcRuntime)
+    },
     note:
-      'Owned by the tool registry as a reserved transport outside filterable capability layers under `mode: ptc` (see the PTC mode Agent Note). Under `ptc` it is the registry\'s only wire contribution; the other visible capabilities are declared in a generated SDK section in the loaded runtime\'s language, and a program calls them through bindings scheduled under the native concurrency contract (submission-ordered starts and policy; concurrency-safe bodies overlap up to `maxParallelSubCalls`) that re-enter the complete guarded tool pipeline and link each nested execution to this outer result.',
+      'Owned by the tool registry as a reserved transport outside filterable capability layers under `mode: ptc` (see the PTC mode Agent Note). Under `ptc` it is the registry\'s only wire contribution; the other visible capabilities are declared in a generated SDK section in the loaded runtime\'s language, and a program calls them through bindings scheduled under the native concurrency contract (submission-ordered starts and policy; concurrency-safe bodies overlap up to `maxParallelSubCalls`) that re-enter the complete guarded tool pipeline and link each nested execution to this outer result. The catalog uses a non-executing TypeScript function-body runtime descriptor; deployed runtime metadata determines the language, program syntax, timeout and sandbox parameters.',
   },
   {
     pkg: '@deepseek-ai/dsh-plan-mode',
@@ -302,7 +374,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@deepseek-ai/dsh-tool-bash',
     dir: 'tool-bash',
     source: 'packages/shell/tool-bash/src/index.ts',
-    requires: ['ctx.workingDirectory', 'ctx.tools', 'ctx.shell', 'ctx.systemPrompt', 'ctx.shellEnv', 'ctx.jobs for run_in_background and the job-backed foreground path'],
+    requires: ['ctx.workingDirectory', 'ctx.tools', 'ctx.executionWorlds', 'ctx.shell', 'ctx.systemPrompt', 'ctx.shellEnv', 'ctx.jobs for run_in_background and the job-backed foreground path'],
     writes: ['tool/call', 'tool/result'],
     async mount(ctx) {
       await ctx.plugin(LocalSubprocessRuntime)
@@ -331,7 +403,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@deepseek-ai/dsh-tool-pwsh',
     dir: 'tool-pwsh',
     source: 'packages/shell/tool-pwsh/src/index.ts',
-    requires: ['ctx.workingDirectory', 'ctx.tools', 'ctx.shell', 'ctx.systemPrompt', 'ctx.shellEnv', 'ctx.jobs for run_in_background and the job-backed foreground path'],
+    requires: ['ctx.workingDirectory', 'ctx.tools', 'ctx.executionWorlds', 'ctx.shell', 'ctx.systemPrompt', 'ctx.shellEnv', 'ctx.jobs for run_in_background and the job-backed foreground path'],
     writes: ['tool/call', 'tool/result'],
     async mount(ctx) {
       // The pwsh tool consumes the bash executor seam; the schema harvest
@@ -387,6 +459,44 @@ const TOOL_PACKAGES: ToolPackage[] = [
       'One owner-isolated persistent pwsh tool, the Windows counterpart of the persistent bash tool; deployment composition supplies a pwsh-dialect PTY backend and may override the model-facing environment description.',
   },
   {
+    pkg: '@deepseek-ai/dsh-tool-document',
+    dir: 'tool-document',
+    source: 'packages/document/tool-document/src/index.ts',
+    requires: [...ToolDocument.inject.map(key => `ctx.${key}`), 'ctx.officeKit (execution time)',
+      'ctx.attachments + ctx.llm with an image-capable route (render execution)'],
+    writes: ['tool/call', 'durable image attachments', 'Office kit private temporary output files', 'tool/result'],
+    async mount(ctx) {
+      await ctx.plugin(AgentRegistry)
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      await ctx.plugin(ToolDocument)
+      const agent = await ctx.agentLoop.create(SessionId('tool-catalog-document'))
+      // The logged user-explicit activation admits the real definitions without running an Office operation.
+      agent.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'Use Office document tools.' }],
+        source: { kind: 'skill-invocation', name: 'office', form: 'instructions' },
+      }), { surfaceOp: 'append' })
+      catalogChildScopes.set(ctx, agent)
+    },
+    scope: ctx => catalogChildScopes.get(ctx) as Agent,
+    note: 'Document tools are absent until a successful Office skill load or logged user-explicit invocation activates them for the calling Agent. The catalog shows that activated view under default bounds. Rendering needs attachments and an image-capable route; conversion and recalculation return temporary outputs, never write workspace files, and do not overwrite inputs. No Office engine is mounted during harvest.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-experimental-tool-environment',
+    dir: 'tool-environment',
+    source: 'packages/experimental/tool-environment/src/index.ts',
+    requires: ToolEnvironment.inject.map(key => `ctx.${key}`),
+    writes: ['tool/call', 'plugin:tool-environment/selection', 'required runtime context for the selected host', 'tool/result'],
+    async mount(ctx) {
+      // Selection and provider opening are unreachable; no native or SSH provider is mounted.
+      ctx.provide('environments', {} as EnvironmentRegistry)
+      await ctx.plugin(SandboxPolicy)
+      await ctx.plugin(ToolEnvironment)
+    },
+    note: 'Opt-in host selection; allowHostSwitch defaults to false, so change_host remains declared but model-originated execution is refused. Trusted callers may select a registered host and directory. Selection never logs in, opens SSH, restarts terminals or widens sandbox permissions; consumers must use the execution-world service.',
+  },
+  {
     pkg: '@deepseek-ai/dsh-tool-str-replace-editor',
     dir: 'tool-str-replace-editor',
     source: 'packages/fs/tool-str-replace-editor/src/index.ts',
@@ -402,7 +512,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@deepseek-ai/dsh-tool-fs',
     dir: 'tool-fs',
     source: 'packages/fs/tool-fs/src/index.ts',
-    requires: ['ctx.workingDirectory', 'ctx.tools', 'ctx.fs', 'ctx.systemPrompt', 'ctx.attachments (image-tool registration)', 'ctx.llm + an image-capable route (image-tool execution)'],
+    requires: ['ctx.workingDirectory', 'ctx.tools', 'ctx.fs', 'ctx.executionWorlds', 'ctx.systemPrompt', 'ctx.attachments (image-tool registration)', 'ctx.llm + an image-capable route (image-tool execution)'],
     writes: ['tool/call', 'fs/write-intent or fs/edit-intent for mutations', 'fs/observed after read presence/absence or successful file operation', 'durable attachment (read_image)', 'tool/result'],
     async mount(ctx) {
       // The catalog seam marker opts into
@@ -523,6 +633,34 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
   },
   {
+    pkg: '@deepseek-ai/dsh-tool-session-control',
+    dir: 'tool-session-control',
+    source: 'packages/session/tool-session-control/src/index.ts',
+    requires: [...ToolSessionControl.inject.map(key => `ctx.${key}`), 'a calling Agent'],
+    writes: ['tool/call', 'recipient Agent inbox and user/message on input claim', 'tool/result acceptance receipt'],
+    async mount(ctx) {
+      // Harvest never restores a recipient or delivers a message.
+      ctx.provide('sessionController', {} as SessionController)
+      ctx.provide('workspaceRegistry', {} as WorkspaceRegistry)
+      await ctx.plugin(ToolSessionControl)
+    },
+    note: 'Opt-in and disabled in default compositions. Sends only on the user’s explicit request to another ordinary Session, including cold Sessions restored by the controller. The receipt confirms inbox acceptance, not a reply or completion. Self, archived and subagent-owned targets are refused; no automatic retry or permission override is added.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-session-list',
+    dir: 'tool-session-list',
+    source: 'packages/session-query/tool-session-list/src/index.ts',
+    requires: [...ToolSessionList.inject.map(key => `ctx.${key}`), 'ctx.sessionProjectionCache (optional cold metadata)'],
+    writes: ['tool/call', 'tool/result'],
+    async mount(ctx) {
+      ctx.provide('workspaceRegistry', {} as WorkspaceRegistry)
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(SqliteSessionQueryEngine, { path: ':memory:' })
+      await ctx.plugin(ToolSessionList)
+    },
+    note: 'Opt-in and absent from default profiles. Grants runtime-wide Workspace and ordinary Session metadata access, not a directory-scoped ACL. Pagination follows filtering and ordering; listing reads headers and available projections without reading cold logs or activating Agents.',
+  },
+  {
     pkg: '@deepseek-ai/dsh-tool-session-query',
     dir: 'tool-session-query',
     source: 'packages/experimental/tool-session-query/src/index.ts',
@@ -562,14 +700,29 @@ const TOOL_PACKAGES: ToolPackage[] = [
       + 'Each instance selects its backend through `provider`. Delegation returns a child id promptly. Local children accept follow-ups, and external backends report their single execution automatically.',
   },
   {
+    pkg: '@deepseek-ai/dsh-experimental-tool-subagent-oar',
+    dir: 'tool-subagent-oar',
+    source: 'packages/experimental/tool-subagent-oar/src/index.ts',
+    requires: [...ToolSubagentOar.inject.map(key => `ctx.${key}`), 'a configured independent one-shot subagent provider (execution time)', 'a calling Agent'],
+    writes: ['tool/call', 'tool/result activation receipt', 'child Session events and parent completion notice through ctx.subagents'],
+    async mount(ctx) {
+      await ctx.plugin(SubagentRuntime)
+      // Required deployment aliases determine the real schema; harvest starts no provider or child.
+      await ctx.plugin(ToolSubagentOar, { providers: { catalog: 'catalog' } })
+    },
+    note: 'Experimental opt-in external delegation. providers is required with no default; the catalog chooses the sole alias catalog mapped to provider catalog, without mounting or starting OAR. Deployment aliases form the runtime enum. Each call selects an independent one-shot provider; native installation, login, model settings and permissions belong to that provider. Follow-up and continuation are not exposed.',
+  },
+  {
     pkg: '@deepseek-ai/dsh-tool-subagent-control',
     dir: 'tool-subagent-control',
     source: {
       interrupt_agent: 'packages/subagent/tool-subagent-control/src/index.ts',
       list_agents: 'packages/subagent/tool-subagent-control/src/list-agents.ts',
       send_message: 'packages/subagent/tool-subagent-control/src/index.ts',
+      wait_agent: 'packages/subagent/tool-subagent-control/src/wait-agent.ts',
     },
-    requires: ['ctx.tools', 'ctx.subagents', 'ctx.agents and ctx.sessionProjections (list_agents only)'],
+    requires: [...ToolSubagentControl.inject.map(key => `ctx.${key}`), 'ctx.sessionProjections (subagent catalog)',
+      'ctx.systemPrompt (optional tree identity context)'],
     writes: ['tool/call', 'tool/result', 'child session events through ctx.subagents'],
     async mount(ctx) {
       await ctx.plugin(SubagentRuntime)
@@ -580,7 +733,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolSubagentListAgents)
     },
     note:
-      'The globally named discovery, interruption, and local-message tools over managed subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries).',
+      'The globally named discovery, interruption, and local-message tools over managed subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `wait_agent` for pending input and `list_agents` from its separately loaded `/list-agents` plugin. The shared subagent catalog and live Agent registry own discovery.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-jobs',
@@ -598,7 +751,17 @@ const TOOL_PACKAGES: ToolPackage[] = [
   {
     pkg: '@deepseek-ai/dsh-experimental-tool-agent-team',
     dir: 'tool-agent-team',
-    source: 'packages/experimental/tool-agent-team/src/index.ts',
+    source: {
+      interrupt_agent: 'packages/team/tool-agent-team/src/index.ts',
+      list_agents: 'packages/team/tool-agent-team/src/index.ts',
+      send_message: 'packages/team/tool-agent-team/src/index.ts',
+      spawn_teammate: 'packages/team/tool-agent-team/src/index.ts',
+      team_task_create: 'packages/team/tool-agent-team/src/index.ts',
+      team_task_get: 'packages/team/tool-agent-team/src/index.ts',
+      team_task_list: 'packages/team/tool-agent-team/src/index.ts',
+      team_task_update: 'packages/team/tool-agent-team/src/index.ts',
+      wait_agent: 'packages/subagent/tool-subagent-control/src/wait-agent.ts',
+    },
     requires: [...ToolTeam.inject.map(key => `ctx.${key}`), 'an exact live Team member Agent', 'ctx.llm for model discovery and selected-route validation'],
     writes: ['tool/call', 'team/member', 'team/task', 'agent/inbox/spliced', 'user/message on inbox claim', 'tool/result'],
     async mount(ctx) {
@@ -611,12 +774,14 @@ const TOOL_PACKAGES: ToolPackage[] = [
       const lead = await ctx.agentLoop.create(SessionId('tool-catalog-team-lead'))
       await ctx.plugin(JsonlSessionPersistence, { root: resolve(root, '.tmp/tool-catalog/sessions') })
       await ctx.plugin(TeamService)
+      // Team mode is a logged per-tree choice; no teammate or model request starts here.
+      await ctx.agentTeams.setEnabled(lead, true)
       await ctx.plugin(ToolTeam)
       catalogChildScopes.set(ctx, lead)
     },
     scope: ctx => catalogChildScopes.get(ctx) as Agent,
     note:
-      'The opt-in Agent Teams profile patch installs these tools for the Lead, formal teammates, and local subagents and disables the base profile’s ordinary delegation and control tools. '
+      'This compatibility package re-exports @deepseek-ai/dsh-tool-agent-team. Team mode is off by default; the catalog explicitly enables its in-memory Lead tree through the real Team service before harvesting the canonical tool registrations. '
       + 'Enabling model selection for a Session adds `provider`, `model`, and `reasoning_effort` to `spawn_teammate` and exposes the shared `list_subagent_models` tool. '
       + '`allowedAgentPresets` exposes `agent_preset` for fresh teammates. Forks inherit the Lead preset.',
   },
@@ -708,6 +873,8 @@ interface CatalogPackage {
   writes: string[]
   shippedNames?: string[]
   schemas: ToolSchema[]
+  /** Non-declaring selection; observed schemas are checked against their original owners. */
+  registryAdapter?: RegistryAdapter
   /** A deployment note (see {@link ToolPackage.note}), rendered after the tools. */
   note?: string
 }
@@ -749,9 +916,14 @@ export function assertManifestComplete(packages: ToolPackage[] = TOOL_PACKAGES, 
  * package IS listed, it just contributed nothing.
  * @param entry - the manifest entry that was booted.
  * @param harvested - how many schemas its boot registered.
- * @throws when the boot registered no tool at all.
+ * @throws when a consumer registers nothing or an adapter observes a different number of schemas than declared.
  */
-export function assertToolsHarvested(entry: ToolPackage, harvested: number): void {
+export function assertToolsHarvested(entry: Pick<ToolPackage, 'pkg' | 'requires' | 'registryAdapter'>, harvested: number): void {
+  if (entry.registryAdapter !== undefined) {
+    const expected = Object.keys(entry.registryAdapter.schemaOwners).length
+    if (harvested === expected) return
+    throw new Error(`gen-tool-catalog: ${entry.pkg} registry adapter observed ${harvested} schema(s); expected ${expected} with declared owners.`)
+  }
   if (harvested > 0) return
   throw new Error(
     `gen-tool-catalog: ${entry.pkg} booted without registering a single tool. `
@@ -780,8 +952,13 @@ export async function collectToolCatalog(packages: ToolPackage[] = TOOL_PACKAGES
       await ctx.plugin(LocalFileSystem)
       await ctx.plugin(WorkingDirectory)
       await ctx.plugin(ToolRuntime, entry.toolsConfig ?? {})
+      await ctx.plugin(ExecutionWorlds)
       await entry.mount(ctx)
-      const schemas = ctx.tools.schemas(entry.scope?.(ctx)).sort((a, b) => a.name.localeCompare(b.name))
+      const scope = entry.scope?.(ctx)
+      const schemas = ctx.tools.schemas(scope).sort((a, b) => a.name.localeCompare(b.name))
+      if (entry.registryAdapter !== undefined && ctx.tools.availability(scope).mode !== entry.registryAdapter.mode) {
+        throw new Error(`gen-tool-catalog: ${entry.pkg} registry adapter did not select ${entry.registryAdapter.mode} entry points.`)
+      }
       assertToolsHarvested(entry, schemas.length)
       catalog.push({
         pkg: entry.pkg,
@@ -792,6 +969,7 @@ export async function collectToolCatalog(packages: ToolPackage[] = TOOL_PACKAGES
         requires: entry.requires,
         writes: entry.writes,
         schemas,
+        ...entry.registryAdapter !== undefined ? { registryAdapter: entry.registryAdapter } : {},
         ...entry.shippedNames !== undefined ? { shippedNames: entry.shippedNames } : {},
         ...entry.note !== undefined ? { note: entry.note } : {},
       })
@@ -799,7 +977,35 @@ export async function collectToolCatalog(packages: ToolPackage[] = TOOL_PACKAGES
       await ctx.fiber.dispose()
     }
   }
+  assertRegistryAdapters(catalog)
   return catalog
+}
+
+/** Adapter boots may select existing declarations but may not redefine or misattribute them. */
+function assertRegistryAdapters(catalog: ToolCatalog): void {
+  for (const entry of catalog) {
+    const adapter = entry.registryAdapter
+    if (adapter === undefined) continue
+    assertToolsHarvested(entry, entry.schemas.length)
+    const names = entry.schemas.map(schema => schema.name).sort()
+    if (!isDeepStrictEqual(names, Object.keys(adapter.schemaOwners).sort())) {
+      throw new Error(`gen-tool-catalog: ${entry.pkg} registry adapter owner mapping does not match its observed schemas.`)
+    }
+    for (const schema of entry.schemas) {
+      const ownerName = adapter.schemaOwners[schema.name]
+      const owner = catalog.find(candidate => candidate.pkg === ownerName && candidate.registryAdapter === undefined)
+      if (owner === undefined) {
+        throw new Error(`gen-tool-catalog: ${entry.pkg} has no collected declaring package for ${schema.name}: ${ownerName}.`)
+      }
+      const declared = owner.schemas.find(candidate => candidate.name === schema.name)
+      if (!isDeepStrictEqual(schema, declared)) {
+        throw new Error(`gen-tool-catalog: ${entry.pkg} observed schema ${schema.name} differs from its declaring package ${owner.pkg}.`)
+      }
+      if (entry.sources[schema.name] === undefined || entry.sources[schema.name] !== owner.sources[schema.name]) {
+        throw new Error(`gen-tool-catalog: ${entry.pkg} source for ${schema.name} differs from its declaring package ${owner.pkg}.`)
+      }
+    }
+  }
 }
 
 /** Resolve one harvested tool to the plugin source that registered it. */
@@ -833,6 +1039,11 @@ function tableCell(value: string | undefined): string {
 
 /** Render the full catalog (pure, deterministic given the manifest-ordered input). */
 export function render(catalog: ToolCatalog): string {
+  assertRegistryAdapters(catalog)
+  const tools = catalog.filter(entry => entry.registryAdapter === undefined)
+  const adapters = catalog.filter(
+    (entry): entry is CatalogPackage & { registryAdapter: RegistryAdapter } => entry.registryAdapter !== undefined,
+  )
   const lines: string[] = [
     '<!-- Generated by scripts/gen-tool-catalog.ts — do not edit by hand.',
     '     Run `pnpm run gen-tool-catalog` to regenerate. -->',
@@ -851,15 +1062,34 @@ export function render(catalog: ToolCatalog): string {
     '',
     '| Tool package | Model-visible names | Requires | Writes / affects | Shipped aliases | Deployment note |',
     '| --- | --- | --- | --- | --- | --- |',
-    ...catalog.map(entry => `| \`${entry.pkg}\` | ${codeList(entry.schemas.map(schema => schema.name))} | ${codeList(entry.requires)} | ${codeList(entry.writes)} | ${codeList(entry.shippedNames)} | ${tableCell(entry.note)} |`),
+    ...tools.map(entry => `| \`${entry.pkg}\` | ${codeList(entry.schemas.map(schema => schema.name))} | ${codeList(entry.requires)} | ${codeList(entry.writes)} | ${codeList(entry.shippedNames)} | ${tableCell(entry.note)} |`),
     '',
   ]
+  if (adapters.length > 0) {
+    lines.push(
+      '## Registry Adapters', '',
+      'These packages select entry points rather than declare new tools. Each is booted on a fresh context; observed schemas and their sources must match the declaring package. Native selection alone exposes no tools.', '',
+      '| Registry adapter | Mode | Observed entry points | Requires | Writes / affects | Deployment note |',
+      '| --- | --- | --- | --- | --- | --- |',
+      ...adapters.map(entry => `| \`${entry.pkg}\` | \`${entry.registryAdapter.mode}\` | ${codeList(entry.schemas.map(schema => schema.name))} | ${codeList(entry.requires)} | ${codeList(entry.writes)} | ${tableCell(entry.note)} |`),
+      '',
+    )
+  }
   for (const entry of catalog) {
     lines.push(`<a id="${githubSlug(entry.pkg)}"></a>`, '', `## \`${entry.pkg}\``, '')
-    for (const schema of entry.schemas) {
-      // Collection validated that every harvested schema has a source.
-      const source = entry.sources[schema.name] as string
-      lines.push(...renderTool(schema, source))
+    if (entry.registryAdapter !== undefined) {
+      const adapter = entry.registryAdapter
+      lines.push(`Registry adapter source: [\`${adapter.source}\`](../${adapter.source})`, '')
+      for (const schema of entry.schemas) {
+        const owner = adapter.schemaOwners[schema.name] as string
+        lines.push(`Selects \`${schema.name}\`, declared by [\`${owner}\`](#${githubSlug(owner)}).`, '')
+      }
+    } else {
+      for (const schema of entry.schemas) {
+        // Collection validated that every harvested schema has a source.
+        const source = entry.sources[schema.name] as string
+        lines.push(...renderTool(schema, source))
+      }
     }
     if (entry.note) lines.push(entry.note, '')
   }

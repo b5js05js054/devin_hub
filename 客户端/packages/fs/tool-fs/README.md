@@ -25,7 +25,7 @@ Use `dsh-tool-fs` to let a model read UTF-8 files with line numbers, read suppor
 <a id="use-this-package"></a>
 ## Use this package
 
-Relative paths use the Session's current working directory. A directory change affects subsequent reads and mutations without changing sandbox permission roots. Successful results return the canonical absolute path from `fs.processPath`, and root result metadata retains that operation-time path for replay and navigation.
+Mount `dsh-execution-world` with the existing filesystem and working-directory services. Each call resolves one captured filesystem and directory through `executionWorlds`; without an explicit selection, relative paths retain the Session's current working directory. Nested calls inherit their root's selection, and provider failures never fall back to Host files. Every read, mutation, observation, and canonical `fs.processPath` result uses that same filesystem. A directory change does not change sandbox permission roots; selected confining providers receive the captured standing policy, while escalation remains limited to the composition's advertised fields and existing approval path.
 
 Mount the tools after a `ctx.fs` backend and, for read-before-write/edit behavior, the policy plugin. The model then gets line-numbered reads, atomic writes and edits, and — with an attachment store mounted — image reads; every result is capped, and failures carry stable codes with recovery instructions.
 
@@ -36,6 +36,7 @@ A backend, the policy plugin, then the tools; the attachment store is optional a
 ```yaml
 - name: '@deepseek-ai/dsh-fs-local'
 - name: '@deepseek-ai/dsh-fs-observation-policy'
+- name: '@deepseek-ai/dsh-execution-world'
 - name: '@deepseek-ai/dsh-tool-fs'
 ```
 
@@ -70,7 +71,8 @@ All keys are optional. The `read`, `readImage`, `write`, and `edit` switches def
 | `read` | `true` | Register `read`, its guidance, and `notebook_read` |
 | `readImage` | `true` | Register `read_image` while an attachment store is mounted |
 | `write` | `true` | Register `write` and its guidance |
-| `edit` | `true` | Register `edit`, its guidance, and `notebook_edit` |
+| `edit` | `true` | Enable the selected text editor, its guidance, and `notebook_edit` |
+| `editTool` | `edit` | Choose exactly one text editor: `edit` or `apply_patch` |
 | `readLimit` | `2000` | Default and maximum lines for `read`, or cells for `notebook_read` |
 | `readMaxLineLength` | `2000` | Characters kept per text line, or per notebook source and aggregate output text |
 | `readMaxBytes` | `51200` | Selected text-line byte cap, or complete notebook canonical/rendered/metadata result cap |
@@ -85,6 +87,16 @@ With `fs-observation-policy` mounted and `read` disabled, `write` can still crea
 Path authorization for `read`, `notebook_read`, and `read_image` belongs entirely to `ctx.fs`; explicit denial of `read` also denies `notebook_read`. Media-type declarations and file signatures only decide whether `read_image` accepts the bytes returned by that backend.
 
 With the policy plugin mounted, `write`, `edit`, and `notebook_edit` obtain their guard from the `fs/*` intent slots, so an unread target or a stale observation fails with `FS_NOT_OBSERVED` or `FS_STALE_VERSION` and a recovery instruction. Under a confining backend (`fs-sandbox`), all three additionally advertise `sandbox_permissions` and `justification`; a denied mutation returns the `[sandbox: file access denied under <mode> mode]` marker with the same-turn escalation hint, and an approved retry may stamp a strictly wider mode for that one call. The justification asks the model to use the language of the current user request.
+
+### Codex patch editing
+
+Set `editTool: apply_patch` to replace literal `edit` with `apply_patch`. The default remains `edit`; existing Agents do not automatically receive two editors. `edit: false` disables both, while `notebook_edit` still follows the `edit` switch. A scope that explicitly denies `edit` or `write` also denies patch execution.
+
+Wrap patches in `*** Begin Patch` / `*** End Patch`; use `Add File`, `Update File`, `Delete File`, or `Move to` after an update. [fs-patch](../fs-patch/README.md) defines syntax and LF matching. Relative paths use the call-time Session directory; existing files still require observations, and internal preflight reads do not authorize mutations. Deletion uses `fs/edit-intent`; additions and move destinations use `fs/write-intent`. Each committed effect publishes its observation afterward.
+
+The entire patch is simulated first for syntax, versions, missing files, and hunk matches; preflight rejection changes no files. Commits run in patch order, stop on the first failure, and are not rolled back. The returned value distinguishes `completed`, `failed`, `unknown`, and `skipped` operations with codes, patch/hunk lines, and known file changes. `meta.stopped` and the stopped summary never describe partial writes as whole-patch success. A first-operation failure without effects remains a structured tool error. Unknown outcomes require rereading affected files before deciding whether to retry.
+
+The local provider retains dominant line endings and UTF-8 BOMs. A move publishes the destination before removing the source; source-removal failures explicitly report the destination written and source retained. Delete or move source spellings that are symbolic links are refused, rather than deleting their resolved target as though it were the link. Sandboxing is enforced by each provider operation; both move endpoints are checked before writing, independently of tool-schema omission.
 
 ### Failures and recovery
 
@@ -193,6 +205,9 @@ The model sees the generated [file, image, and notebook tool schemas](../../../d
 
 Fixed schema cost on every request in that tool view.
 
+When patch editing is selected, its guidance replaces the literal-edit section and the `input` schema replaces the literal-edit schema. Success renders `Success. Updated the following files:` with A/M/D paths; stopped commits render `Patch stopped after <completed> of <total> operations.` followed by completed, failed, unknown, and skipped operations. Canonical values retain known file changes for native and PTC callers, while model text remains a compact summary. Switching editors changes the request prefix from the first affected guidance/schema token; committed results append to retained history.
+
+
 #### KV Cache effect
 
 Prefix-stable while the visible tool definitions and order are unchanged. Registration lifecycle or scoped restrictions may invalidate reuse from the first changed schema token.
@@ -257,7 +272,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-Failures are normalized as `Error: <message>`. This package's stable validation and read messages are `file_path must be a non-empty string`, `limit must be less than or equal to <max>`, `old_string must be a non-empty string`, `old_string and new_string must differ`, `cannot read "<path>": not found`, `cannot read "<path>": not a regular file`, `offset <offset> is out of range for "<path>" (<total> lines)`, `cannot read "<path>": the <ext> extension does not declare a supported image format; read_image accepts PNG/JPEG/WebP/GIF files, including extension-less files in those formats`, `cannot read "<path>": the file content is not a supported image format; read_image accepts PNG/JPEG/WebP/GIF`, `cannot read "<path>": the bytes do not decode as a supported PNG/JPEG/WebP/GIF image; the file may be truncated or corrupt`, `cannot read "<path>" as an image: model "<model>" does not declare image input; switch to an image-capable model to read images`, and the mismatch repair `cannot read "<path>": the <ext> extension declares <type>, but the bytes use a different image format; rename the file to match its actual format if it is PNG/JPEG/WebP/GIF, or convert it to one of those formats` (an extension-less mismatch reports `cannot read "<path>": the file signature claims <type>, but the bytes decode as a different image format; the file may be corrupt`). A failed 16-bit conversion reports `cannot read "<path>": the 16-bit PNG could not be converted to the normalized 8-bit sRGB form; convert it to an 8-bit PNG/JPEG/WebP and retry`. Provider and policy templates are quoted in their package READMEs. The model-facing error wrapper normalizes every `FS_NOT_OBSERVED` source to `cannot modify "<path>": file has not been read — read the file, then retry`; `FS_STALE_VERSION` keeps the provider's reason and adds `— re-read the file, then retry`. Both retain the structured error code and original cause. After that reread confirms absence, `edit` reports `FS_NOT_FOUND` instead of repeating a stale remedy, while `write` uses guarded creation.
+Failures are normalized as `Error: <message>`. This package's stable validation and read messages are `file_path must be a non-empty string`, `limit must be less than or equal to <max>`, `old_string must be a non-empty string`, `old_string and new_string must differ`, `cannot read "<path>": not found`, `cannot read "<path>": not a regular file`, `offset <offset> is out of range for "<path>" (<total> lines)`, `cannot read "<path>": the <ext> extension does not declare a supported image format; read_image accepts PNG/JPEG/WebP/GIF files, including extension-less files in those formats`, `cannot read "<path>": the file content is not a supported image format; read_image accepts PNG/JPEG/WebP/GIF`, `cannot read "<path>": the bytes do not decode as a supported PNG/JPEG/WebP/GIF image; the file may be truncated or corrupt`, `cannot read "<path>" as an image: model "<model>" does not declare image input; switch to an image-capable model to read images`, and the mismatch repair `cannot read "<path>": the <ext> extension declares <type>, but the bytes use a different image format; rename the file to match its actual format if it is PNG/JPEG/WebP/GIF, or convert it to one of those formats` (an extension-less mismatch reports `cannot read "<path>": the file signature claims <type>, but the bytes decode as a different image format; the file may be corrupt`). A failed 16-bit conversion reports `cannot read "<path>": the 16-bit PNG could not be converted to the normalized 8-bit sRGB form; convert it to an 8-bit PNG/JPEG/WebP and retry`. Provider and policy templates are quoted in their package READMEs. The model-facing error wrapper normalizes every `FS_NOT_OBSERVED` source to `cannot modify "<path>": file has not been read — read the file, then retry`; `FS_STALE_VERSION` keeps the provider's reason and adds `— re-read the file, then retry`. Both retain the structured error code and original cause. After that reread confirms absence, `edit` reports `FS_NOT_FOUND` instead of repea... (line truncated to 2000 chars)
 
 #### Token effect
 

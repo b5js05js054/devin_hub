@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/client-ui-sidechat/README.md
+/:
+  en: c7ccf319b72988c1
+  zh: ea92186107ecff92
+/side-conversations:
+  en: e1a592f0bdff1eee
+  zh: c54641c883769384
+/side-conversations/use:
+  en: 137e96ed289fae2e
+  zh: aeaee954657650b4
+/side-conversations/fork-semantics:
+  en: 29970541e2d3bdb7
+  zh: 00d257f6008d4ceb
+/side-conversations/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/side-conversations/model-experience/independent-side-turn:
+  en: ae2311a3db86fcec
+  zh: 7f4d44c6e5cb2fb9
+/side-conversations/model-experience/independent-side-turn/what-the-model-sees:
+  en: df1ead71f5ef61aa
+  zh: 429986c555c41522
+/side-conversations/model-experience/independent-side-turn/token-effect:
+  en: 5703b00c4932a44e
+  zh: ef0bfcb2aa4c818b
+/side-conversations/model-experience/independent-side-turn/kv-cache-effect:
+  en: 8ab964311e40f383
+  zh: 5cbf000017b42abb
+/side-conversations/known-limitations-and-deferred-work:
+  en: 51a7e9d42c2784f7
+  zh: 551eb76cf86a4db2

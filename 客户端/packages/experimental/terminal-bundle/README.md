@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Add six experimental global terminal tools to every Agent. The bundle owns an isolated terminal registry with the platform shell backend; terminals remain Agent-owned. It ships switched off in Web and Desktop. Select it in Plugins to enable it.
+Add six experimental global terminal tools to every Agent. The bundle owns an isolated terminal registry with the platform shell backend; the optional [panel backend](../terminal-panel/README.md) and two read-only user-terminal tools register while the browser terminal controller is available. Headless composition retains only the shell backend. Terminals remain Agent-owned until browser input transfers control to the user. It ships switched off in Web and Desktop. Select it in Plugins to enable it.
 
 ## Table of Contents
 
@@ -27,7 +27,7 @@ Add six experimental global terminal tools to every Agent. The bundle owns an is
 
 In Web or Desktop, open Plugins and enable **Persistent terminals** in Official. Switch it off to remove its profile layer.
 
-Enabling or disabling the bundle registers or removes its global tools in the running Host, so every Agent sees the change on its next request, in every preset including minimal.
+Enabling or disabling the bundle registers or removes its global tools in the running Host, so every Agent sees the change on its next request, in every preset including minimal. Controller arrival or removal dynamically registers or disposes the panel contributions without changing the isolated registry or shell backend.
 
 -----
 
@@ -63,7 +63,7 @@ The layer adds no request content directly; the capability implementation owns c
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Terminals belong to the Agent that created them. POSIX uses Bash and Windows uses PowerShell; the bundle does not share another terminal registry.
+- Shell-backend terminals belong to the Agent that created them. POSIX uses Bash and Windows uses PowerShell; the bundle does not share another terminal registry. Panel processes follow the controller ownership and takeover rules documented by the panel backend.
 
 -----
 

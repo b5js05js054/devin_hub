@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/liveshare-protocol/README.md
+/:
+  en: df9f7ad1c7ac4125
+  zh: 195a6646e8ea7d08
+/deepseek-ai-dsh-experimental-liveshare-protocol:
+  en: 023b0ec3130c921a
+  zh: 83a7492f544eed39
+/deepseek-ai-dsh-experimental-liveshare-protocol/summary:
+  en: fb3115dc40674ce8
+  zh: 3017b9d2e3f027d4
+/deepseek-ai-dsh-experimental-liveshare-protocol/wire-behavior:
+  en: 9c5fa0e03f71742e
+  zh: 1352713581a9cb91
+/deepseek-ai-dsh-experimental-liveshare-protocol/model-experience:
+  en: 2d1a8d9f7dc13aa9
+  zh: 83e239d85b1e24aa
+/deepseek-ai-dsh-experimental-liveshare-protocol/model-experience/kv-cache-effect:
+  en: 8cf638bcb2aad223
+  zh: 2358367add9602fe
+/deepseek-ai-dsh-experimental-liveshare-protocol/known-limitations-and-deferred-work:
+  en: b3ce07a69cc54db7
+  zh: e746f09b0ad0f5ac

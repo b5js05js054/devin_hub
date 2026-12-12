@@ -1,0 +1,179 @@
+{
+  "source": "deepseek-harness-dsh-v0.2.3-alpha.4/packages/experimental/cua-windows/native",
+  "license": "LICENSE.upstream",
+  "adaptation": "Current CUA numeric object protocol uses private LegacyStdio; no public modern CUA API is introduced.",
+  "files": [
+    {
+      "path": "entry/Accessibility.cs",
+      "sha256": "c0547efd52a193822e155bdc2158e1d81b821303562cf7b5a8d5c96e554838f7"
+    },
+    {
+      "path": "entry/AccessibilityActions.cs",
+      "sha256": "198045a7f02db268e3cf51ec0073cadc74a5349e7d4b49ae5d33106773277c67"
+    },
+    {
+      "path": "entry/app.manifest",
+      "sha256": "52445501ab4b6c9c30756443315b8a7a5d20eca202da3086da874e6e3991a4c8"
+    },
+    {
+      "path": "entry/ApplicationAuthorization.cs",
+      "sha256": "7fe9e11ca764db2ccbe3e087b81134653a974321bcbd6a2175d314d597bc981b"
+    },
+    {
+      "path": "entry/ApplicationIcons.cs",
+      "sha256": "afb436e901c9d02036033e02a93bbc0234b1ccfe8965542bc78b8415d805484f"
+    },
+    {
+      "path": "entry/ApplicationResolver.cs",
+      "sha256": "20f7bb80fa9f972a5c35c2ba8487fc42a10e0a96680bc00dcb093cf877d3c7c4"
+    },
+    {
+      "path": "entry/Applications.cs",
+      "sha256": "6e07eb8d761763d838e4e3bb75dbb157a1cf4bea6e7b258f8c76ae1d6c466442"
+    },
+    {
+      "path": "entry/ClipboardPaste.cs",
+      "sha256": "b63c0d6b390317ee3b21d41638be2b322784e9fc9124f759a5892e1da8b63b0f"
+    },
+    {
+      "path": "entry/CuaWindows.csproj",
+      "sha256": "232d3ab27a86d57fd8f5f8e333c0406872cd46c0792281fd4e7764929e2c1f46"
+    },
+    {
+      "path": "entry/DesktopExecutor.cs",
+      "sha256": "254e00fad4ac00d78ef06458b1a10c2f410af1fc9746dde956d2209241eafb39"
+    },
+    {
+      "path": "entry/DesktopSession.cs",
+      "sha256": "384145e3407ae9096a063f0c5d9f3203fc7c4438e2b4e04aacf5edf57cdb5bc2"
+    },
+    {
+      "path": "entry/DesktopWindows.cs",
+      "sha256": "e7415821cfe691ae5e10feae82273642d909a26df5b98e47520b3232123df4c0"
+    },
+    {
+      "path": "entry/Dispatchers.cs",
+      "sha256": "74b1c38cca555f2f5e3ec39b61e22b5b00b583167be0ae3d02c3afca444816c1"
+    },
+    {
+      "path": "entry/FrameworkIpc.cs",
+      "sha256": "df1a71519a803dcb830e0d77598c7a5edf2b9ca95b84afc3b61565be3db960f6"
+    },
+    {
+      "path": "entry/FrameworkPolyfills.cs",
+      "sha256": "3965454af5ea1f571f622f2b80eb61ee60fda09f7f0a3df52f6085e89d47a004"
+    },
+    {
+      "path": "entry/GlobalUsings.cs",
+      "sha256": "a78d57925937956e548cccdf577076896943f5f39e2b70235247918e8bb71351"
+    },
+    {
+      "path": "entry/HeldInputs.cs",
+      "sha256": "c2e62423e9f6727789bebc8e6813e55ae5f4033b2971b5692fc1c75c4169f593"
+    },
+    {
+      "path": "entry/Input.cs",
+      "sha256": "bef5371fda7c0a1269148aa019cb709941b142810c084c9d2186a39026da814f"
+    },
+    {
+      "path": "entry/NativeConfig.cs",
+      "sha256": "aa4430c52d58205da40961ebe1ccfb6519fe0000875fe052e87ba16b35acb5de"
+    },
+    {
+      "path": "entry/NativeExceptionLog.cs",
+      "sha256": "1d08dbeaa70178ffb6c0b37f9e51f91da52106bc5af4299a75f9b0231f2c1157"
+    },
+    {
+      "path": "entry/NativeServer.cs",
+      "sha256": "e3b8ce2e09f86655855f4c19b1cd40bbc1b879339dd03d0cedd156d5f1856db1"
+    },
+    {
+      "path": "entry/NotificationBuffer.cs",
+      "sha256": "b1e4d7642a150166a616f3c1380610c56a704f1457d15e12ae0a461a6b4d0007"
+    },
+    {
+      "path": "entry/NotificationCleanup.cs",
+      "sha256": "a441c60e317479416bc71a215021426271a652680ca6e02566e652cfde161b0c"
+    },
+    {
+      "path": "entry/packages.lock.json",
+      "sha256": "9605e028513d6e1e079d799f94afbeacc6a4791f21a9914b55d997e81b270ad7"
+    },
+    {
+      "path": "entry/PatternActions.cs",
+      "sha256": "8c0707c8ced04e093886bd7ec51487b7628025cea315f041b11761920e7ac5f3"
+    },
+    {
+      "path": "entry/ProcessIntegrity.cs",
+      "sha256": "d55ead72412dd7d39f1717ffbf10bb8645f15ddcfb6a3552c2cb80a3ff655b73"
+    },
+    {
+      "path": "entry/Program.cs",
+      "sha256": "0123b4633720a14ea777b674b0ac792798ba732e66ece70cde3a137b909cf8f1"
+    },
+    {
+      "path": "entry/SharedRuntime.cs",
+      "sha256": "d17c5a97a6afc9430819c479a3197c0c045955ab6d332da4ca6db78da9185543"
+    },
+    {
+      "path": "entry/ShellBroker.cs",
+      "sha256": "66d6f7263f8f631fc2708be5d22640fbf8c1fafb949a3c483c5575dedfb95349"
+    },
+    {
+      "path": "entry/Win32.cs",
+      "sha256": "2dec2cd9c2c45e002f2ab44f2c96ef055147e635bec0c8f7df4e3e8bf031670d"
+    },
+    {
+      "path": "entry/WindowCapture.cs",
+      "sha256": "93a464b532a23a8e666a88165a8623d73955eca74ad16f35ab4bc28d89adbcde"
+    },
+    {
+      "path": "entry/WindowNotifications.cs",
+      "sha256": "2a306316f7b6de41bff7b2297c4e1b3f234ef4d945a66d442d4d3676c234d4a1"
+    },
+    {
+      "path": "entry/Windows.cs",
+      "sha256": "4852a05acc46f53edd46e9206cbb10e82478fa693173edb7c015a2922ec8dbee"
+    },
+    {
+      "path": "protocol/AccessibilityText.cs",
+      "sha256": "c988ce96adbd65468f255d523bf96b6777bce5ef231564dcae9eef337ab7b1a8"
+    },
+    {
+      "path": "protocol/AccessibilityTraversal.cs",
+      "sha256": "d97c91f67b1e42cc3b77c5ef751823d9683fdc475775cbcadb533a42a6b07134"
+    },
+    {
+      "path": "protocol/CuaProtocol.csproj",
+      "sha256": "191604660d3925469882b60ab4a49bf052f4c609aae1da08b52222d906bf2f11"
+    },
+    {
+      "path": "protocol/KeyChord.cs",
+      "sha256": "5c51b0c7b6f379a930550b3ebb77d5e49ea8dd3db4a0d7595cc900627d2bfe16"
+    },
+    {
+      "path": "protocol/NativeControlFrame.cs",
+      "sha256": "887cbdf25072e77136f211f1bbd8dfd1512cc2d0c6cb83e97876f8681636b5c0"
+    },
+    {
+      "path": "protocol/NativeRequest.cs",
+      "sha256": "e3cbbc5483335fe6092e865bdbf6f65a8228f202a0a734173747736235dcdb5e"
+    },
+    {
+      "path": "protocol/packages.lock.json",
+      "sha256": "e56d4ede99c88f5f807ad731b316a628fcd0aa386648be41c528bb272241d81d"
+    },
+    {
+      "path": "protocol/TextSelection.cs",
+      "sha256": "09280581e5e17b60f65dd876644f80b7d9e7c71300d790c3b7c5fd7953bb33e1"
+    },
+    {
+      "path": "Directory.Build.props",
+      "sha256": "9852e401fd5f37c738c4db15dbf7f3a6d5b3a9ca6b670da5be1dec215874487a"
+    },
+    {
+      "path": "protocol.schema.json",
+      "sha256": "ce296f1c8256b1cc6ce85994d116a92227f2623fe816f1e8f7554e5c4c6fe5c9"
+    }
+  ]
+}

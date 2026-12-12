@@ -115,10 +115,10 @@ describe('llm-relay', () => {
   })
 
   it.each(['name', 'label'])('preserves the backend %s and keeps billing separate from the request ID', async (field) => {
-    await boot([{ id: 'gpt-6.2-astra-fuli', [field]: '  GPT-6.2 Astra · 福利  ', ratio: 4, free: false, category_multiplier: 0, context_window: 1050000, max_output: 32768, reasoning_efforts: ['low', 'high', 'xhigh'] }])
-    expect(await ctx.llm.listModels('relay')).toMatchObject([{ id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×4' }])
+    await boot([{ id: 'gpt-6.2-astra-fuli', [field]: '  GPT-6.2 Astra · 福利  ', ratio: 4, free: false, category_multiplier: 1.3, context_window: 1050000, max_output: 32768, reasoning_efforts: ['low', 'high', 'xhigh'] }])
+    expect(await ctx.llm.listModels('relay')).toMatchObject([{ id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×1.3' }])
     expect(await ctx.llm.resolveModelInfo('relay', 'gpt-6.2-astra-fuli')).toMatchObject({
-      id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×4',
+      id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×1.3',
       context: { contextWindow: 1050000 }, reasoning: { efforts: expect.arrayContaining([{ id: 'xhigh', name: 'Xhigh' }]) },
     })
     await collect(ctx.llm.stream({ provider: 'relay', model: 'gpt-6.2-astra-fuli', reasoningEffort: ReasoningEffortId('xhigh'), messages: [] }))
@@ -265,9 +265,11 @@ describe('llm-relay', () => {
   })
 
   it.each([
-    [{ ratio: 4, category_multiplier: 0 }, '×4'],
-    [{ ratio: 1.333 }, '×1.33'],
-    [{ ratio: 4, free: true }, 'Free'],
+    [{ ratio: 4, category_multiplier: 0 }, '×0'],
+    [{ ratio: 5, category_multiplier: 1 }, '×1'],
+    [{ ratio: 0.07, category_multiplier: 0.0125 }, '×0.0125'],
+    [{ ratio: 1.333 }, undefined],
+    [{ ratio: 4, free: true, category_multiplier: 1.3 }, 'Free'],
     [{ ratio: 0, free: false }, 'Free'],
     [{ free: false }, undefined],
     [{}, undefined],

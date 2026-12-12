@@ -124,6 +124,9 @@ const kitBase: Omit<QuestionComposerProps, 'matched' | 'useStore' | 'useQuestion
   useSessionRetainInfo: () => undefined,
   useWorkspaces: selector => selector(workspaceState),
   ...allowAllAccess,
+  useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+  useMediaQuery: () => false,
+  useMobile: () => false,
   useConversation: selector => selector(conversationState),
   useChat: selector => selector(chatState),
   useTrajectory: selector => selector(trajectoryState),
@@ -132,6 +135,7 @@ const kitBase: Omit<QuestionComposerProps, 'matched' | 'useStore' | 'useQuestion
   inputActions: {
     captureInsertion: () => ({ start: 0, end: 0, draftRev: 0 }),
     insertText: () => false,
+    insertQuote: () => false,
     setDraft: () => { throw new Error('unused') },
     persistDraft: () => { throw new Error('unused') },
     addAttachments: () => { throw new Error('unused') },

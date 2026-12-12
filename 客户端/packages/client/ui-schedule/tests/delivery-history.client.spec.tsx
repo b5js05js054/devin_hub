@@ -62,6 +62,16 @@ function declaration(stylesheet: string, selector: string, property: string): st
 }
 afterEach(cleanup)
 
+it('shows each receipt actual destination rather than the task original binding', async () => {
+  const test = mount()
+  test.loadHistory.mockResolvedValue({ ok: true, value: { id,
+    records: [{ ...records[0]!, targetSessionId: 'actual-new-session' as SessionId }],
+    earlierRecordsUnavailable: false, earlierRecordsPruned: false, retention: { days: 30, records: 200 } } })
+  test.view.unmount()
+  render(<DeliveryHistory {...test.props} />)
+  expect(await screen.findByText('actual-new-session')).toBeDefined()
+})
+
 // A task zone whose offset at the sampled instant differs from the runner's own,
 // so a task-zone render is distinguishable from a browser-zone render on any
 // host. The zone is chosen by that offset rather than by name, because two names

@@ -18,6 +18,8 @@ export interface DshPackageManifest {
   private?: boolean
   /** Packages installed alongside this package. */
   dependencies?: Record<string, string>
+  /** Packages whose installation may be omitted; installed packages remain runtime dependencies. */
+  optionalDependencies?: Record<string, string>
   /** Compatible versions of packages supplied by the consuming project. */
   peerDependencies?: Record<string, string>
   /** Runtime requirements; DSH compatibility is declarative until a reader enforces it. */
@@ -69,6 +71,8 @@ export interface DshEnginesManifest {
 export interface DshBundleManifest {
   /** One patch file path, or an ordered list applied in sequence, each relative to the declaring package root. */
   patch: string | string[]
+  /** False hides an installation-provided bundle until selected or declared by the profile; omitted means listed. */
+  listedByDefault?: boolean
 }
 
 /** The bundle composition declared by a profile directory. */

@@ -1,0 +1,52 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/session/tool-session-control/README.md
+/:
+  en: 238d833d9840c118
+  zh: 8340a0ef2885b9f2
+/deepseek-ai-dsh-tool-session-control:
+  en: d522d0ef201dca36
+  zh: f5e375625963c98d
+/deepseek-ai-dsh-tool-session-control/summary:
+  en: dbfb3cf15ba53817
+  zh: 6e2b5d6222331225
+/deepseek-ai-dsh-tool-session-control/use-this-package:
+  en: e27ca9c8434b8238
+  zh: 8b6d789af902d136
+/deepseek-ai-dsh-tool-session-control/use-this-package/failures-and-cancellation:
+  en: 5d509179cdf91a3a
+  zh: b9e66d7d4f04bd0a
+/deepseek-ai-dsh-tool-session-control/implementation:
+  en: a39c319b27b32f35
+  zh: 8829587af8175805
+/deepseek-ai-dsh-tool-session-control/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-session-control/model-experience/tool-schema-and-receipt:
+  en: b296bbbfaaa57285
+  zh: a8ba615970a3dc5d
+/deepseek-ai-dsh-tool-session-control/model-experience/tool-schema-and-receipt/what-the-model-sees:
+  en: e94237e57696060c
+  zh: 6d329bdceda37464
+/deepseek-ai-dsh-tool-session-control/model-experience/tool-schema-and-receipt/token-effect:
+  en: 0b0e3176ea747a20
+  zh: 1b06aebe78c306eb
+/deepseek-ai-dsh-tool-session-control/model-experience/tool-schema-and-receipt/kv-cache-effect:
+  en: 7f4677eac6a9272d
+  zh: fcd09eb0e4d2ef72
+/deepseek-ai-dsh-tool-session-control/model-experience/delivered-input:
+  en: 43b018e0a6ea69d9
+  zh: 27fc28a034880f85
+/deepseek-ai-dsh-tool-session-control/model-experience/delivered-input/what-the-model-sees:
+  en: 9ff5d6b923b3e033
+  zh: c0ae7f1ac40133d9
+/deepseek-ai-dsh-tool-session-control/model-experience/delivered-input/token-effect:
+  en: 5e122530d24c6cd3
+  zh: 3342932c5898522b
+/deepseek-ai-dsh-tool-session-control/model-experience/delivered-input/kv-cache-effect:
+  en: 5fa6da9f87c62dbb
+  zh: 0bd9dbdb07513553
+/deepseek-ai-dsh-tool-session-control/known-limitations-and-deferred-work:
+  en: 95bde320cc961356
+  zh: ba8d957cf3d3b120

@@ -1,5 +1,21 @@
 /* User messages align their bubble and action row to the right. */
 
+.inheritedHistoryRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  text-align: center;
+}
+
+.inheritedHistoryLine {
+  flex: 1 1 20px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
 .userRow {
   display: flex;
   flex-direction: column;

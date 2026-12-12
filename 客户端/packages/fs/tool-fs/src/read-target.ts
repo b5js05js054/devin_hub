@@ -5,9 +5,9 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { FsError } from '@deepseek-ai/dsh-fs'
-import type { FsInfo, FsTarget } from '@deepseek-ai/dsh-fs'
+import type { FileSystem, FsInfo, FsTarget } from '@deepseek-ai/dsh-fs'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { sessionResolveOptions } from './session-cwd.ts'
+import { sessionFiles } from './session-cwd.ts'
 
 /**
  * Resolve a model-supplied path, observe absence, and require a regular file.
@@ -20,9 +20,10 @@ export async function resolveRegularReadTarget(
   ctx: Context,
   exec: ToolExecution,
   requestedPath: string,
-): Promise<{ target: FsTarget; info: FsInfo }> {
-  const target = await ctx.fs.resolve(requestedPath, await sessionResolveOptions(ctx, exec))
-  const info = await ctx.fs.stat(target, exec.signal)
+): Promise<{ fs: FileSystem; target: FsTarget; info: FsInfo }> {
+  const { fs, resolveOptions } = await sessionFiles(ctx, exec)
+  const target = await fs.resolve(requestedPath, resolveOptions)
+  const info = await fs.stat(target, exec.signal)
   if (info === undefined) {
     ctx.emit('fs/observed', target, { kind: 'absent' }, exec)
     throw new FsError(`cannot read "${target.displayPath}": not found`, 'FS_NOT_FOUND')
@@ -30,5 +31,5 @@ export async function resolveRegularReadTarget(
   if (info.type !== 'file') {
     throw new FsError(`cannot read "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
   }
-  return { target, info }
+  return { fs, target, info }
 }

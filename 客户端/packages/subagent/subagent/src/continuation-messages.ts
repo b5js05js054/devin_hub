@@ -56,15 +56,17 @@ function agentMessageSource(sender: Agent): AgentMessageSource {
  * Build the model-visible and durable representation of one adjacent-Agent message.
  * @param sender - exact live Agent that authored the message.
  * @param content - model-visible message blocks supplied by the sender.
+ * @param senderPrefix - runtime-authored sender heading; defaults to the standard Agent heading.
  * @returns the durable user-message representation delivered to the recipient.
  */
 export function createAgentMessage(
   sender: Agent,
   content: ContentBlock[],
+  senderPrefix = `Agent ${sender.id} sent a message: `,
 ): ReturnType<typeof createUserMessage> {
   return createUserMessage({
     content: [
-      { type: 'text' as const, text: `Agent ${sender.id} sent a message: ` },
+      { type: 'text' as const, text: senderPrefix },
       ...content,
     ],
     source: agentMessageSource(sender),

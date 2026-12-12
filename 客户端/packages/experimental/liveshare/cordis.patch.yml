@@ -1,0 +1,6 @@
+# Opt-in only. No Relay, OAuth, or public share is created by loading this row.
+- insert:
+    - id: liveshare
+      name: '@deepseek-ai/dsh-experimental-liveshare'
+      config:
+        enabled: false

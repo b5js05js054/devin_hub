@@ -1,0 +1,7 @@
+- id: credentials
+  name: cordis:credentials-local
+  config:
+    path: CREDENTIAL_FILE
+    watch: false
+- id: deepseek-auth
+  name: cordis:deepseek-auth

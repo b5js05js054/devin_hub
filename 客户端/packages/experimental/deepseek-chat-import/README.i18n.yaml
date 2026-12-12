@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/deepseek-chat-import/README.md
+/:
+  en: 41e1893feed186bc
+  zh: 3cc0a07c10714792
+/deepseek-ai-dsh-deepseek-chat-import:
+  en: 25b748a601692e3b
+  zh: 5c639272cfca4a71
+/deepseek-ai-dsh-deepseek-chat-import/summary:
+  en: 7211ee5d7f00cd47
+  zh: 8c07c96ae0e53d1f
+/deepseek-ai-dsh-deepseek-chat-import/use-this-package:
+  en: 274f660e58cb1d45
+  zh: fe292f35f8fc9489
+/deepseek-ai-dsh-deepseek-chat-import/understand-the-implementation:
+  en: 666ac4a676f7ef74
+  zh: 6b6800e93d3f9496
+/deepseek-ai-dsh-deepseek-chat-import/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-deepseek-chat-import/model-experience/imported-history-on-continuation:
+  en: ba410306b329fe87
+  zh: c5d30a6f0bd36bb8
+/deepseek-ai-dsh-deepseek-chat-import/model-experience/imported-history-on-continuation/what-the-model-sees:
+  en: f95bc9c817416677
+  zh: d05887f758939814
+/deepseek-ai-dsh-deepseek-chat-import/model-experience/imported-history-on-continuation/token-effect:
+  en: 7947c223a07689bc
+  zh: 2f1982941b82d482
+/deepseek-ai-dsh-deepseek-chat-import/model-experience/imported-history-on-continuation/kv-cache-effect:
+  en: 73143a783abc08f9
+  zh: 1e441872c17798ad
+/deepseek-ai-dsh-deepseek-chat-import/known-limitations-and-deferred-work:
+  en: 8cd41d6dcf1f8608
+  zh: 83e42a8d452efc0e
+/deepseek-ai-dsh-deepseek-chat-import/further-exploration:
+  en: 67ea6637ff36b5f1
+  zh: ba8289334b393cbc

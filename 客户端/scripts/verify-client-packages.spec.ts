@@ -13,6 +13,7 @@ import {
   collectSourcePackageUses,
   fixClientPackageManifests,
   readClientDeclarations,
+  readStaticLinkedRoster,
   type ClientDeclaration,
   type ClientPackage,
   type ClientPackageFacts,
@@ -200,6 +201,31 @@ describe('module requests', () => {
     ])
   })
 
+  it('keeps the iframe provider on the shared ScriptRealm error identity without opening feature imports', () => {
+    const registry = declaration('script-realm')
+    const request = '@deepseek-ai/dsh-client-script-realm/client'
+    const provider = declaration('script-realm-iframe', {
+      external: [request],
+      runtimeSourceUses: { [registry.name]: ['packages/client/script-realm-iframe/src/client/iframe.ts'] },
+      runtimeSourceSpecifiers: { [request]: ['packages/client/script-realm-iframe/src/client/iframe.ts'] },
+    })
+    expect(collectClientPackageViolations(facts([], { declarations: [provider, registry] }))).toEqual([])
+    const feature = declaration('ui-example', { ...provider, name: '@deepseek-ai/dsh-client-ui-example',
+      manifest: 'packages/client/ui-example/package.json' })
+    expect(collectClientPackageViolations(facts([], { declarations: [feature, registry] })))
+      .toContain(feature.manifest + ': client feature package requests runtime external ' + JSON.stringify(request)
+        + '; import shared types only or call an injected Cordis service')
+    const other = declaration('ui-example')
+    const wrongTarget = { ...provider, external: [other.name + '/client'] }
+    expect(collectClientPackageViolations(facts([], { declarations: [wrongTarget, other] })))
+      .toContain(provider.manifest + ': client feature package requests runtime external ' + JSON.stringify(other.name + '/client')
+        + '; import shared types only or call an injected Cordis service')
+    const stale = { ...provider, runtimeSourceSpecifiers: {} }
+    expect(collectClientPackageViolations(facts([], { declarations: [stale, registry] })))
+      .toContain(provider.manifest + ': dsh.client.external ' + JSON.stringify(request)
+        + ' has no runtime import or re-export in production source; remove the stale declaration')
+  })
+
   it('rejects stale externals and accepts a runtime import outside client feature packages', () => {
     const gateway = {
       ...declaration('@deepseek-ai/dsh-api-gateway'), manifest: 'packages/api/gateway/package.json',
@@ -282,6 +308,34 @@ describe('module requests', () => {
     const found = collectClientPackageViolations(facts([], { declarations: [a, b] }))
     expect(found).toHaveLength(1)
     expect(found[0]).toContain('synchronous dsh.client.external cycle')
+  })
+})
+
+describe('static Client build roster', () => {
+  it('supplies the tsdown context when inspecting a Client configuration', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'client-roster-context-'))
+    roots.push(root)
+    const directory = join(root, 'packages/g/feature')
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: '@fixture/static-context' }))
+    writeFileSync(join(directory, 'tsdown.config.ts'), [
+      'export default ({ env }, { ci, rootConfig }) => {',
+      '  if (typeof ci !== "boolean" || rootConfig !== undefined) throw new Error("Invalid config context")',
+      '  return env.DSH_BUILD_FACE === "client" ? [{ plugins: [{ name: "dsh-static-linked-external" }] }] : []',
+      '}',
+    ].join('\n'))
+    await expect(readStaticLinkedRoster(root)).resolves.toEqual(new Set(['@fixture/static-context']))
+  })
+
+  it('awaits asynchronous Client build configurations without dropping their roster entry', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'client-roster-async-'))
+    roots.push(root)
+    const directory = join(root, 'packages/g/feature')
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: '@fixture/static-async' }))
+    writeFileSync(join(directory, 'tsdown.config.ts'),
+      'export default async () => [{ plugins: [{ name: "dsh-static-linked-external" }] }]\n')
+    await expect(readStaticLinkedRoster(root)).resolves.toEqual(new Set(['@fixture/static-async']))
   })
 })
 

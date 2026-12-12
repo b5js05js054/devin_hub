@@ -13,6 +13,10 @@ import { assertReleasedV4Header } from './validation.ts'
 
 function physicalV2(value: unknown): SessionFormatHeader {
   if (!isSessionFormatJsonObject(value) || value['version'] !== 4) throw new SessionFormatError('expected format v4 physical header')
+  if (value['origin'] === 'side') {
+    const { origin: _origin, ...framing } = value
+    return { ...framing, version: 2 } as SessionFormatHeader
+  }
   return { ...value, version: 2 } as SessionFormatHeader
 }
 
@@ -23,13 +27,14 @@ function physicalV2(value: unknown): SessionFormatHeader {
 export const releasedV4SessionFormatCodec = Object.freeze({
   version: 4,
   decodeHeader(value: unknown) {
-    return { ...releasedV2SessionFormatCodec.decodeHeader(physicalV2(value)), version: 4 }
+    const header = releasedV2SessionFormatCodec.decodeHeader(physicalV2(value))
+    return { ...header, version: 4, ...(isSessionFormatJsonObject(value) && value['origin'] === 'side' ? { origin: 'side' as const } : {}) }
   },
   createDecoder(value, recovery) {
     const decoder = releasedV2SessionFormatCodec.createDecoder(physicalV2(value), recovery)
     return {
       ...decoder,
-      header: { ...decoder.header, version: 4 },
+      header: { ...decoder.header, version: 4, ...(isSessionFormatJsonObject(value) && value['origin'] === 'side' ? { origin: 'side' as const } : {}) },
       decodeRow(row, context) {
         assertV4RowAdmission(row)
         decoder.decodeRow(row, {
@@ -41,7 +46,12 @@ export const releasedV4SessionFormatCodec = Object.freeze({
   },
   encodeHeader(header, inheritedEventCount) {
     assertReleasedV4Header(header)
-    return { ...releasedV2SessionFormatCodec.encodeHeader({ ...header, version: 2 }, inheritedEventCount), version: 4 }
+    const { origin, ...framing } = header
+    return {
+      ...releasedV2SessionFormatCodec.encodeHeader({ ...framing, version: 2, ...(origin === 'subagent' ? { origin } : {}) }, inheritedEventCount),
+      version: 4,
+      ...(origin === 'side' ? { origin } : {}),
+    }
   },
   encodeEvent(event: SessionFormatEvent) {
     if (event.type === 'developer/message' && event['ignorable'] === true) {

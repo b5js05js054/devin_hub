@@ -133,16 +133,16 @@ describe('relay model catalog real Loader composition', () => {
       buildModelCatalog(ctx, selection),
     ])
     expect(models).toHaveLength(1)
-    expect(models[0]).toMatchObject({ provider: 'relay', id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×4' })
+    expect(models[0]).toMatchObject({ provider: 'relay', id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×1.3' })
     expect(resolved).toMatchObject({
-      provider: 'relay', id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×4',
+      provider: 'relay', id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×1.3',
       context: { contextWindow: 1050000 },
       reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }, { id: 'xhigh', name: 'Xhigh' }] },
     })
     expect(catalog).toEqual({
       default: selection, routableProviders: ['relay'], failures: [],
       groups: [{ id: 'relay', name: 'BaiLan', models: [{
-        id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×4',
+        id: 'gpt-6.2-astra-fuli', name: 'GPT-6.2 Astra · 福利', badge: '×1.3',
         reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }, { id: 'xhigh', name: 'Xhigh' }] },
       }] }],
     })

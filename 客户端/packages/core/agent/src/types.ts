@@ -48,6 +48,32 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
+/** Complete route and optional explicit reasoning effort selected for a Session. */
+export interface ModelSelection {
+  /** Registered provider route. */
+  provider: string
+  /** Provider-owned model id. */
+  model: string
+  /** Explicit effort; omission follows the selected adapter's default. */
+  reasoningEffort?: ReasoningEffortId
+}
+
+/** Durable recorded model choices for one Session. */
+export interface ModelSelectionProjectionState {
+  /** Selection used by the latest recorded request, without adapter-derived effort. */
+  readonly lastUsed: ModelSelection | null
+  /** Later selection not yet consumed by a matching request. */
+  readonly pending: ModelSelection | null
+}
+
+/** Client view of the model used most recently and the next recorded choice. */
+export interface ModelSelectionProjection {
+  /** Selection used by the latest recorded request. */
+  readonly lastUsed: ModelSelection | null
+  /** Next recorded selection; null until a selection or request is recorded. */
+  readonly next: ModelSelection | null
+}
+
 /** One of the two ordered pending-message lists owned by an agent. */
 export type InboxTarget = 'next-turn' | 'next-step'
 
@@ -72,10 +98,14 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
     /** Pending agent input reconstructed from durable inbox splices. */
     inbox: InboxState
+    /** Durable model choices folded independently of the live Agent. */
+    modelSelection: ModelSelectionProjectionState
   }
   interface SessionProjectionMap {
     /** Pending agent input reconstructed from durable inbox splices. */
     inbox: InboxWireState
+    /** Latest requested model and the next recorded choice. */
+    modelSelection: ModelSelectionProjection
   }
 }
 
@@ -101,6 +131,8 @@ export interface TurnBoundaryProjection {
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
+    /** Complete model choice for future steps; log-only and never model history. */
+    'model/selection': ModelSelection
     /**
      * One normalized mutation of an agent's durable pending-message lists.
      * The session-projection registry applies the committed event before

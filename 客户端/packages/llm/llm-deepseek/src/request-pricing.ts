@@ -15,6 +15,7 @@ import { longEdgeDimensions, requestImageDimensions } from '@deepseek-ai/dsh-att
 import type { ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import { deepSeekImageTokens, deepSeekRequestImageDimensions } from './image-tokens.ts'
 import type { DeepSeekCatalogModel, DeepSeekConnectionOptions } from './types.ts'
+import { MAX_IMAGE_BYTES } from './defaults.ts'
 
 /** Default bound on accumulated file-referenced image bytes per request. */
 export const DEFAULT_MAX_REQUEST_FILES_BYTES = 128 * 1024 * 1024
@@ -22,7 +23,7 @@ export const DEFAULT_MAX_REQUEST_FILES_BYTES = 128 * 1024 * 1024
 export const DEFAULT_MAX_IMAGES_PER_REQUEST = 600
 /** Total-pixel budget matching provider low-detail image input. */
 export const DEFAULT_LOW_DETAIL_IMAGE_PIXEL_BUDGET = 512 * 512
-/** Encoded-byte target for one deterministic model-request image; the smallest quality-ladder output is used when no quality fits. */
+/** Soft encoded-byte target for one deterministic model-request image, below the provider hard limit. */
 export const DEFAULT_REQUEST_IMAGE_MAX_BYTES = 2 * 1024 * 1024
 /**
  * Provider per-side limit for a request carrying 15 or more images, applied
@@ -61,7 +62,8 @@ export function resolveRequestImageTarget(
   const capped = Math.max(projected.width, projected.height) > REQUEST_IMAGE_MAX_DIMENSION
     ? longEdgeDimensions(source.width, source.height, REQUEST_IMAGE_MAX_DIMENSION)
     : projected
-  return { ...capped, maxBytes: resolveRequestImageMaxBytes(model) }
+  const maxBytes = Math.min(resolveRequestImageMaxBytes(model), MAX_IMAGE_BYTES)
+  return { ...capped, maxBytes, imageTargetBytes: maxBytes, maxImageBytes: MAX_IMAGE_BYTES }
 }
 
 /**

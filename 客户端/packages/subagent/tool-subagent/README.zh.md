@@ -46,7 +46,7 @@ kind: "package-reference"
 |---|---|---|
 | `provider` | 必填 | `ctx.subagents` 上的提供方名称（如 `spawn`、`fork`、`acp`） |
 | `toolName` | `subagent` | 面向模型的工具名称；每个已加载实例必须不同 |
-| `modelSelectionSettings` | `false` | 为每个顶层 Session 读取宿主的精确路由授权偏好；常驻 preset 观察匹配 Session，直接 Agent setup 则显式传入其 Session；要求提供方支持 `agentOptions` |
+| `modelSelectionSettings` | `false` | 每次委派读取宿主当前路由授权与子级默认值；保留 Session 持有的智能路由角色；要求提供方支持 `agentOptions` |
 | `agentOptions` | — | 配置的子级 `provider`、`model`、适配器所有的 `reasoningEffort` 与正整数 `maxTokens` 默认值；要求提供方支持 `agentOptions`，并会覆盖提供方持有的路由默认值 |
 | `agentPreset` | — | 独立子级 preset 的默认 id；要求进程内 spawn |
 | `allowedAgentPresets` | — | 非空 preset-id 白名单，作为模型可选的 `agent_preset` 枚举；与 `agentPreset` 同时配置时必须包含后者 |
@@ -55,6 +55,8 @@ kind: "package-reference"
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-subagent)是每个受支持字段及其 JSDoc 的穷尽式真源。
 
 ### 受管理的委派
+
+每次调用可指定同级唯一的可选 `name`（1–32 个小写字母、数字或连字符，首字符须为字母；`lead` 保留给根）。省略时分配 `agent-1`、`agent-2` 等。确认结果保留 `subagentId`，并在可用时报告树路径；嵌套子级使用斜杠分隔路径。这些地址不替代提供方拥有的专家身份或子级模型路由策略。
 
 运行时接受子任务后，每次调用都会返回 `started subagent <childId>`，不等待子任务结果。activation 独立于已完成的工具调用拥有这项工作；运行时发送完成通知并释放执行资源。
 
@@ -74,9 +76,9 @@ kind: "package-reference"
 <a id="selecting-a-child-llm"></a>
 ### 选择子级 LLM
 
-设置 `modelSelectionSettings: true`，即可在组合每个全新顶层 Session 时读取宿主的 `subagent-model-selection-settings` 偏好。没有已记录策略的恢复 Session 会保持禁用，包括显式为空的恢复。启用后，非空的精确 provider/model 路由列表会记录进 Session、由子 Session 继承，后续设置编辑不会改变它。工具随后公开可选的 `provider`、`model` 与 `reasoning_effort` 字段，并注册共享的 `list_subagent_models` 工具。此模式要求后端声明 `agentOptions`；两个进程内后端和 DSH SDK 支持该能力，而 ACP、Codex 与 Claude Code 会拒绝它，而不是忽略它。
+设置 `modelSelectionSettings: true` 后，每次委派和读取 schema 都读取宿主的 `subagent-model-selection-settings.allowedRoutes()`。启用、禁用或编辑精确 provider/model 允许列表会影响已组合 Agent 的下次调用；即使调用方保留旧 schema，执行器也会重新检查。禁用选择会隐藏手工路由字段与共享 `list_subagent_models` 发现工具，并拒绝直接传入路由覆盖。只公开 `current()` 的旧偏好实现保留其已捕获的 Session 行为。此模式要求后端声明 `agentOptions`；两个进程内后端和 DSH SDK 支持该能力，而 ACP、Codex 与 Claude Code 会拒绝它，而不是忽略它。
 
-禁用智能路由时，一次调用需同时提供 `provider` 与 `model`；当配置值、父 agent 值或提供方持有的默认值能提供路由时，也可只提供推理等级。静态的 `provider.agentRouteDefaults` 在存在时构成提供方／模型基线；工具配置与模型字段会在路由相关强度合并和确切路由预检前覆盖它。没有这些默认值的提供方会使用父 agent 最新已记录请求中的兼容值，再使用父级首次请求前的创建选项，并保留配置的 `maxTokens`。更改路由但未显式提供推理等级时，会清除继承的路由自有等级，使所选模型解析自己的默认值。实时 LLM 适配器在创建子 agent 前校验有效路由。目录成员资格只提供建议，因此适配器接受时，模型可以使用未列出的 id。
+禁用智能路由时，一次调用需同时提供 `provider` 与 `model`；当配置值、父 agent 值或提供方持有的默认值能提供路由时，也可只提供推理等级。调用不指定路由或强度且工具与提供方都没有路由默认值时，实时 Host `defaultModel` 取代父级继承，即使显式选择已禁用也生效；省略则保持父级继承。更改默认路由会清除路由自有强度并保留配置的 `maxTokens`。静态的 `provider.agentRouteDefaults` 在存在时构成提供方／模型基线；工具配置与模型字段会在路由相关强度合并和确切路由预检前覆盖它。没有这些默认值的提供方优先使用父 agent 当前模型选择，否则使用其最新已记录请求或创建选项中的兼容值，并保留配置的 `maxTokens`。更改路由但未显式提供推理等级时，会清除继承的路由自有等级，使所选模型解析自己的默认值。实时 LLM 适配器在创建子 agent 前校验有效路由。目录成员资格只提供建议，因此适配器接受时，模型可以使用未列出的 id。
 
 <a id="smart-model-routing"></a>
 ### 智能模型路由
@@ -125,7 +127,7 @@ kind: "package-reference"
 | [`src/model-selection-settings.ts`](src/model-selection-settings.ts) | 宿主所有的 opt-in 设置与共享启动前选项解析 |
 | [`src/smart-routing.ts`](src/smart-routing.ts) | 已授权模型角色与受支持推理强度的选择 |
 | [`src/model-selection-state.ts`](src/model-selection-state.ts) | 重导出共享 Session 策略事件与 projection |
-| [`src/list-models.ts`](src/list-models.ts) | 重导出 runtime 所有的发现引用获取函数 |
+| [`src/list-models.ts`](src/list-models.ts) | 在 runtime 所有的共享发现引用获取之上读取实时路由策略 |
 
 </details>
 

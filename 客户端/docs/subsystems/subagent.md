@@ -274,10 +274,12 @@ interface SubagentSettledMessageSource {
 ```
 
 ```ts type-equiv
-/** Options for one model-authored message between adjacent Agents. */
+/** Options for one model-authored message between verified local tree members. */
 interface SubagentSendMessageOptions {
   /** Caller cancellation, owning the operation only until inbox acceptance. */
   readonly signal: AbortSignal
+  /** Runtime-authored sender heading; omission retains the standard Agent heading and verified sender source. */
+  readonly senderPrefix?: string
   /**
    * Result recipient when this message cold-resumes a child. Defaults to `parent`.
    * With `caller`, observe `subagent/end` for the result. A resident activation keeps its recipient.

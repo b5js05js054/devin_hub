@@ -1,3 +1,4 @@
+import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 /** The account route serves its /models listing, gates models, and keeps discovery independent of the API-key route. */
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
@@ -50,6 +51,7 @@ async function host(origin: string, token: () => string | undefined = () => 'fix
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
+  await ctx.plugin(DeepSeekAuth)
   ctx.provide('deepseekAccount', {
     resolveToken: (url: string) => Promise.resolve(new URL(url).origin === origin ? token() : undefined),
   } as DeepSeekAccount)

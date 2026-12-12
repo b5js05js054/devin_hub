@@ -4,7 +4,7 @@ import { Context } from '@deepseek-ai/cordis'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionEventMap, SessionEventType } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { teamProjectionDefinition, teamProjectionView } from '../src/projection.ts'
+import { createTeamProjectionDefinition, teamProjectionDefinition } from '../src/projection.ts'
 import type { TeamProjectionState, TeamState } from '../src/projection.ts'
 import { TeamId, TeamMessageId, TeamTaskId } from '../src/types.ts'
 import type { TeamMemberSnapshot, TeamMessageSnapshot, TeamTaskSnapshot } from '../src/types.ts'
@@ -18,12 +18,12 @@ function event<T extends Extract<SessionEventType, `team/${string}`>>(type: T, d
 }
 
 function project(rootId: SessionId, events: readonly SessionEvent[]): TeamProjectionState {
-  let state = teamProjectionDefinition.init({
+  let state: TeamProjectionState = teamProjectionDefinition.init({
     version: SESSION_FORMAT_VERSION,
     id: rootId,
     createdAt: 0,
     isSeeded: false,
-  })
+  }, SessionLogOffset(0))
   for (const event of events) state = teamProjectionDefinition.apply(state, event)
   return state
 }
@@ -90,7 +90,7 @@ describe('Agent Teams projection events', () => {
     onTestFinished(() => ctx.fiber.dispose())
     await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
-    ctx.effect(() => ctx.sessionProjections.register(teamProjectionDefinition))
+    ctx.effect(() => ctx.sessionProjections.register(createTeamProjectionDefinition()))
     const session = ctx.sessions.create(ROOT)
     const restore = (val: unknown) => ctx.sessionProjections.restore({
       agentTeam: { ver: teamProjectionDefinition.stateVersion, seq: -1, val },
@@ -359,7 +359,7 @@ describe('Agent Teams projection events', () => {
     const registry = ctx.plugin(SessionProjectionRegistry)
     try {
       await registry
-      ctx.sessionProjections.register(teamProjectionDefinition)
+      ctx.sessionProjections.register(createTeamProjectionDefinition())
       const extension = JSON.parse('{"type":"plugin/custom","__proto__":{"saved":true}}') as ContentBlock
       const queued = event('team/message/queued', {
         version: 2, teamId: TEAM, message: message({ content: [extension] }),
@@ -477,6 +477,7 @@ describe('Agent Teams projection events', () => {
     })
 
     it('views durable roster and non-deleted derived tasks and reuses the view across mailbox-only changes', () => {
+      const { wire: { view: teamProjectionView } } = createTeamProjectionDefinition()
       const activeMember = event('team/member', { version: 2, teamId: TEAM, member: member({ phase: 'active' }) }, SessionSeq(1))
       const claimed = event('team/task', {
         version: 2, teamId: TEAM, task: task({ revision: 2, status: 'in_progress', ownerId: CHILD, writeScopes: ['src'] }),
@@ -494,6 +495,7 @@ describe('Agent Teams projection events', () => {
       const view = teamProjectionView(state)
       expect(teamProjectionDefinition.wire.viewSchema.parse(view)).toEqual(view)
       expect(view).toEqual({
+        enabled: true,
         members: [
           { id: ROOT, name: 'lead', role: 'lead', phase: 'active' },
           { id: CHILD, name: 'worker-a', role: 'teammate', phase: 'active' },
@@ -531,6 +533,7 @@ describe('Agent Teams projection events', () => {
     })
 
     it('publishes the failure with the last valid roster and tasks', () => {
+      const { wire: { view: teamProjectionView } } = createTeamProjectionDefinition()
       const state = project(ROOT, [memberEvent, taskEvent, event('team/task', {
         version: 1 as 2, teamId: TEAM, task: task(),
       }, SessionSeq(2))])
@@ -541,12 +544,61 @@ describe('Agent Teams projection events', () => {
       expect(teamProjectionDefinition.wire.viewSchema.parse(view)).toEqual(view)
     })
 
+    it('invalidates the view for mode and failure changes without changing roster or tasks', () => {
+      const projection = createTeamProjectionDefinition()
+      const initial = project(ROOT, [])
+      const initialView = projection.wire.view(initial)
+      const enabled = projection.apply(initial, event('team/mode', { enabled: true }, SessionSeq(0)))
+      const enabledView = projection.wire.view(enabled)
+      expect(enabled.members).toBe(initial.members)
+      expect(enabled.tasks).toBe(initial.tasks)
+      expect(enabledView).not.toBe(initialView)
+      expect(enabledView.enabled).toBe(true)
+      const disabled = projection.apply(enabled, event('team/mode', { enabled: false }, SessionSeq(1)))
+      const disabledView = projection.wire.view(disabled)
+      expect(disabledView).not.toBe(enabledView)
+      expect(disabledView.enabled).toBe(false)
+      const failed = projection.apply(disabled, event('team/task', {
+        version: 2, teamId: TEAM, task: task({ revision: 2 }),
+      }, SessionSeq(2)))
+      const failedView = projection.wire.view(failed)
+      expect(failed.members).toBe(disabled.members)
+      expect(failed.tasks).toBe(disabled.tasks)
+      expect(failedView).not.toBe(disabledView)
+      expect(failedView.failure).toMatch(/must begin at revision 1/)
+      expect(projection.wire.view(projection.apply(failed, queuedEvent))).toBe(failedView)
+    })
+
+    it('keeps view caches private to each definition and independent across interleaved Teams', () => {
+      const projection = createTeamProjectionDefinition()
+      const independent = createTeamProjectionDefinition()
+      const state = project(ROOT, [taskEvent])
+      const view = projection.wire.view(state)
+      const independentView = independent.wire.view(state)
+      expect(independentView).toEqual(view)
+      expect(independentView).not.toBe(view)
+      const other = project(SessionId('other-root'), [])
+      const otherView = projection.wire.view(other)
+      expect(otherView.members[0]?.id).toBe('other-root')
+      expect(projection.wire.view(projection.apply(state, queuedEvent))).toBe(view)
+      expect(independent.wire.view(state)).toBe(independentView)
+      expect(projection.wire.view(other)).toBe(otherView)
+      const updated = projection.apply(state, event('team/task', {
+        version: 2, teamId: TEAM, task: task({ revision: 2, subject: 'updated' }),
+      }, SessionSeq(3)))
+      const updatedView = projection.wire.view(updated)
+      expect(updated.members).toBe(state.members)
+      expect(updatedView).not.toBe(view)
+      expect(updatedView.tasks[0]).toMatchObject({ revision: 2, subject: 'updated' })
+      expect(projection.wire.view(projection.apply(updated, queuedEvent))).toBe(updatedView)
+    })
+
     it('drives live agentTeam publications per Session through the projection registry', async () => {
       const ctx = new Context()
       onTestFinished(() => ctx.fiber.dispose())
       await ctx.plugin(SessionStore)
       await ctx.plugin(SessionProjectionRegistry)
-      ctx.effect(() => ctx.sessionProjections.register(teamProjectionDefinition))
+      ctx.effect(() => ctx.sessionProjections.register(createTeamProjectionDefinition()))
       const published: Array<{ session: SessionId; key: string; value: unknown }> = []
       ctx.sessionProjections.onChanged((session, key, value) => {
         published.push({ session: session.id, key, value })
@@ -554,6 +606,7 @@ describe('Agent Teams projection events', () => {
       const lead = ctx.sessions.create(ROOT)
       const other = ctx.sessions.create(SessionId('other-root'))
       expect(ctx.sessionProjections.snapshot(lead).values['agentTeam']).toEqual({
+        enabled: false,
         members: [{ id: ROOT, name: 'lead', role: 'lead', phase: 'active' }],
         tasks: [],
       })

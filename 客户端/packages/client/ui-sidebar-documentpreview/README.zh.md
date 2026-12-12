@@ -55,7 +55,7 @@ Web 和桌面端均通过代码工作工具选择 HTML 预览策略。渲染器�
 - 资源快照仅包含 `status`、`value` 和 `failure`；`value` 是 `WorkspaceFileStat` 元数据。提供方可用后，内容读取无需等待首个元数据帧。观察失败优先于 Preview 的变更提示显示；元数据不可用时保留已加载内容。
 - **文本页** —— 纯文本、Markdown 和代码通过 inject 回调调用 `remote.workspaceFiles.read(sessionId, path, { offset }, signal)`。首次挂载读取第一页；滚动到正文末尾或点击 **加载更多** 会读取下一页，直到 `eof`。owner 以 `{ kind: 'text', text, pages, eof }` 提供累计前缀，包含源码偏移和行数。Markdown 和代码增量渲染此前缀，不把每页当成独立文档。第一页之后到达的更新版本页会使读取从头开始，避免混合版本。尚无内容时，失败会以文件类型图标、说明和该失败对应的出路（重试、unpreviewable 子 slot，或什么都不给）填满正文；较晚的失败保留已有内容并在其下提供重试。
 - **完整字节** —— PDF、HTML、常见图片和表格调用 `remote.workspaceFiles.readBytes(sessionId, path, {}, signal)`。二进制 Remote 直接返回 `data: Uint8Array<ArrayBuffer>`，供 `{ kind: 'bytes', data }` 使用。Host 的 `maxFileBytes` 上限拒绝超大文件，不截断。PDF 和表格渲染器在传给 Worker 前复制保留的字节，使 Preview 缓冲区仍可使用。字节仅保存在临时视图状态中，绝不进入持久布局或 Session JSONL。加载模式变化会淘汰先前结果。
-- **下载原文件** —— 可见的文件 tab 使用其 Session 地址重新读取完整字节，并以原文件名交给浏览器。只加载了部分文本的预览和转换后的 Office 预览也能下载原文件。读取仍受 Host 的完整文件大小上限约束。切换或关闭 tab 会取消尚未完成的读取。提示仅确认下载请求已交给浏览器。
+- **下载原文件** —— 可见的文件 tab 使用其 Session 地址重新读取完整字节，并以原文件名交给浏览器。只加载了部分文本的预览和转换后的 Office 预览也能下载原文件。读取仍受 Host 的完整文件大小上限约束。切换或关闭 tab 会取消尚未完成的读取。装配共享文件动作插件时，工具栏通过该服务保存；Desktop 确认原生保存完成，Web 仅确认浏览器下载请求。路径头部为所寻址的 Session 打开类型化文件上下文菜单。
 - **重新载入** —— 手动重新载入仅让当前 Preview tab 通过自己的 Remote 回调重读，保留滚动偏好并淘汰旧请求。`ResourceGroup` 成员变化后，自动刷新使用相同回调。各成员首次元数据仅建立基线，不触发重新载入或首读版本对账；后续在读取期间收到的变化仍会留待下一次刷新。读取既不刷新共享元数据，也不清除其它 tab 的提示。
 
 开启代码工作工具时，HTML 以贴合正文四边的 Blob iframe 运行，沙箱属性严格为 `sandbox="allow-scripts"`，不含 `allow-same-origin`；脚本无法访问父应用的源或文件读取接口。渲染器通过注入的 Remote 回调，加载直接声明的相对 `.js` 经典脚本和 `.css` 样式表；固定安全上限为单个资源 4 MiB、总计 32 MiB、64 个不同资源。Host 代码解析关联路径，带 `baseFile` 的 `readBytes` 返回原生字节。依赖 Resource 在读取返回后加入，使用返回的 `absolutePath`，失败时则使用字符串类型的 `error.details.path`；没有 Host 路径时，Client 不自行猜测。在渲染器内部，base64 仅用于把 iframe 引导载荷嵌入脚本文本。`<base href>` 将依赖解析交给浏览器，HTTPS 资源也由浏览器处理。本地模块 import、CSS `url()`/`@import` 和动态 `fetch` 不使用 Host 文件访问。读取失败、无效 UTF-8 或超出上限都使预览失败，不发布部分资源包。替换或卸载文档会释放其 Blob URL。
@@ -64,7 +64,7 @@ PNG、JPEG、GIF、WebP、BMP、ICO 和 SVG 通过 Blob URL 在 `<img>` 静态�
 
 图片解码后，**复制图片**会重新读取原文件并验证字节与当前显示的图片一致。浏览器支持图片剪贴板写入时，可按图片固有尺寸复制 PNG，最多 16,777,216 像素。粘贴到输入框即可通过现有流程添加图片附件。关闭 tab、切换 tab 或替换当前图片时，尚未完成的读取或 PNG 编码结果会被弃用。
 
-在同一页面中，可将右侧栏正在显示的 PNG、JPEG、GIF 或 WebP 拖进当前 Session 的主聊天输入框。投放时使用预览所属 Session 的授权重读文件，并核对显示时的版本和字节。关闭或隐藏预览、更换预览内容或更换接收它的输入框都会取消传递。输入框按原始字节和文件名添加草稿附件。
+在同一页面中，可将右侧栏正在显示的 PNG、JPEG、GIF 或 WebP 拖进当前 Session 的主聊天输入框。投放时使用预览所属 Session 的授权重读文件，并核对显示时的版本和字节。关闭或隐藏预览、更换预览内容或更换接收它的输入框都会取消传递。输入框按原始字节和文件名添加草稿附件。Desktop 额外显示独立的**拖出原文件**控件：准备时重新读取并核对显示版本，再建立原生副本。该控件不替换图片的同页手势。图片上下文菜单使用点击时捕获的图片路径与 Session，不读取后续选择。
 
 成功解码后，属于当前会话的 PNG、JPEG、GIF、WebP 预览使用实际显示的字节组合[审阅意见 Factory](../ui-deliverables/README.zh.md#review-comments)。加载失败、不支持的图片媒体类型和属于其他会话的资源不提供截图反馈。
 
@@ -110,7 +110,11 @@ CSV 和 TSV 默认使用表格查看器，也可选择纯文本；CSV 还提供�
 | `office.maxCachedBytes` | `67108864`（64 MiB） | 最多保留的二进制 PDF 字节数，按缓冲区 `byteLength` 计算 |
 | `office.maxPending` / `office.maxReaders` | `8` / `32` | 未完成转换 RPC 数量 / 含元数据查询的读取方数量 |
 
-打开 Office 文件时按需请求转换。每次读取都先检查渲染 generation 和已授权的源文件元数据，再共享进行中的转换或复用成功的 PDF。缓存以渲染 generation、Session、源文件绝对路径和源版本作为身份；通过淘汰最久未使用的 PDF，使保留量符合两项限制。失败和超过字节限制的 PDF 不会被保留。转换后 PDF 的返回渲染 generation 与缓存身份一致时，才会保留该 PDF。取消一个读取方后，共享转换会继续运行，直到最后一个读取方离开。连接重置会清空缓存字节并取消待完成读取；插件卸载还会等待未结束的请求完成。PDF 从不持久化；传输字符串、解码存储和 PDF.js 渲染内存不计入缓存限制。
+DOCX、XLSX 和 PPTX 首先尝试可选的 `sidebar.right.tab.document.office.native` slot（`single`，Session 作用域）。其 owner 接收标准文档输入、`useTabInfo` 和 `onNativeUnavailable()`。原生贡献仅提供只读展示，不编辑文件；本包不导入原生或编辑器实现。没有原生消费者，或消费者报告打开或渲染失败后，DOCX 和 PPTX 使用原有 PDF 转换，XLSX 则读取原始字节交给原有只读电子表格查看器，不进行转换。每个 tab 内容 revision 的原生失败状态在正文重新挂载后仍保留，重复、过期及已关闭 tab 的报告不会重新启动原生预览。重新加载允许新的原生尝试。卸载原生贡献后恢复回退；移除并重新声明 owner 时，通过 `slots.inject` 移除并重新安装贡献。二进制 DOC/PPT 和 XLS 分别保留原有 PDF 与表格路径。
+
+`OfficeFontAction` 注册声明 `sidebar.right.tab.document.office.native.action`（`single`，Session 作用域），将 `content` 和相同的 `useTabInfo` 转发给刷新按钮前的可选原生工具栏控件。报告原生失败后，该 revision 的原生控件隐藏；转换后 PDF 的字体警告保持独立。只有显式安装独立消费者才启用原生展示，默认关闭。
+
+打开回退的 Word 或 PowerPoint 预览时按需请求转换。每次读取都先检查渲染 generation 和已授权的源文件元数据，再共享进行中的转换或复用成功的 PDF。缓存以渲染 generation、Session、源文件绝对路径和源版本作为身份；通过淘汰最久未使用的 PDF，使保留量符合两项限制。失败和超过字节限制的 PDF 不会被保留。转换后 PDF 的返回渲染 generation 与缓存身份一致时，才会保留该 PDF。取消一个读取方后，共享转换会继续运行，直到最后一个读取方离开。连接重置会清空缓存字节并取消待完成读取；插件卸载还会等待未结束的请求完成。PDF 从不持久化；传输字符串、解码存储和 PDF.js 渲染内存不计入缓存限制。
 
 后台请求为前台工作保留最后一个在途请求槽和读者槽；将任一限额设为一会拒绝后台读取。渲染器替换后会重新执行一次代次查询与授权检查。重试期间再次替换会显示本地化的繁忙提示。
 

@@ -14,6 +14,7 @@ import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import z from '@deepseek-ai/schemastery'
 import { TypertRemoteService, Remote, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { DetailFailure, readLocalDocument, readLocalImage } from '@deepseek-ai/dsh-plugin-detail'
 import { pluginEntryId, readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
 import {
   readPluginMeta, readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries,
@@ -23,6 +24,7 @@ import {
   OFFICIAL_ON_DEMAND_CATALOG, getDshRuntimeVersion, ResolutionRestartRequired,
 } from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-hmr'
+import type {} from '@deepseek-ai/dsh-client-connection'
 import type { ProfileContext, ProfileManifest } from '@deepseek-ai/dsh-app-boot'
 import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
 import { classifyInstallFailure } from './install-failure.ts'
@@ -34,7 +36,7 @@ import { incompatiblePlugin, ManagementFailure } from './failure.ts'
 import { approveBuilds, recordPendingBuilds } from './build-approval.ts'
 import { checkGithubConnection } from './github-connection.ts'
 import type {
-  BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ManagementError, PackageResult, PluginChange,
+  BundleDetail, BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ManagementError, PackageResult, PluginChange,
   PluginEntryId, PluginInfo, PluginInspectProblem, PluginInstallCancellation, PluginInstallProgress, PluginInstallRequestId,
   PluginRegistries, PluginSpecInspection, Registry, PluginSessionCapabilities,
 } from './types.ts'
@@ -64,6 +66,10 @@ export interface Config {
    * unless that is npm's own registry or one of these.
    */
   fallbackRegistries?: string[]
+  /** Maximum UTF-8 bytes of one detail document or locale file. */
+  detailMaxBytes?: number
+  /** Maximum bytes of a package-local detail image. */
+  detailImageMaxBytes?: number
 }
 
 /** An http(s) URL, as pnpm's `--registry` takes it. */
@@ -219,6 +225,8 @@ export class PluginManager extends TypertRemoteService {
     idleTimeoutMs: z.number().step(1).min(1000).default(600000),
     registry: z.string().pattern(REGISTRY_URL),
     fallbackRegistries: z.array(z.string().pattern(REGISTRY_URL)).default([NPMMIRROR_REGISTRY]),
+    detailMaxBytes: z.natural().min(1).default(1024 * 1024),
+    detailImageMaxBytes: z.natural().min(1).default(5 * 1024 * 1024),
   })
   /** Management bundles remain protected if their files become unreadable. */
   private readonly managementBundles = new Set<string>()
@@ -236,6 +244,8 @@ export class PluginManager extends TypertRemoteService {
   private readonly githubConnectionTimeoutMs: number
   private readonly idleTimeoutMs: number
   private readonly pnpmCommand: string
+  private readonly detailMaxBytes: number
+  private readonly detailImageMaxBytes: number
   private readonly configuredRegistries: Omit<PluginRegistries, 'resolved'>
   private readonly ownerContext: Context
   private readonly abort = new AbortController()
@@ -254,6 +264,8 @@ export class PluginManager extends TypertRemoteService {
     this.githubConnectionTimeoutMs = (config as Required<Config>).githubConnectionTimeoutMs
     this.idleTimeoutMs = (config as Required<Config>).idleTimeoutMs
     this.pnpmCommand = (config as Required<Config>).pnpmCommand
+    this.detailMaxBytes = (config as Required<Config>).detailMaxBytes
+    this.detailImageMaxBytes = (config as Required<Config>).detailImageMaxBytes
     this.configuredRegistries = {
       registry: config.registry === undefined ? null : normalizeRegistry(config.registry),
       fallbackRegistries: (config as Required<Config>).fallbackRegistries.map(normalizeRegistry),
@@ -262,6 +274,53 @@ export class PluginManager extends TypertRemoteService {
       this.abort.abort()
       await Promise.allSettled([...this.packageOperations])
     }, 'plugin-manager: package cancellation')
+    ctx.inject(['connection'], scope => {
+      scope.effect(() => scope.connection.fetch.register({
+        path: '/api/plugin-manager/detail-file', methods: ['GET'], requestBody: 'buffered',
+        fetch: request => this.serveDetailFile(request),
+      }), 'plugin-manager: authorized detail images')
+    })
+  }
+
+  /**
+   * Read a listed local bundle's localized meta.detail or README without network or installation.
+   * @param name - exact bundle name from listBundles.
+   * @param language - BCP 47 display language.
+   * @returns a document or explicit absence; malformed metadata rejects instead of falling back.
+   */
+  @Remote
+  async readBundleDetail(name: string, language: string): Promise<BundleDetail> {
+    const bundle = (await this.listBundles()).find(bundle => bundle.name === name)
+    if (bundle === undefined) throw new RemoteError('plugin-manager/unknown-bundle', 'Unknown bundle', { name })
+    if (bundle.availability === 'missing') return { status: 'none' }
+    const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
+    try {
+      const document = await readLocalDocument(dir, language, this.detailMaxBytes, this.abort.signal)
+      return document === undefined ? { status: 'none' } : { status: 'found', ...document }
+    } catch (error) {
+      if (error instanceof DetailFailure) throw new RemoteError('plugin-manager/detail-unavailable', error.message, { reason: error.reason }, { cause: error })
+      throw error
+    }
+  }
+
+  private async serveDetailFile(request: Request): Promise<Response> {
+    const params = new URL(request.url).searchParams
+    const [name, language, document, path] = ['bundle', 'language', 'document', 'path'].map(key => params.get(key))
+    const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'" }
+    if (!name || !language || !document || !path) return new Response('invalid', { status: 400, headers })
+    try {
+      const selected = await this.readBundleDetail(name, language)
+      if (selected.status !== 'found' || selected.path !== document) return new Response('not found', { status: 404, headers })
+      const root = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
+      const image = await readLocalImage(root, document, path, this.detailImageMaxBytes, AbortSignal.any([this.abort.signal, request.signal]))
+      return image === undefined ? new Response('not found', { status: 404, headers })
+        : new Response(new Uint8Array(image.bytes), { headers: { ...headers, 'Content-Type': image.mediaType } })
+    } catch (error) {
+      if (error instanceof DetailFailure) return new Response(error.reason, { status: error.reason === 'too-large' ? 413 : 403, headers })
+      if (error instanceof RemoteError) return new Response(error.code, { status: 404, headers })
+      throw error
+    }
   }
 
   /** Read exact plugin-version exemptions saved in this profile.
@@ -391,6 +450,7 @@ export class PluginManager extends TypertRemoteService {
             ...(readOnlyReason === undefined ? {} : { readOnlyReason }), error: targetError ?? { code: 'not-bundle' }, rows: [], overrides: [] })
           continue
         }
+        if (shipped && !enabled && !installed && info.dsh?.bundle?.listedByDefault === false) continue
         version = info.version
         const compatibility = evaluatePluginCompatibility(info, exemptions)
         if (compatibility !== undefined && !compatibility.exempted) throw new ManagementFailure('incompatible-version', [incompatiblePlugin(compatibility)])

@@ -1,4 +1,6 @@
 /** Browser-safe request, result, and lifecycle vocabulary for the Session Remote service. */
+import type { ModelSelection } from '@deepseek-ai/dsh-agent/types'
+export type { ModelSelection, ModelSelectionProjection, ModelSelectionProjectionState } from '@deepseek-ai/dsh-agent/types'
 import type { NativeFileApplication } from '@deepseek-ai/dsh-native-command/types'
 
 import type {
@@ -19,8 +21,6 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
     sessionListMetadata: SessionListMetadata
     /** Host state for the boot-constant image-limit view. */
     imageLimits: null
-    /** Durable model selection already used by a request and still pending for a later request. */
-    modelSelection: ModelSelectionProjectionState
     /** Turn facts used to validate manual continuation. */
     conversationContinuation: ConversationContinuationState
   }
@@ -29,20 +29,8 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
     sessionListMetadata: SessionListMetadata
     /** Image-intake limits enforced by the Session prompt endpoint. */
     imageLimits: ImageAttachmentLimits
-    /** Durable model selection already used and selected for the next request. */
-    modelSelection: ModelSelectionProjection
     /** Exact `turn/end` sequence eligible for manual continuation, or null. */
     conversationContinuation: SessionSeq | null
-  }
-}
-
-declare module '@deepseek-ai/dsh-session/types' {
-  interface SessionEventMap {
-    /**
-     * Complete validated model selection requested for subsequent prompt
-     * assembly. Log-only: it never enters derived model history.
-     */
-    'model/selection': ModelSelection
   }
 }
 
@@ -107,29 +95,6 @@ export type PromptContentPart =
     readonly name?: string
   }
   | { readonly type: 'file'; readonly receiptId: Branded<'file-upload-receipt-id'> }
-
-/** Complete model selection for one Session. */
-export interface ModelSelection {
-  readonly provider: string
-  readonly model: string
-  readonly reasoningEffort?: string
-}
-
-/** Host fold state for durable model selection. */
-export interface ModelSelectionProjectionState {
-  /** Selection consumed by the latest recorded model request. */
-  readonly lastUsed: ModelSelection | null
-  /** Later user selection not yet consumed by a matching model request. */
-  readonly pending: ModelSelection | null
-}
-
-/** Client view of the durable model-selection fold. */
-export interface ModelSelectionProjection {
-  /** Selection consumed by the latest recorded model request. */
-  readonly lastUsed: ModelSelection | null
-  /** Selection the next request should use, falling back to {@link lastUsed}. */
-  readonly next: ModelSelection | null
-}
 
 /** One adapter-owned reasoning effort for an exact model route. */
 export interface ModelReasoningEffort {
@@ -202,7 +167,7 @@ export interface SessionSummary {
   readonly running: boolean
   readonly blank: boolean
   readonly parentSessionId?: SessionId
-  readonly origin?: 'subagent'
+  readonly origin?: 'subagent' | 'side'
   readonly cwd?: string
   readonly projections?: SessionProjectionHints
 }
@@ -377,8 +342,10 @@ export interface SessionCreateValue {
 }
 
 /** Session model-selection request. */
-export interface SessionSelectModelRequest extends ModelSelection {
+export interface SessionSelectModelRequest extends Omit<ModelSelection, 'reasoningEffort'> {
   readonly sessionId: SessionId
+  /** Adapter-owned effort id validated and branded by the Host; omission uses the adapter default. */
+  readonly reasoningEffort?: string
 }
 
 /** Accepted model selection after Host resolution. */
@@ -534,7 +501,7 @@ export interface SessionWireHeader {
   readonly parentSession?: SessionId
   /** Whether the Session contains a fork-inherited prefix. */
   readonly isSeeded: boolean
-  readonly origin?: 'subagent'
+  readonly origin?: 'subagent' | 'side'
   readonly delegationDepth?: number
   readonly agentPreset?: string
 }

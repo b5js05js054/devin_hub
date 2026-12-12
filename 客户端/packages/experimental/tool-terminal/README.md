@@ -25,7 +25,7 @@ Use `dsh-tool-terminal` when an agent needs persistent terminal state or interac
 <a id="use-this-package"></a>
 ## Use this package
 
-`terminal_open` defaults to the Session's current working directory and resolves relative `cwd` overrides from it. Open terminals keep their own directory after the Session changes directory.
+`terminal_open` passes its original optional `cwd` and active guarded execution to the selected backend. The shell backend resolves the directory from the validated current Session directory; the optional panel backend resolves it in the captured execution world. Existing terminals keep their original directory and providers after later directory or host-selection changes.
 
 Enable these tools when the composition mounts a terminal backend and the model should be able to use terminal state across calls — stepping a debugger, exploring in a REPL, or returning to a shell after interrupting a foreground command. The guidance section steers the model toward the one-shot bash, read, write, and edit tools for bounded operations.
 
@@ -61,7 +61,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Background sends
 
-`terminal_send(run_in_background: true)` returns a job id immediately instead of waiting. The job is collected with `job_output`, which waits and reads incremental output, and stopped with `job_kill`, which delivers a real `SIGINT` to the foreground process group. Background mode fails before writing input when the jobs surface is absent.
+`terminal_send(run_in_background: true)` returns a job id immediately instead of waiting. The job is collected with `job_output`, which waits and reads incremental output, and stopped with `job_kill`. The ordinary shell backend interrupts its foreground group; the panel backend only cancels its wait, leaving the process untouched. Background mode fails before writing input when the jobs surface is absent.
 
 ### Observable outcomes and failures
 

@@ -576,16 +576,17 @@ async function throwGuardedCreateFailure(
  * inherits the destination directory's DACL; a replacement copies the existing target's DACL
  * onto the empty temp before writing and preserves the target descriptor at publication.
  * @param absolutePath - destination; missing parent directories are created.
- * @param content - the full UTF-8 text to write.
+ * @param content - complete UTF-8 text or exact binary bytes to publish.
  * @param mode - existing destination's POSIX mode to preserve, or `undefined` for a new file;
  * inert as a mode on Windows but identifies replacement security semantics.
  * @param signal - cancellation checked before final publication.
  * @param internals - Test hook for pinning temp names and observing the staged file.
- * @param guard - with a version, recheck the destination after staging and before replacement. With only a display path, publish through a no-replace hard link.
+ * @param guard - with a version, recheck the destination after staging and before replacement.
+ *   With only a display path, publish through a no-replace hard link.
  */
 export async function writeFileAtomic(
   absolutePath: string,
-  content: string,
+  content: string | Uint8Array,
   mode: number | undefined,
   signal: AbortSignal | undefined,
   internals: FsIoInternals = {},
@@ -947,8 +948,14 @@ export function applyLiteralEdit(
 
 export { normalizeLineEndings, restoreLineEndings }
 
-/** Translate a mutation failure into the structured taxonomy; `verb` names the attempted operation. */
-function mutationError(verb: string, displayPath: string, error: unknown): FsError {
+/**
+ * Translate a native mutation failure without losing an existing filesystem error.
+ * @param verb - attempted operation used in the diagnostic.
+ * @param displayPath - affected caller-visible path.
+ * @param error - native or structured failure to preserve as the cause.
+ * @returns the existing filesystem error or a typed permission, missing-file, or I/O failure.
+ */
+export function mutationError(verb: string, displayPath: string, error: unknown): FsError {
   if (error instanceof FsError) return error
   if (isENOENT(error) || isENOTDIR(error)) return new FsError(`cannot ${verb} "${displayPath}": not found`, 'FS_NOT_FOUND', { cause: error })
   if (isEEXIST(error)) return new FsError(`cannot ${verb} "${displayPath}": already exists`, 'FS_IO_ERROR', { cause: error })

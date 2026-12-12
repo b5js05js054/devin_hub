@@ -50,6 +50,16 @@ application combo 脚本只携带每个插件的 `client.js` 入口，并在启�
 
 外壳初始化一张冻结的模块表（[`PLATFORM_MODULES`](../web/README.zh.md#the-shared-module-table)）；每个动态 bundle 都精确针对该基座解析其 external。`dsh.client.external` 只添加基座之外的精确请求；系统会将每个请求解析到其指定的动态包 row 或完全匹配的静态表键。纯类型 import 会被擦除，不产生请求。组合阶段会拒绝畸形请求、缺失提供方、自请求与同步请求环。
 
+### 公开 volatile 配置
+
+Client Modules 仅投影标记 `volatile()` 的 Host Config 顶层字段，移除声明的每层 `role('secret')` 位置，并删除未声明属性。未知对象 schema 不授权任何数据；已批准值必须可无损 JSON 往返。公开 `graph()` 与未标明身份的首页注入携带安全的 schema 默认值。`graphForPrincipal(principal)` 仅对已认证 owner 返回有效值；未标明身份、expert、白岚及其他非 owner 均接收默认值。承载方必须在首次加载及实时更新时都选择对应身份的图。
+
+未声明自身 Config schema 的客户端入口通过 `apply` 接收只读可观察字段引用；类型与读取语义由 [Client Config](../config/README.zh.md) 定义。页面控制器先更新所有变化字段，再通知任何订阅者；只改变值的图更新不重启插件，激活开始卸载后停止接收更新。
+
+### 显式脚本隔离
+
+Host Loader 条目通过 `__unstable_enable_client_isolation: script` 主动启用；省略或 null 保留现有主页面行为。隔离条目绝不加入主页面 combo，也不在 provider 缺失时回退到主页面。图必须包含 [script-realm](../script-realm/README.zh.md) 及 [script-realm-iframe](../script-realm-iframe/README.zh.md)；stage-one 条目不可请求隔离。包及其动态代码块在代码替换期间复用同一 iframe。移除时等待插件 effect，再回收未使用模块及 iframe。页面 dispose 释放所有剩余环境。这仅隔离脚本全局变量，不是安全沙箱，也不保证独立操作系统进程。
+
 ### 构建要求
 
 宿主提供的是已构建的客户端 bundle，因此启动前 `pnpm run build` 必须已产出每个 `lib/client.js`；缺失 bundle 会明确导致激活失败，并给出一条构建说明及包／路径列表。源码启动会把宿主侧导入映射到 TypeScript 源码，但仍消费这一构建后的客户端导出。本包自身不接受任何插件配置。

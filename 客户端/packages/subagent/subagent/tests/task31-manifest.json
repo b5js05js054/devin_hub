@@ -1,0 +1,129 @@
+{
+  "task": "task-31",
+  "rootOwnedByLead": true,
+  "newPackages": [
+    {
+      "path": "packages/team/agent-team",
+      "name": "@deepseek-ai/dsh-agent-team",
+      "strategy": "Preserve current Team implementation as canonical stable implementation; experimental entry stays compatible; add defaultEnabled:false and team/mode projection.",
+      "externalDependencies": {
+        "zod": "4.4.3"
+      },
+      "workspaceDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/schemastery"
+      ],
+      "peerDependencies": [
+        "@deepseek-ai/cordis",
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-persistence",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-subagent",
+        "@deepseek-ai/dsh-typert-protocol"
+      ]
+    },
+    {
+      "path": "packages/team/tool-agent-team",
+      "name": "@deepseek-ai/dsh-tool-agent-team",
+      "strategy": "Preserve legacy scoped tools and model-routing controls; gate from durable mode; standard send/list/wait unified with subagent controls.",
+      "peerDependencies": [
+        "@deepseek-ai/cordis",
+        "@deepseek-ai/dsh-agent-team",
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-subagent",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "path": "packages/experimental/subagent-oar",
+      "name": "@deepseek-ai/dsh-experimental-subagent-oar",
+      "externalDependencies": {
+        "@botiverse/oar": "0.67.0"
+      },
+      "workspaceDependencies": [
+        "@deepseek-ai/schemastery",
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-timeout",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "peerDependencies": [
+        "@deepseek-ai/cordis",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-subagent",
+        "@deepseek-ai/dsh-subprocess"
+      ],
+      "notes": [
+        "Runtime import belongs in dependencies, not devDependencies",
+        "Requires upstream exact patches/@botiverse__oar@0.67.0.patch; Lead owns patch/workspace lock integration",
+        "OAR engine Node >=24; gate loading with clear error on older engines; never launch real CLI/account in tests",
+        "No direct extra OAR transitive dependencies unless bundler gate proves needed"
+      ]
+    },
+    {
+      "path": "packages/experimental/tool-subagent-oar",
+      "name": "@deepseek-ai/dsh-experimental-tool-subagent-oar",
+      "workspaceDependencies": [
+        "@deepseek-ai/schemastery"
+      ],
+      "peerDependencies": [
+        "@deepseek-ai/cordis",
+        "@deepseek-ai/dsh-subagent",
+        "@deepseek-ai/dsh-tools"
+      ]
+    }
+  ],
+  "existingManifestUpdates": [
+    {
+      "path": "packages/subagent/tool-subagent-control/package.json",
+      "addPeer": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-system-prompt"
+      ],
+      "addDev": [
+        "@deepseek-ai/cordis-plugin-loader",
+        "@deepseek-ai/cordis-plugin-include"
+      ]
+    },
+    {
+      "path": "packages/subagent/subagent/package.json",
+      "addDev": [
+        "@deepseek-ai/dsh-subagent-spawn-in-process",
+        "@deepseek-ai/dsh-tool-subagent-control"
+      ]
+    }
+  ],
+  "redPaths": [
+    "packages/subagent/subagent/tests/tree-loader.spec.ts",
+    "packages/subagent/tool-subagent-control/tests/wait-agent-loader.spec.ts",
+    "packages/team/agent-team/tests/mode-loader.spec.ts",
+    "packages/experimental/subagent-oar/tests/oar-loader.spec.ts",
+    "packages/experimental/client-ui-agent-team/tests/team-action.client.spec.tsx",
+    "packages/experimental/tool-agent-team/tests/tool-team.spec.ts"
+  ],
+  "generatedAckCandidates": [
+    "subagent/catalog name optional tagged v3 local/v4 external (historical versions untouched)",
+    "team/mode {enabled:boolean}, existing team/member/task/mailbox preserved",
+    "subagentCatalog projection stateVersion increment",
+    "agentTeam projection stateVersion increment"
+  ],
+  "latestEvidence": {
+    "report": ".tmp-backport-20261212/integration-round8a.json",
+    "treeLoader": "6/6 passed",
+    "waitLoader": "4/4 passed",
+    "teamMode": "round10 3/3 passed after Lead known-event regeneration",
+    "teamAction": "round10 38/38 passed after missing-switch RED",
+    "sdkWait": "round10 10/10 passed after failureAt requeue settlement fix",
+    "oarLoader": "round12 3/3 passed after no-op-registration RED",
+    "oarRegistrationRed": ".tmp-backport-20261212/integration-round8b.json; no-op entry setup passed; registration absent in three cases",
+    "pendingRetest": ["continuation160 compatibility diagnostics and valid ownership fixtures", "legacy Team explicit-enabled fixture and inbox wait", "typed Team Remote mounting/browser jobs"]
+  },
+  "unverified": true
+}

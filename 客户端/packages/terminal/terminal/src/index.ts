@@ -6,6 +6,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { TerminalBackendCleanupError } from './types.ts'
 import type {
   TerminalBackend,
@@ -149,9 +150,10 @@ export class TerminalSessionService extends Service {
    * @param owner - exact registered Agent that owns access and cleanup.
    * @param request - backend type plus optional owner-local name and cwd.
    * @param signal - cancellation of unpublished setup.
+   * @param exec - guarded execution for world-aware backends; omission keeps trusted backend setup.
    * @returns published identity, metadata, status, and MOTD.
    */
-  async spawn(owner: Agent, request: TerminalSpawnRequest, signal?: AbortSignal): Promise<TerminalSpawnResult> {
+  async spawn(owner: Agent, request: TerminalSpawnRequest, signal?: AbortSignal, exec?: ToolExecution): Promise<TerminalSpawnResult> {
     this.assertActive()
     signal?.throwIfAborted()
     this.ensureOwnerCleanup(owner)
@@ -174,6 +176,7 @@ export class TerminalSessionService extends Service {
         ...request.name !== undefined ? { name: request.name } : {},
         ...request.cwd !== undefined ? { cwd: request.cwd } : {},
         signal: backendSignal,
+        ...exec === undefined ? {} : { exec },
       })
       signal?.throwIfAborted()
       if (this.disposing) {
@@ -200,7 +203,7 @@ export class TerminalSessionService extends Service {
       let rollbackFailure: { error: unknown } | undefined
       if (session !== undefined && !this.sessions.has(sessionId)) {
         try {
-          await session.close('PTY spawn rolled back')
+          await this.disposeSession(session, 'PTY spawn rolled back')
         } catch (closeError: unknown) {
           rollbackFailure = { error: closeError }
           cleanupFailure = rollbackFailure
@@ -453,9 +456,13 @@ export class TerminalSessionService extends Service {
     }
   }
 
+  private disposeSession(session: TerminalBackendSession, reason: string): Promise<void> {
+    return session.dispose === undefined ? session.close(reason) : session.dispose(reason)
+  }
+
   private async closeRecords(records: SessionRecord[], reason: string): Promise<void> {
     const results = await Promise.allSettled(records.map(async (record) => {
-      const closing = record.closing ?? record.session.close(reason)
+      const closing = record.closing ?? this.disposeSession(record.session, reason)
       record.closing = closing
       try {
         await closing

@@ -6,7 +6,7 @@
  */
 
 import type { ContentBlock, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import type { SdkPromptContentBlock } from '@deepseek-ai/dsh-sdk-protocol'
+import type { SdkPromptContentBlock, SdkUserQuestionRequest, SdkUserQuestionResult } from '@deepseek-ai/dsh-sdk-protocol'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 
 /** One server-to-client notification as received off the wire. */
@@ -22,6 +22,10 @@ export type NotificationFilter = (notification: HarnessNotification) => boolean
 
 /** Launch and timeout options for {@link HarnessClient}. */
 export interface HarnessClientOptions {
+  /** Answer or dismiss native runtime questions; release host work when the supplied signal aborts. */
+  onUserQuestion?: (request: SdkUserQuestionRequest, context: { signal: AbortSignal }) => Promise<SdkUserQuestionResult>
+  /** Observe decoded runtime stderr chunks as they arrive; failures are reported on parent stderr. */
+  onStderr?: (text: string) => void
   /** Absolute or caller-relative dsh CLI module; omitted resolves this package's same-version dependency. */
   dshBin?: string
   /** Named profile serving the SDK protocol (default `sdk`). */
@@ -66,12 +70,14 @@ export interface DeepSeekHarnessOptions extends HarnessClientOptions {
   maxTokens?: number
 }
 
-/** One owned session activity interval, from enqueue receipt through idle. */
+/** Prompt receipt-to-idle activity or a native command through its correlated completion. */
 export interface RunResult {
   /** The session the activity ran on. */
   sessionId: string
-  /** Concatenated text of the interval's last assistant message (empty when none). */
+  /** Last root assistant text, or the native command result for state-only commands; empty when neither exists. */
   finalResponse: string
+  /** Last root turn outcome, or the native command outcome; absent only on caller-constructed legacy results. */
+  finishReason?: string | null
   /** Every `session.event` payload for the root session, in wire order. */
   events: SessionEvent[]
   /** Every notification for the root session and discovered descendants, in wire order. */

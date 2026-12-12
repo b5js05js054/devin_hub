@@ -22,7 +22,7 @@ function fixture(recording?: Recording) {
   const capture = Object.assign(new Recording(() => {}), { start: vi.fn<Recording['start']>(async () => {}), stop: vi.fn(async () => new Uint8Array(48)),
     amplitude: () => 0, dispose: vi.fn(async () => {}) })
   const inputActions = { notify: vi.fn(), captureInsertion: vi.fn(() => ({ start: 3, end: 3, draftRev: 1 })), insertText: vi.fn(() => true),
-    setDraft: vi.fn(), persistDraft: vi.fn(), addAttachments: vi.fn(() => true), removeAttachment: vi.fn(),
+    insertQuote: vi.fn(() => false), setDraft: vi.fn(), persistDraft: vi.fn(), addAttachments: vi.fn(() => true), removeAttachment: vi.fn(),
     pruneAttachments: vi.fn(), submit: vi.fn() }
   const readiness = createSnapshotStore<SpeechReadiness>({ connected: true, error: null, catalog: {
     providers: [{ id, name: 'SenseVoiceSmall', location: 'host-local', languages: ['auto', 'zh', 'en', 'ja'], preparation: { phase: 'ready' } }],
@@ -381,4 +381,16 @@ it.each(['later', 'escape', 'ready', 'session'])('dismisses unavailable recognit
     open()
     expect(screen.getByRole('dialog')).toBeTruthy()
   }
+})
+
+it('keeps automatic recognition intent through recording so Host can fall back locally', async () => {
+  const b = fixture()
+  const state = b.readiness.getSnapshot()
+  act(() => { b.readiness.set({ ...state, catalog: { ...state.catalog!,
+    selection: { mode: 'auto', providerId: id, language: 'auto' },
+  } }) })
+  await start(); stop()
+  await waitFor(() => { expect(b.transcribe).toHaveBeenCalled() })
+  expect(b.transcribe.mock.calls[0]?.[0]).toMatchObject({ providerId: 'auto', language: 'auto' })
+  expect(b.inputActions.submit).not.toHaveBeenCalled()
 })

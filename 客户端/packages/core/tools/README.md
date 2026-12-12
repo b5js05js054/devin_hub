@@ -31,6 +31,12 @@ Mount `dsh-tools` wherever agents call tools: it provides `ctx.tools`, the regis
 
 `availability(scope)` reads one authoritative scoped resolver view for inspection: visible names, admitted deferred candidates, filtered inherited names, native direct calls, PTC SDK calls, and PTC runtime readiness. Deferred names are discoverable only while their discovery executor is admitted; an explicit discovery denial appears among restricted names. Missing or unsupported PTC runtimes expose no runnable direct or nested calls. These are point-in-time admission facts, not a guarantee that permissions or tool-specific checks will accept execution.
 
+### Agent and step tools
+
+A provider owns `AgentToolRegistry` and includes it through `ctx.tools.include(registry)` in its registration scope. `registry.set(agent, names)` replaces visibility only for that exact Agent; descendants do not inherit its selection. Allow/deny restrictions and `available(scope)` still apply during execution. Provider unload removes the inclusion.
+
+Before a model request, the loop calls `ToolStep.capture(ctx.tools, agent)` and passes that instance to prompt assembly and every direct or nested invocation. The step independently retains parameters, output schemas and callback references, so live definition mutations do not change its classification, execution or rendering. Added definitions wait for the next step; withdrawn or replaced definitions fail unstarted calls. `getAll(scope)` lists directly callable definitions; legacy `get` and `schemas` retain actual nested tools for policy, diagnostics and presentation consumers. An explicit [native root](../tool-registry-native/README.md) or [PTC root](../tool-registry-ptc/README.md) selects entry points through `setRoot`; unloading it blocks that scope until a replacement is installed, without changing `presentAs` disposal behavior.
+
 ### Register a tool
 
 `defineTool` builds a typed tool definition: a model-facing name, description, and parameter schema, a canonical output declaration, and an `execute` body that returns only the declared JSON value. Model arguments are validated before execution; invalid input becomes a normal error result.
@@ -94,6 +100,8 @@ Selections belong to one live Agent and registration. Replacing or unloading the
 ### Restrict tools per agent
 
 `ctx.tools.restrict(filter)` applies an allow or deny mask to the global tools one agent inherits; masks intersect, scoped registrations stay visible, and the restriction lifts when disposed. An explicit deny also hides inherited tools listing that capability in `deniedWith`. An allow list matches each tool’s own name. `ctx.tools.get(name, scope)` resolves a tool as one scope sees it. A Host-local presenter consumer passes the calling agent when it must match the definition that executed. `ctx.tools.schemas(scope)` returns the scope-admitted schemas, including dormant registrations, so host policy can identify tools before activation.
+
+A producer can pass `available(scope)` to `register` to expose an admitted registration only after that Agent loads it. Unavailable registrations are absent from schema, discovery, lookup, and execution; `isAdmitted(name, scope)` checks existing allow/deny masks without loading the tool or authorizing a call. Availability does not replace execution policy.
 
 ### Enforce policy on calls
 
@@ -228,7 +236,7 @@ Prefix-stable while the PTC mode selection, generated SDK, transport schema, and
 
 #### What the model sees
 
-The loop retains model-emitted arguments and the registry's final content. Any thrown or denied call becomes exactly `Error: <message>`; structured user-facing failure detail is not added to that message. PTC mode renders the outer program's printed lines and return value, `(run_code completed with no output)` when both are empty, or `Error: code run failed (<kind>): <message>` followed conditionally by `Captured output:` and the captured lines. Inner dispatch events stay log-only, while a successful image-bearing sub-result is appended after the outer result as source-attributed context.
+The loop retains model-emitted arguments and the registry's final content. Any thrown or denied call becomes exactly `Error: <message>`; structured user-facing failure detail is not added to that message. PTC mode renders the outer program's printed lines and return value, `(run_code completed with no output)` when both are empty, or `Error: code run failed (<kind>): <message>` followed conditionally by `Captured output:` and the captured lines. Inner dispatch events stay log-only, while a successful image-bearing sub-result is appended after the outer result as source-attributed context. Truncated successful output retains `outputTruncated: true` and warns the model to inspect current state rather than repeat completed actions. A known retained environment loss proposes recovery context only to its owning Agent; the notice remains pending until its `user/message` is committed.
 
 #### Token effect
 
@@ -251,7 +259,7 @@ These limits define when the registry needs special care. They are current packa
 - **`timeoutMs` on a definition is declarative only** — the registry never enforces deadlines; enforcement requires the `@deepseek-ai/dsh-tool-call-timeout-policy` wrapper.
 - **PTC mode's SDK language follows the one loaded runtime, and a presentation is per agent rather than per tool** — `mode: ptc` rejects prompt assembly unless `ctx.ptcRuntime.language` has a registered SDK renderer; within one agent no tool can be native-only while another is ptc-only.
 - **PTC mode intermediate values are execution-local and unbounded by bytes** — they cannot be reconstructed from session replay and may exhaust process or worker memory; only the outer `run_code` output has the worker's configurable hard cap.
-- **State depends on the runtime**: the default backend starts fresh; a REPL backend retains memory per live Agent. Agent disposal awaits release. Restart and execution failures can clear memory; model-visible guidance explains how to recreate missing variables. Programs and results remain in the Session log, without serializing live objects.
+- **State depends on the runtime**: the default Node backend retains scoped REPL memory per live Agent; explicit per-call or nonpersistent Script execution starts fresh. Agent disposal awaits release. Restart and execution failures can clear memory; model-visible guidance explains how to recreate missing variables. Programs and results remain in the Session log, without serializing live objects.
 
 With discovery disabled, the registry passes a definition’s `deferLoading: true` marker to the provider. With discovery enabled, the registry withholds a dormant definition and declares it normally after activation. The route determines how the provider receives subsequent additions and removals. See the [LLM package](../../../packages/llm/llm/README.md#known-limitations-and-deferred-work).
 

@@ -12,6 +12,7 @@ import SessionStore, {
 } from '@deepseek-ai/dsh-session'
 import { createSessionFormatCatalogWithChildren } from '@deepseek-ai/dsh-session-format-catalog'
 import DeepSeekLlmApiExtensionRegistry from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
+import type { DeepSeekLlmApiJson } from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
 import { createDeveloperMessage, createAssistantMessage, createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import * as SessionLogDeepSeek from '../src/index.ts'
@@ -53,6 +54,9 @@ function body(text = 'x'.repeat(300)) {
 
 describe('incremental DeepSeek session-log upload', () => {
   it('publishes raw numeric sequence fields on its external wire DTO', () => {
+    expectTypeOf<DeepSeekSessionLogExtension>().toExtend<DeepSeekLlmApiJson>()
+    expectTypeOf<DeepSeekSessionLogExtension['session']>().toExtend<DeepSeekLlmApiJson>()
+    expectTypeOf<DeepSeekSessionLogWireEvent>().toExtend<DeepSeekLlmApiJson>()
     expectTypeOf<DeepSeekSessionLogExtension['sessionFormatVersion']>().toEqualTypeOf<number>()
     expectTypeOf<DeepSeekSessionLogExtension['afterSeq']>().toEqualTypeOf<number>()
     expectTypeOf<DeepSeekSessionLogExtension['throughSeq']>().toEqualTypeOf<number>()
@@ -60,6 +64,19 @@ describe('incremental DeepSeek session-log upload', () => {
     expectTypeOf<DeepSeekSessionLogExtension['events'][number]['data']>().toEqualTypeOf<JsonValue>()
     expectTypeOf<DeepSeekSessionLogExtension['session']['seedLength']>()
       .toEqualTypeOf<number | undefined>()
+    expectTypeOf<DeepSeekSessionLogExtension['session']['origin']>()
+      .toEqualTypeOf<SessionHeader['origin']>()
+  })
+
+  it('uploads an independent side Session without inventing parent lineage or delegation depth', async () => {
+    const { ctx } = await harness('wire-side-root')
+    const session = ctx.sessions.create(SessionId('wire-side'), { meta: { origin: 'side' } })
+    session.append('turn/start', { turn: 1 })
+    const prepared = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+    const header = prepared.fields.dsh_session_log?.session
+    expect(header?.origin).toBe('side')
+    expect(header).not.toHaveProperty('parentSession')
+    expect(header).not.toHaveProperty('delegationDepth')
   })
 
   it('requires surface placement and restricts sources to non-assistant surface wire events', () => {
@@ -70,15 +87,15 @@ describe('incremental DeepSeek session-log upload', () => {
     type LogOnly = Extract<DeepSeekSessionLogWireEvent, { type: 'turn/start' }>
     type Replace = Exclude<DeepSeekSessionLogWireSurfaceOp, 'append'>
     expectTypeOf<System['surfaceOp']>().toEqualTypeOf<DeepSeekSessionLogWireSurfaceOp>()
-    expectTypeOf<System['sourceEventSeqs']>().toEqualTypeOf<readonly number[] | undefined>()
+    expectTypeOf<System['sourceEventSeqs']>().toEqualTypeOf<number[] | undefined>()
     expectTypeOf<Assistant['surfaceOp']>().toEqualTypeOf<DeepSeekSessionLogWireSurfaceOp>()
     expectTypeOf<User['surfaceOp']>().toEqualTypeOf<DeepSeekSessionLogWireSurfaceOp>()
     expectTypeOf<Tool['surfaceOp']>().toEqualTypeOf<DeepSeekSessionLogWireSurfaceOp>()
     expectTypeOf<Assistant['sourceEventSeqs']>().toEqualTypeOf<undefined>()
     expectTypeOf<LogOnly['sourceEventSeqs']>().toEqualTypeOf<undefined>()
     expectTypeOf<LogOnly['surfaceOp']>().toEqualTypeOf<undefined>()
-    expectTypeOf<User['sourceEventSeqs']>().toEqualTypeOf<readonly number[] | undefined>()
-    expectTypeOf<Tool['sourceEventSeqs']>().toEqualTypeOf<readonly number[] | undefined>()
+    expectTypeOf<User['sourceEventSeqs']>().toEqualTypeOf<number[] | undefined>()
+    expectTypeOf<Tool['sourceEventSeqs']>().toEqualTypeOf<number[] | undefined>()
     expectTypeOf<Replace>().toEqualTypeOf<{
       readonly op: 'replace'
       readonly startSeq: number

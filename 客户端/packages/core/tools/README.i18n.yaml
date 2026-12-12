@@ -17,6 +17,9 @@
 /deepseek-ai-dsh-tools/use-this-package:
   en: acb154753dd9775e
   zh: c44f0cf9d9073a55
+/deepseek-ai-dsh-tools/use-this-package/agent-and-step-tools:
+  en: 303889de560f1767
+  zh: 9a2d4e755d9c886c
 /deepseek-ai-dsh-tools/use-this-package/register-a-tool:
   en: 9d2e6caa39c53d62
   zh: 096a777f828c7565
@@ -27,8 +30,8 @@
   en: 3ce24dbc4ee389fa
   zh: fc341403cc148324
 /deepseek-ai-dsh-tools/use-this-package/restrict-tools-per-agent:
-  en: a8628d1ea7ca6aee
-  zh: 0955c063d6e93728
+  en: cc51d9d69d44a06a
+  zh: d99394d2ba36a7a4
 /deepseek-ai-dsh-tools/use-this-package/enforce-policy-on-calls:
   en: cbfe8317565ac62d
   zh: 1e71c66941e50881
@@ -90,8 +93,8 @@
   en: a8503137ad03720c
   zh: 611a2dadf7c0c706
 /deepseek-ai-dsh-tools/model-experience/tool-call-history-and-results/what-the-model-sees:
-  en: 7c568da5a45e99ab
-  zh: 7e78f04448fc5450
+  en: 44347a933d6076c6
+  zh: 9a83592233d454fb
 /deepseek-ai-dsh-tools/model-experience/tool-call-history-and-results/token-effect:
   en: 8fe3f024f364ed9f
   zh: 89c1d5d24c5f950b
@@ -99,8 +102,8 @@
   en: 2fbf2175168e8244
   zh: ad59a120b54a0996
 /deepseek-ai-dsh-tools/known-limitations-and-deferred-work:
-  en: 006399fbd08b9b59
-  zh: 3dbcaf2cd53373e6
+  en: 90af9b57243e3e9e
+  zh: 3b0f3ad6d1af84e6
 /deepseek-ai-dsh-tools/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

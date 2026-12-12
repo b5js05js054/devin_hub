@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "LiveShare",
+    "description": "Explicit Session sharing with separate read, conversation-write and fork grants. A separately deployed authenticated Relay is required; viewer tools remain denied."
+  }
+}

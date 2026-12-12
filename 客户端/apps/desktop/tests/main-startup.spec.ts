@@ -2,8 +2,9 @@ import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
-import { join } from 'node:path'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron'
 import { DESKTOP_IPC, type DesktopUpdateState } from '../src/ipc.ts'
@@ -57,6 +58,9 @@ const harness = await vi.hoisted(async () => {
   let embeddedPolicy: unknown
   let closeWindowsOnQuit = false
   let updateState: DesktopUpdateState = { phase: 'idle' }
+  let updateRevision = 0
+  let selectedChannel = 'stable'
+  let configurationFailure: 'startup' | 'cleanup' | undefined
   let platformDisposeDeferred: ReturnType<typeof deferred> | undefined
   // The native Platform view owns persistent browser storage; Desktop startup tests replace it so
   // each quit can control when that cleanup settles.
@@ -72,8 +76,8 @@ const harness = await vi.hoisted(async () => {
   })
   const loginShell = vi.fn((base: NodeJS.ProcessEnv, _config: unknown, _options: { signal?: AbortSignal }) => readLoginShell(base))
   const updateCheck = vi.fn(async (_manual?: boolean): Promise<DesktopUpdateState> => updateState)
-  const updateDownload = vi.fn(async (_version: string): Promise<DesktopUpdateState> => updateState)
-  const updateInstall = vi.fn(async (_version: string): Promise<DesktopUpdateState> => updateState)
+  const updateDownload = vi.fn(async (_version: string, _revision?: number): Promise<DesktopUpdateState> => updateState)
+  const updateInstall = vi.fn(async (_version: string, _revision?: number): Promise<DesktopUpdateState> => updateState)
   const popup = vi.fn<(options: { window: FakeWindow; x?: number; y?: number; callback?: () => void }) => void>()
   const menuBuilder = vi.fn<(template: MenuItemConstructorOptions[]) => { popup: typeof popup }>(() => ({ popup }))
   const menu = Object.assign(menuBuilder, { buildFromTemplate: menuBuilder, setApplicationMenu: vi.fn() })
@@ -122,6 +126,7 @@ const harness = await vi.hoisted(async () => {
     visible = true
     isVisible() { return this.visible }
     isFocused() { return true }
+    async loadFile(path: string) { await this.loadURL(pathToFileURL(resolve(path)).href) }
     async loadURL(url: string) {
       this.urls.push(url)
       this.webContents.mainFrame.url = url
@@ -143,7 +148,7 @@ const harness = await vi.hoisted(async () => {
     readonly updateTasks = vi.fn(async (_action: 'inspect' | 'lock' | 'unlock') => false)
     readonly inspectQuit = vi.fn(async () => ({ activeTasks: false, scheduledTasks: false }))
     url = 'http://127.0.0.1:3080/?token=test'
-    fetch = vi.fn(async () => Response.json({ hasApiKey: true, writable: true, localePreference: null }))
+    fetch = vi.fn(async () => Response.json({ relayReady: true, hasApiKey: true, writable: true, localePreference: null }))
     readonly ready = deferred()
     readonly exited = deferred()
     readonly stopping = deferred()
@@ -158,6 +163,8 @@ const harness = await vi.hoisted(async () => {
       readonly inspectPort?: number, readonly environment?: NodeJS.ProcessEnv, readonly onFailure?: (error: Error) => void,
       readonly primaryRuntime?: string,
       readonly packageManager?: { pnpm: string; nodeBin: string },
+      readonly onPlatformSession?: (session: unknown) => void,
+      readonly textures?: { frameReceiverPath?: string; channels?: readonly { attach(child: object, owner: object): (message: unknown) => boolean }[] },
     ) { hosts.push(this) }
   }
   const app = Object.assign(new EventEmitter(), {
@@ -222,6 +229,12 @@ const harness = await vi.hoisted(async () => {
     ipcOn: vi.fn<(channel: string, listener: (event: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => void) => void>(),
     get updateState() { return updateState },
     set updateState(value: DesktopUpdateState) { updateState = value },
+    get updateRevision() { return updateRevision },
+    set updateRevision(value: number) { updateRevision = value },
+    get selectedChannel() { return selectedChannel },
+    set selectedChannel(value: string) { selectedChannel = value },
+    get configurationFailure() { return configurationFailure },
+    set configurationFailure(value: 'startup' | 'cleanup' | undefined) { configurationFailure = value },
     get prepareUpdate() { return prepareUpdate! },
     set prepareUpdate(value: () => Promise<boolean>) { prepareUpdate = value },
     get publishUpdate() { return publishUpdate! },
@@ -263,6 +276,9 @@ const harness = await vi.hoisted(async () => {
       prepareUpdate = undefined
       publishUpdate = undefined
       updateState = { phase: 'idle' }
+      updateRevision = 0
+      selectedChannel = 'stable'
+      configurationFailure = undefined
       updateCheck.mockReset().mockImplementation(async () => updateState)
       loginShell.mockReset().mockImplementation(base => readLoginShell(base))
       updateDownload.mockReset().mockImplementation(async () => updateState)
@@ -355,11 +371,30 @@ vi.mock('../src/update-dialog.ts', () => ({ DesktopUpdateDialog: class {
   dispose() {}
 } }))
 vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class {
-  constructor(publish: (state: DesktopUpdateState) => DesktopUpdateState, beforeRestart: () => Promise<boolean>) {
+  constructor(
+    publish: (state: DesktopUpdateState) => DesktopUpdateState, beforeRestart: () => Promise<boolean>,
+    _updater?: unknown, _enabled?: unknown, _version?: unknown, _downloadResult?: unknown, channel = 'nightly',
+  ) {
     harness.prepareUpdate = beforeRestart
     harness.publishUpdate = publish
+    harness.selectedChannel = channel
   }
   get state() { return harness.updateState }
+  get revision() { return harness.updateRevision }
+  get selectedChannel() { return harness.selectedChannel }
+  get configurationFailure() { return harness.configurationFailure }
+  suspendConfiguration(detail: string, reason: 'startup' | 'cleanup' = 'startup') {
+    harness.configurationFailure = reason
+    harness.updateState = harness.publishUpdate({ phase: 'error', failedOperation: 'check', message: detail })
+  }
+  async switchChannel(channel: string, persist: () => Promise<void>) {
+    await persist()
+    if (channel !== harness.selectedChannel || harness.configurationFailure !== undefined) harness.updateRevision++
+    harness.selectedChannel = channel
+    harness.configurationFailure = undefined
+    harness.updateState = { phase: 'idle' }
+    return 'applied' as const
+  }
   // These cases exercise the updater-feed path; the backend-release path has its own flow spec.
   readonly hasFeed = true
   readonly check = harness.updateCheck
@@ -381,6 +416,16 @@ vi.mock('../src/platform-view.ts', async importOriginal => ({
 vi.mock('../src/welcome-backend.ts', () => ({
   connectDesktopWelcome: async () => ({
     checkUpdate: harness.relayLookup,
+    relay: {
+      state: async () => {
+        const state = await (await harness.hosts.at(-1)!.fetch()).json() as { relayReady?: boolean }
+        return { configured: true, signedIn: state.relayReady === true, licensed: false, signIn: { phase: 'idle' } }
+      },
+      start: async () => ({ ok: true }),
+      cancel: async () => {},
+      activate: async () => ({ ok: true }),
+      signOut: async () => ({ configured: true, signedIn: false, licensed: false, signIn: { phase: 'idle' } }),
+    },
     analyticsEnabled: async () => harness.analyticsEnabled,
     report: harness.analytics,
     readLocalePreference: async () => null,
@@ -462,6 +507,177 @@ afterEach(async () => {
 })
 
 describe('desktop main startup', () => {
+  it('attaches an absolute receiver path and a fail-closed texture channel without enabling Office plugins', async () => {
+    await readyForUpdate()
+    const host = harness.hosts[0]!
+    expect(host.textures).toHaveProperty('frameReceiverPath', join(resolve('desktop-test-app'), 'lib', 'native', 'frame_receiver.node'))
+    expect(host.textures?.channels).toHaveLength(1)
+    const replies: object[] = []
+    const child = { pid: 123, connected: true, send(reply: object, done: (error: Error | null) => void) { replies.push(reply); done(null) }, kill: vi.fn() }
+    const receive = host.textures!.channels![0]!.attach(child, { stopping: () => false, fail: vi.fn() })
+    receive({ type: 'shared-texture', requestId: 1, request: { op: 'capabilities' } })
+    await vi.waitFor(() => { expect(replies).toHaveLength(1) })
+    expect(replies[0]).toEqual({ type: 'shared-texture', requestId: 1,
+      value: { supported: false, reason: 'native-payload-unavailable', pid: process.pid } })
+    expect(harness.pluginsEnabled).toBe(false)
+  })
+
+  it('initializes channel settings before ordinary update checks without moving Host-owned settings', async () => {
+    await readyForUpdate()
+    await vi.waitFor(() => { expect(harness.updateCheck).toHaveBeenCalled() })
+    const path = join(harness.app.getPath('userData'), 'desktop', 'settings.json')
+    expect(existsSync(path)).toBe(true)
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: '1', updates: { allowTestAuthPopupWindow: false } })
+    expect(harness.selectedChannel).toBe('stable')
+  })
+
+  it('uses a saved public channel before the first ordinary check and preserves unrelated preferences', async () => {
+    const directory = join(harness.app.getPath('userData'), 'desktop')
+    mkdirSync(directory, { recursive: true })
+    const raw = JSON.stringify({ version: '1', retained: 'keep', updates: { channel: 'develop', allowTestAuthPopupWindow: false } })
+    writeFileSync(join(directory, 'settings.json'), raw)
+    await readyForUpdate()
+    await vi.waitFor(() => { expect(harness.updateCheck).toHaveBeenCalled() })
+    expect(harness.selectedChannel).toBe('develop')
+    expect(readFileSync(join(directory, 'settings.json'), 'utf8')).toBe(raw)
+  })
+
+  it('suspends invalid channel settings without changing their bytes or stopping the relay and Host', async () => {
+    const directory = join(harness.app.getPath('userData'), 'desktop')
+    mkdirSync(directory, { recursive: true })
+    const raw = '{"version":"1","updates":{"channel":"private-secret"}}'
+    writeFileSync(join(directory, 'settings.json'), raw)
+    await readyForUpdate()
+    const status = harness.handlers.get('dsh-desktop:updates-channel-status')
+    expect(status).toBeTypeOf('function')
+    const sender = harness.windows[0]!.webContents
+    expect(await status!({ sender, senderFrame: sender.mainFrame })).toEqual({ kind: 'error', reason: 'settings', revision: 0 })
+    expect(harness.configurationFailure).toBe('startup')
+    expect(readFileSync(join(directory, 'settings.json'), 'utf8')).toBe(raw)
+    expect(harness.hosts).toHaveLength(1)
+    expect(harness.hosts[0]!.stop).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(harness.relayLookup).toHaveBeenCalled()
+  })
+
+  it('guards channel status and selection with the current product main frame before reading or writing settings', async () => {
+    await readyForUpdate()
+    const sender = harness.windows[0]!.webContents
+    const path = join(harness.app.getPath('userData'), 'desktop', 'settings.json')
+    for (const channel of ['dsh-desktop:updates-channel-status', 'dsh-desktop:updates-channel-select']) {
+      const handler = harness.handlers.get(channel)
+      expect(handler).toBeTypeOf('function')
+      const before = readFileSync(path, 'utf8')
+      for (const event of [
+        { sender: {}, senderFrame: sender.mainFrame },
+        { sender, senderFrame: { url: sender.mainFrame.url } },
+        { sender, senderFrame: { url: 'dsh-app://shell/index.html' } },
+      ]) expect(() => handler!(event, 'develop')).toThrow('unowned renderer')
+      expect(readFileSync(path, 'utf8')).toBe(before)
+    }
+    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it('requires a native nightly decision rather than a renderer unlock flag and persists only approval', async () => {
+    await readyForUpdate()
+    const select = harness.handlers.get('dsh-desktop:updates-channel-select')
+    expect(select).toBeTypeOf('function')
+    const window = harness.windows[0]!
+    const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
+    const path = join(harness.app.getPath('userData'), 'desktop', 'settings.json')
+    const before = readFileSync(path, 'utf8')
+    await expect(select!(event, { channel: 'nightly', unlocked: true })).rejects.toThrow('invalid channel')
+    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 })
+    await expect(select!(event, 'nightly', true)).resolves.toBe('cancelled')
+    expect(readFileSync(path, 'utf8')).toBe(before)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(window, expect.objectContaining({
+      type: 'warning', title: 'Enable Nightly updates?', defaultId: 1, cancelId: 1,
+    }))
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
+    await expect(select!(event, 'nightly')).resolves.toBe('applied')
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ version: '1', updates: { channel: 'nightly', channelUnlocked: true } })
+    const status = harness.handlers.get('dsh-desktop:updates-channel-status')!
+    expect(await status(event)).toEqual({ kind: 'ready', channel: 'nightly', unlocked: true, configVersion: '1', revision: 1 })
+  })
+
+  it('discards nightly approval after a same-URL product document replacement', async () => {
+    await readyForUpdate()
+    const select = harness.handlers.get('dsh-desktop:updates-channel-select')
+    expect(select).toBeTypeOf('function')
+    const window = harness.windows[0]!
+    const path = join(harness.app.getPath('userData'), 'desktop', 'settings.json')
+    const before = readFileSync(path, 'utf8')
+    const decision = Promise.withResolvers<{ response: number }>()
+    harness.dialog.showMessageBox.mockReturnValueOnce(decision.promise)
+    const operation = Promise.resolve(select!({ sender: window.webContents, senderFrame: window.webContents.mainFrame }, 'nightly'))
+    try {
+      await vi.waitFor(() => { expect(harness.dialog.showMessageBox).toHaveBeenCalled() })
+      window.webContents.emit('did-navigate', {}, 'dsh-app://app/')
+      decision.resolve({ response: 0 })
+      await expect(operation).resolves.toBe('cancelled')
+      expect(readFileSync(path, 'utf8')).toBe(before)
+    } finally { decision.resolve({ response: 1 }); await operation }
+  })
+
+  it('discards a queued public channel selection after its settings read loses the product document', async () => {
+    await readyForUpdate()
+    const { DesktopUpdateSettings } = await import('../src/update-settings.ts')
+    const load = DesktopUpdateSettings.prototype.load
+    const read = Promise.withResolvers<undefined>()
+    const entered = Promise.withResolvers<undefined>()
+    vi.spyOn(DesktopUpdateSettings.prototype, 'load').mockImplementationOnce(async function (this: InstanceType<typeof DesktopUpdateSettings>) {
+      const result = await load.call(this)
+      entered.resolve(undefined)
+      await read.promise
+      return result
+    })
+    const select = harness.handlers.get('dsh-desktop:updates-channel-select')!
+    const window = harness.windows[0]!
+    const path = join(harness.app.getPath('userData'), 'desktop', 'settings.json')
+    const before = readFileSync(path, 'utf8')
+    const operation = Promise.resolve(select({ sender: window.webContents, senderFrame: window.webContents.mainFrame }, 'develop'))
+    try {
+      await entered.promise
+      window.webContents.emit('did-navigate', {}, 'dsh-app://app/')
+      read.resolve(undefined)
+      await expect(operation).resolves.toBe('cancelled')
+      expect(readFileSync(path, 'utf8')).toBe(before)
+    } finally { read.resolve(undefined); await operation }
+  })
+
+  it('carries the exact channel revision from download through delayed installation', async () => {
+    await readyForUpdate()
+    harness.updateState = { phase: 'available', version: '1.0.1' }
+    const downloading = Promise.withResolvers<DesktopUpdateState>()
+    harness.updateDownload.mockReturnValueOnce(downloading.promise)
+    const action = Promise.resolve(invoke(DESKTOP_IPC.updatesOpen, 'app'))
+    try {
+      await vi.waitFor(() => { expect(harness.updateDownload).toHaveBeenCalledWith('1.0.1', 0) })
+      harness.updateRevision = 1
+      harness.selectedChannel = 'develop'
+      downloading.resolve({ phase: 'ready', version: '1.0.1' })
+      await action
+      expect(harness.updateInstall.mock.calls.every(([, revision]) => revision === 0)).toBe(true)
+    } finally { downloading.resolve({ phase: 'idle' }); await action }
+  })
+
+  it('ignores a check result after a same-version channel replacement instead of offering its download', async () => {
+    await readyForUpdate()
+    const checked = Promise.withResolvers<DesktopUpdateState>()
+    harness.updateCheck.mockReturnValueOnce(checked.promise)
+    harness.updateCheck.mockClear()
+    const action = Promise.resolve(invoke(DESKTOP_IPC.updatesOpen, 'app'))
+    try {
+      await vi.waitFor(() => { expect(harness.updateCheck).toHaveBeenCalled() })
+      harness.updateRevision = 1
+      harness.selectedChannel = 'develop'
+      checked.resolve({ phase: 'available', version: '1.0.1' })
+      await action
+      expect(harness.updateDownload).not.toHaveBeenCalled()
+    } finally { checked.resolve({ phase: 'idle' }); await action }
+  })
+
   it.each([true, false])('selects the package manager before Host startup (packaged=%s)', async (packaged) => {
     harness.app.isPackaged = packaged
     await readyForUpdate()
@@ -797,7 +1013,7 @@ describe('desktop main startup', () => {
     await vi.advanceTimersByTimeAsync(0)
     harness.updateState = { phase: 'available', version: '1.0.1-nightly.1' }
     await invoke(DESKTOP_IPC.updatesOpen, 'app')
-    expect(harness.updateDownload).toHaveBeenCalledWith('1.0.1-nightly.1')
+    expect(harness.updateDownload).toHaveBeenCalledWith('1.0.1-nightly.1', 0)
     expect(testAuth.login).not.toHaveBeenCalled()
   })
 
@@ -1229,6 +1445,20 @@ describe('desktop main startup', () => {
     expect(harness.dialog.showOpenDialog).toHaveBeenCalledExactlyOnceWith(window, { properties: ['openDirectory', 'createDirectory'] })
     window.webContents.mainFrame.url = 'https://other.example/'
     await expect(handler(event)).rejects.toThrow('unowned renderer')
+  })
+
+  it('mounts file export handlers and rejects foreign product frames before reading bytes', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const window = harness.windows[0]!
+    const sender = window.webContents
+    const foreign = { sender, senderFrame: { url: sender.mainFrame.url } }
+    for (const channel of [DESKTOP_IPC.fileSave, DESKTOP_IPC.fileReveal, DESKTOP_IPC.fileDragPrepare,
+      DESKTOP_IPC.fileDragCancel, DESKTOP_IPC.fileDragStart, DESKTOP_IPC.fileDragRelease]) {
+      const handler = harness.handlers.get(channel)
+      expect(handler, channel).toBeTypeOf('function')
+      await expect(Promise.resolve().then(() => handler!(foreign))).rejects.toThrow('unowned renderer')
+    }
   })
 
   it('opens the native prompt file picker only for the owned product main frame', async () => {
@@ -1673,12 +1903,12 @@ describe('desktop main startup', () => {
     window.visible = false
     const opened = invoke(DESKTOP_IPC.updatesOpen, 'app') as Promise<void>
     await vi.advanceTimersByTimeAsync(0)
-    expect(harness.updateDownload).toHaveBeenCalledWith('1.0.1')
+    expect(harness.updateDownload).toHaveBeenCalledWith('1.0.1', 0)
     expect(harness.updateInstall).not.toHaveBeenCalled()
     window.visible = true
     window.emit('show')
     await opened
-    expect(harness.updateInstall).toHaveBeenCalledWith('1.0.1')
+    expect(harness.updateInstall).toHaveBeenCalledWith('1.0.1', 0)
   })
 
   it('waits for Platform view storage cleanup before an ordinary quit completes', async () => {
@@ -1866,7 +2096,7 @@ describe('desktop main startup', () => {
     await invoke(DESKTOP_IPC.updatesOpen, 'app')
     const messages = harness.dialog.showMessageBox.mock.calls.map(call => (call.at(-1) as { message: string }).message)
     expect(messages).not.toContain(en.mandatoryUnavailable)
-    expect(harness.updateDownload).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1')
+    expect(harness.updateDownload).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1', 0)
   })
 
   it('does not wait for a pending policy request before proceeding with an ordinary update', async () => {
@@ -1880,7 +2110,7 @@ describe('desktop main startup', () => {
       await invoke(DESKTOP_IPC.updatesOpen, 'app')
     })
     try {
-      await vi.waitFor(() => { expect(harness.updateDownload).toHaveBeenCalledWith('1.0.1-nightly.1') })
+      await vi.waitFor(() => { expect(harness.updateDownload).toHaveBeenCalledWith('1.0.1-nightly.1', 0) })
     } finally {
       policy.resolve(Response.json({ code: 500 }, { status: 503 }))
       await operation
@@ -1967,11 +2197,11 @@ describe('desktop main startup', () => {
     await started.promise
     const repeated = invoke(DESKTOP_IPC.updatesOpen, 'app')
     expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
-    expect(harness.updateDownload).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1')
+    expect(harness.updateDownload).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1', 0)
     expect(harness.updateInstall).not.toHaveBeenCalled()
     downloading.resolve({ phase: 'ready', version: '1.0.1-nightly.1' })
     await Promise.all([action, repeated])
-    expect(harness.updateInstall).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1')
+    expect(harness.updateInstall).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1', 0)
     await harness.updateCheck()
     expect(harness.updateInstall).toHaveBeenCalledOnce()
   })

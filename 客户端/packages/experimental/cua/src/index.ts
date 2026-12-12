@@ -36,6 +36,8 @@ export interface CuaConfig {
   }>>
   /** Absolute native helper override; omission prepares the package-owned executable. */
   helperPath?: string
+  /** Explicit screenshot limits for a host without a model route; omission requires an image-capable model. */
+  screenshotTarget?: { width: number; height: number; maxImageBytes: number }
   /** Maximum time in milliseconds for native component preparation. */
   buildTimeoutMs: number
   /** Deadline for one native operation, including capture and AX traversal. */
@@ -77,6 +79,11 @@ export const CuaConfig = Schema.object({
     name: Schema.string().required(), executablePath: Schema.string().min(1).required(),
   })).default([]).volatile(),
   helperPath: Schema.string(),
+  screenshotTarget: Schema.object({
+    width: Schema.number().step(1).min(1).required(),
+    height: Schema.number().step(1).min(1).required(),
+    maxImageBytes: Schema.number().step(1).min(1).required(),
+  }),
   buildTimeoutMs: Schema.number().step(1).min(1).max(2 ** 31 - 1).default(300_000),
   timeoutMs: Schema.number().step(1).min(1).max(2 ** 31 - 1).default(30_000),
   connectTimeoutMs: Schema.number().step(1).min(1).max(2 ** 31 - 1).default(5000),
@@ -117,10 +124,12 @@ function renderResult(args: unknown, value: JsonValue): ContentBlock[] {
   return [{ type: 'text', text: JSON.stringify(metadata) }, { type: 'image', attachment }]
 }
 
-/** Resolve the exact calling model and attachment store before requesting a screenshot. */
-async function screenshotStore(ctx: Context, execution: Readonly<CuaExecution>) {
+/** Resolve an explicit image target or the calling model before requesting a screenshot. */
+async function screenshotStore(ctx: Context, config: CuaConfig, execution: Readonly<CuaExecution>) {
   const attachments = ctx.get('attachments')
   if (!attachments) throw new Error('CUA screenshots require an attachment store')
+  const explicit = config.screenshotTarget
+  if (explicit !== undefined) return { attachments, target: (_image: ImageAttachmentRef) => explicit }
   const agent = execution.agent
   const routed = agent.session.requestHeader()?.config
   const provider = routed?.provider ?? agent.options.provider
@@ -235,7 +244,7 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
               : params
       const requestNative = () => client.request(method, nativeParams, signal, execution.callId)
       if (method === 'screenshot') {
-        const { attachments, target } = await screenshotStore(ctx, execution)
+        const { attachments, target } = await screenshotStore(ctx, config, execution)
         const screenshot = NativeScreenshotResult.parse(await requestNative())
         signal.throwIfAborted()
         const refs = await admitEncodedImages(attachments, [{ data: screenshot.data, mediaType: screenshot.mimeType }])
@@ -322,7 +331,7 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
     })
     yield ctx.systemPrompt.section({
       name: 'computer-use:dsh-cua', order: ctx.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE'),
-      text: () => ctx.get('ptcRuntime')?.programFormat !== 'repl' ? backend.guidance : `${backend.guidance}
+      text: () => ctx.get('ptcRuntime')?.retainsState !== true ? backend.guidance : `${backend.guidance}
 
 Persistent PTC initialization:
 var { connectCua } = await import(${JSON.stringify(new URL('../lib/bridge.js', import.meta.url).href)});

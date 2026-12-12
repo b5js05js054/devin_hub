@@ -41,8 +41,8 @@ export interface PatchableStream {
  * a sink as each item lands (the real sink streams text over the port eagerly,
  * so captured output survives a mid-run termination). It includes the log
  * array syntax and string escaping in its accounting. Once exhausted it emits
- * the fitting prefix and reports the limit once; the host turns that condition
- * into an explicit `output-limit` run failure.
+ * the fitting prefix and reports truncation once; execution continues while the
+ * host retains the bounded prefix and the real terminal outcome.
  */
 export class LogBuffer {
   private bytes = 2 // JSON serialization of the empty logs array: []
@@ -192,15 +192,16 @@ function outputLimit(maxOutputBytes: number): Omit<DoneMessage, 'type'> {
   return { error: { kind: 'output-limit', message: `outer output exceeded ${maxOutputBytes} bytes` } }
 }
 
-/** Admit one bounded failure message or replace it with the fixed overflow diagnostic. */
+/** Bound a diagnostic for transport without replacing the actual failure kind; the host budgets logs and text together. */
 function prepareFailure(
   kind: 'exception' | 'invalid-output',
   message: string,
   remainingOutputBytes: number,
   maxOutputBytes: number,
 ): Omit<DoneMessage, 'type'> {
-  if (jsonStringBytesUpTo(message, remainingOutputBytes) === undefined) return outputLimit(maxOutputBytes)
-  return { error: { kind, message } }
+  if (jsonStringBytesUpTo(message, remainingOutputBytes) !== undefined) return { error: { kind, message } }
+  const bounded = truncateJsonStringBytes(message, maxOutputBytes - 2)
+  return { error: { kind, message: bounded }, ...bounded === message ? {} : { outputTruncated: true } }
 }
 
 /**
@@ -209,7 +210,7 @@ function prepareFailure(
  * @param error - the value thrown by the program.
  * @param remainingOutputBytes - exact bytes left after captured logs.
  * @param maxOutputBytes - the configured cap named in an overflow diagnostic.
- * @returns a bounded exception or fixed output-limit fragment.
+ * @returns A bounded exception preserving its kind and any diagnostic truncation flag.
  */
 export function prepareException(
   error: unknown,
@@ -411,7 +412,7 @@ export async function runProgram(
     const value = await fn(...namespaces, ...errorClassValues, consoleShim)
     done = {
       type: 'done',
-      ...prepareCompletion(value, logs.remainingOutputBytes(), data.maxOutputBytes),
+      ...prepareCompletion(data.discardCompletion ? undefined : value, logs.remainingOutputBytes(), data.maxOutputBytes),
     }
   } catch (error: unknown) {
     done = {

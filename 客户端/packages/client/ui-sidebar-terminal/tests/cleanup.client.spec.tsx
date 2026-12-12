@@ -16,6 +16,9 @@ const standard: Omit<CleanupProps, 'useCloseFailures' | 'retryClose' | 't'> = {
   useSessions: unusedHook, useSessionStatus: unusedHook, useSessionRetainInfo: unusedHook, usePanelInfo: unusedHook,
   useWorkspaces: unusedHook, useResource: unusedHook,
   ...allowAllAccess,
+  useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+  useMediaQuery: () => false,
+  useMobile: () => false,
 }
 
 it('stays absent for ordinary closes and offers a retry only after cleanup fails', () => {

@@ -1552,6 +1552,35 @@ describe('PythonPtcRuntime — programs and bindings', () => {
     expect(called).toBe(false)
   })
 
+  it.each([
+    { discardCompletion: true, expression: '{1, 2, 3}', error: undefined },
+    { discardCompletion: false, expression: '{1, 2, 3}', error: 'invalid-output' },
+    { discardCompletion: undefined, expression: '{1, 2, 3}', error: 'invalid-output' },
+    { discardCompletion: true, expression: '"x" * 128', error: undefined },
+    { discardCompletion: false, expression: '"x" * 128', error: 'output-limit' },
+    { discardCompletion: undefined, expression: '"x" * 128', error: 'output-limit' },
+  ] as const)('selects completion validation for discard=$discardCompletion and $expression', async ({ discardCompletion, expression, error }) => {
+    const { runtime } = await setup({ maxValueBytes: 64 })
+    const result = await runtime.run(runtime.resolve({
+      program: `print("visible")\nreturn ${expression}`, bindings: [],
+      ...discardCompletion === undefined ? {} : { discardCompletion },
+    }))
+    expect(result.logs).toEqual(['visible'])
+    expect(result.value).toBeUndefined()
+    expect(result.error?.kind).toBe(error)
+  })
+
+  it('preserves program failures when completion discard is selected', async () => {
+    const { runtime } = await setup()
+    const result = await runtime.run(runtime.resolve({
+      program: 'print("visible")\nraise RuntimeError("completion still failed")', bindings: [], discardCompletion: true,
+    }))
+    expect(result.logs).toEqual(['visible'])
+    expect(result.value).toBeUndefined()
+    expect(result.error?.kind).toBe('exception')
+    expect(result.error?.message).toContain('completion still failed')
+  })
+
   it('fails a non-JSON completion value as invalid-output (no repr substitution)', async () => {
     // A set is not lossless JSON. The old draft substituted repr(); the seam
     // now requires refusing the run instead.

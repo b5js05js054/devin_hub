@@ -9,9 +9,10 @@ import z from '@deepseek-ai/schemastery'
 import type { WorkspaceFileScope, WorkspaceFileStat } from '@deepseek-ai/dsh-api-workspace-files'
 import type {} from '@deepseek-ai/dsh-fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { OfficeKitError } from '@deepseek-ai/dsh-office-kit'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { OfficeToPdfError } from './errors.ts'
-import { OfficeToPdfGeneration, type OfficeSourceKey } from './identity.ts'
+import { OfficeToPdfGeneration, OfficeToPdfKey, type OfficeSourceKey } from './identity.ts'
 import type { OfficeExtension, OfficeToPdfRequest, OfficeToPdfResult, OfficeToPdfPriority, RenderedDocumentBytes } from './types.ts'
 import { readPdf } from './output.ts'
 import { ConversionQueue } from './queue.ts'
@@ -100,8 +101,12 @@ interface Slot {
 /** A provider lifetime owns all converters, queued calls, and temporary files. */
 export class OfficeToPdf extends TypertRemoteService {
   static Config = Config
-  /** Changes whenever engine, font, or conversion configuration is replaced. */
-  readonly generation: OfficeToPdfGeneration = OfficeToPdfGeneration(randomUUID())
+  /** Shared provider generation when mounted; otherwise this adapter's standalone converter generation. */
+  get generation(): OfficeToPdfGeneration {
+    const shared = this.ctx.get('officeKit')
+    return shared === undefined ? this.localGeneration : OfficeToPdfGeneration(shared.generation)
+  }
+  private readonly localGeneration = OfficeToPdfGeneration(randomUUID())
   private readonly remoteLifetime = new AbortController()
   private readonly remoteRequests = new Set<Promise<RenderedDocumentBytes>>()
   private readonly slots: Slot[] = []
@@ -123,7 +128,7 @@ export class OfficeToPdf extends TypertRemoteService {
       ...(fontDirectories === undefined ? {} : { fontDirectories }),
       ...(fontFallbacks === undefined ? {} : { fontFallbacks }),
     }
-    this.queue = new ConversionQueue(config, this.generation, (bytes, extension, signal) => this.convertBytes(bytes, extension, signal))
+    this.queue = new ConversionQueue(config, this.localGeneration, (bytes, extension, signal) => this.convertBytes(bytes, extension, signal))
     ctx.effect(() => async () => {
       this.remoteLifetime.abort()
       await this.queue.dispose()
@@ -138,14 +143,24 @@ export class OfficeToPdf extends TypertRemoteService {
   }
 
   /**
-   * Convert Office bytes without modifying the source or writing Session events.
+   * Convert Office bytes without modifying the source or writing Session events. A mounted Office kit owns the queue,
+   * cache, engine settings, and limits; otherwise the existing standalone converter is used.
    * @param request - authorized metadata and deferred bounded source read.
    * @param signal - caller cancellation; provider disposal also stops active work.
    * @returns caller-owned PDF bytes after conversion and scratch cleanup settle; canceled readers reject independently.
    * @throws {OfficeToPdfError} Invalid input, unusable output, or engine failure; cancellation rejects with its reason.
    */
-  convert(request: OfficeToPdfRequest, signal?: AbortSignal): Promise<OfficeToPdfResult> {
-    return this.queue.read(request, signal)
+  async convert(request: OfficeToPdfRequest, signal?: AbortSignal): Promise<OfficeToPdfResult> {
+    const shared = this.ctx.get('officeKit')
+    if (shared === undefined) return this.queue.read(request, signal)
+    const upstream = signal === undefined ? this.remoteLifetime.signal : AbortSignal.any([signal, this.remoteLifetime.signal])
+    try {
+      const result = await shared.convert(request, upstream)
+      return { ...result, cacheKey: OfficeToPdfKey(result.cacheKey), generation: OfficeToPdfGeneration(result.generation) }
+    } catch (cause) {
+      if (!(cause instanceof OfficeKitError)) throw cause
+      throw new OfficeToPdfError(cause.code === 'invalid-request' ? 'failed' : cause.code, cause.message, { cause })
+    }
   }
 
   /**

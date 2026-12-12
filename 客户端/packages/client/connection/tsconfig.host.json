@@ -48,6 +48,12 @@
     },
     {
       "path": "../../util/brand"
+    },
+    {
+      "path": "../../host/authentication"
+    },
+    {
+      "path": "../../host/authentication-token"
     }
   ]
 }

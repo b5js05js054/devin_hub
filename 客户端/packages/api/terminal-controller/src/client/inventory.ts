@@ -1,5 +1,6 @@
 /** Session-owned terminal discovery shared across view occurrences. */
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { WebTerminalId, WebTerminalInfo } from '../types.ts'
 
 type Inventory = ReadonlyMap<WebTerminalId, WebTerminalInfo>
@@ -12,11 +13,21 @@ type LoadState = { readonly kind: 'unloaded' | 'ready' | 'disposed' }
   | { readonly kind: 'failed'; readonly error: Error }
   | Loading
 
+/** A complete Session roster, or its last confirmed metadata while observation is unavailable. */
+export interface TerminalRosterState {
+  readonly phase: 'pending' | 'live' | 'disconnected' | 'failed'
+  readonly items: readonly WebTerminalInfo[]
+  readonly error?: string
+}
+
 /** One Session's cached list, retained failures and in-flight mutation reconciliation. */
 export class TerminalInventory {
   private state: LoadState = { kind: 'unloaded' }
   private items = new Map<WebTerminalId, WebTerminalInfo>()
   private readonly pending = new Set<Promise<Inventory>>()
+  private readonly snapshot = createSnapshotStore<TerminalRosterState>({ phase: 'pending', items: [] })
+  /** Roster observations project this inventory; they never own a second metadata collection. */
+  readonly roster: ObservableSnapshot<TerminalRosterState> = this.snapshot
 
   /** @param load - fetch the Session's retained Host terminals. */
   constructor(private readonly load: () => Promise<RemoteResult<WebTerminalInfo[]>>) {}
@@ -52,6 +63,7 @@ export class TerminalInventory {
       }
       this.items = items
       this.state = { kind: 'ready' }
+      this.publish()
       return items
     } catch (error) {
       if (this.state !== request) return this.read()
@@ -69,6 +81,7 @@ export class TerminalInventory {
     if (this.state.kind === 'disposed') return
     this.items.set(info.id, info)
     if (this.state.kind === 'loading') this.state.updates.set(info.id, info)
+    this.publish()
   }
 
   /**
@@ -79,6 +92,32 @@ export class TerminalInventory {
     if (this.state.kind === 'disposed') return
     this.items.delete(id)
     if (this.state.kind === 'loading') this.state.updates.set(id, undefined)
+    this.publish()
+  }
+
+  /**
+   * Commit a complete Host roster, superseding older list responses.
+   * @param items - retained metadata from the current stream generation.
+   */
+  commit(items: readonly WebTerminalInfo[]): void {
+    if (this.state.kind === 'disposed') return
+    this.items = new Map(items.map(info => [info.id, info]))
+    this.state = { kind: 'ready' }
+    this.snapshot.set({ phase: 'live', items: [...this.items.values()] })
+  }
+
+  /**
+   * Preserve confirmed metadata while the roster starts, reconnects or fails.
+   * @param phase - observation availability; only a complete roster establishes live state.
+   * @param error - diagnostic message for a failed observation, absent otherwise.
+   */
+  observation(phase: Exclude<TerminalRosterState['phase'], 'live'>, error?: string): void {
+    if (this.state.kind === 'disposed') return
+    this.snapshot.set({ phase, items: this.snapshot.getSnapshot().items, ...error === undefined ? {} : { error } })
+  }
+
+  private publish(): void {
+    this.snapshot.set({ ...this.snapshot.getSnapshot(), items: [...this.items.values()] })
   }
 
   /**

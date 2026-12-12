@@ -26,6 +26,16 @@ export interface SubagentModelSelectionPreference {
    * @returns a detached snapshot of the enabled state and exact allowed routes.
    */
   current(): SubagentModelSelectionSettings
+  /**
+   * Read routes allowed for the next delegation; omitted implementations use their stored preference.
+   * @returns current allowed routes, or undefined while live selection is disabled.
+   */
+  allowedRoutes?(): AllowedModelRoute[] | undefined
+  /**
+   * Read the default route for the next delegation.
+   * @returns the current default, or undefined to inherit the compatible parent route.
+   */
+  defaultRoute?(): AllowedModelRoute | undefined
 }
 
 declare module '@deepseek-ai/cordis' {

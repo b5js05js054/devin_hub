@@ -738,6 +738,20 @@ describe('headless runner', () => {
     await test.ctx.fiber.dispose()
   })
 
+  it('resumes an independent side Session without treating it as a delegated child', async () => {
+    const test = await bench({
+      afterPrompt(session, message) { appendTurn(session, 1, message, 'side resumed', true) },
+    }, {
+      sessionId: 'session-side',
+      observe: () => Promise.resolve({
+        header: { cwd: process.cwd(), origin: 'side' }, events: [], [Symbol.dispose]() {},
+      }),
+    })
+    test.ctx.sessions.create(brandString<SessionId>('session-side'), { meta: { cwd: process.cwd(), origin: 'side' } })
+    try { expect(await test.run()).toMatchObject({ code: 0, out: 'side resumed\n', err: '' }) }
+    finally { await test.ctx.fiber.dispose() }
+  })
+
   it('rejects a persisted Session recorded in another working directory', async () => {
     const test = await bench({ afterPrompt: () => {} }, {
       sessionId: 'session-exact',

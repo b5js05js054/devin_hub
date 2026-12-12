@@ -1,0 +1,83 @@
+.trigger {
+  min-inline-size: 0;
+  max-inline-size: 160px;
+}
+
+.triggerLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dialog {
+  inline-size: min(480px, calc(100vw - 48px));
+  max-inline-size: 100%;
+}
+
+.body {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.body p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.hosts {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  min-inline-size: 0;
+  max-block-size: min(32dvh, 240px);
+  overflow-y: auto;
+  border: 0;
+  box-shadow: var(--dsw-elevation-panel);
+}
+
+.host {
+  justify-content: flex-start;
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.host[aria-pressed="true"] {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.input {
+  min-inline-size: 0;
+  inline-size: 100%;
+  box-sizing: border-box;
+}
+
+.error {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-block-start: 4px;
+}
+
+@media (max-width: 480px) {
+  .trigger { max-inline-size: 112px; }
+  .actions { justify-content: flex-start; }
+  .actions button { flex: 1 1 auto; }
+}

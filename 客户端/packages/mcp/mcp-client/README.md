@@ -34,7 +34,7 @@ The operator entry (`@deepseek-ai/dsh-mcp-client/connections`) serves one user-s
 
 ### Minimal configuration
 
-Add one entry per server. The bridge registers each server tool with `deferLoading: true`. By default the model receives all visible schemas. When the `tools` plugin enables `discovery: true`, each Agent can search `tool_discovery`, activate matching names and revoke them. A new server registration requires fresh activation.
+Add one entry per server. Set `toolLoading: on-demand` for a per-server `mcp__<server>__load_tools` tool: it accepts raw names and loads only for the exact calling Agent. The original scope allow/deny masks and execution guards still apply; loading never promotes a tool into an unrestricted Agent-owned registration. Unloading the server withdraws its loader and loaded tools. Explicit `eager` publishes all permitted tools. Omitting `toolLoading` preserves existing `deferLoading`/`tool_discovery` behavior for deployed configurations.
 
 ```yaml
 - id: mcp-github

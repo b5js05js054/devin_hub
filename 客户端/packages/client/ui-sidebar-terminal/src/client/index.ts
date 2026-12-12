@@ -14,6 +14,7 @@ import { PluginArtworkTerminal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { TerminalGuide, type TerminalGuideInjected } from './TerminalGuide.tsx'
 import { LazyEmbeddedTerminal, LazyTerminalBody } from './LazyTerminalBody.tsx'
 import { TerminalTitle } from './TerminalTitle.tsx'
+import { AgentTerminalOpener, type AgentTerminalOpenerInjected } from './AgentTerminalOpener.tsx'
 // import { TerminalRecovery, type TerminalRecoveryInjected } from './TerminalRecovery.tsx'
 // import { TerminalCleanup, type TerminalCleanupInjected } from './TerminalCleanup.tsx'
 import type { EmbeddedTerminalInjected, TerminalBodyInjected, TerminalInjected } from './face.ts'
@@ -43,6 +44,23 @@ export function apply(ctx: Context): void {
   const terminalId = (sessionId: SessionId, key: string): WebTerminalId | undefined => {
     const params = target(sessionId, key)
     return params !== undefined && 'terminalId' in params ? params.terminalId : undefined
+  }
+  const bindTabs = (sessionId: SessionId): void => {
+    for (const tab of ctx.sidebarRight.tabsIn(sessionId)) {
+      if (tab.kind !== 'terminal') continue
+      const id = terminalId(sessionId, tab.id)
+      if (id !== undefined) ctx.webTerminals.bind(sessionId, tab.contentId, id)
+    }
+  }
+  const reconcile = (sessionId: SessionId): void => {
+    const state = ctx.webTerminals.roster(sessionId).state.getSnapshot()
+    if (state.phase !== 'live') return
+    bindTabs(sessionId)
+    for (const info of state.items) {
+      if (info.origin !== 'agent' || ctx.webTerminals.isRepresented(sessionId, info.id)) continue
+      ctx.sidebarRight.openTabIn(sessionId, 'terminal', { params: { terminalId: info.id } })
+      bindTabs(sessionId)
+    }
   }
   const view = (sessionId: SessionId, key: string) => {
     const params = target(sessionId, key)
@@ -89,10 +107,12 @@ export function apply(ctx: Context): void {
   const embeddedId = (key: string): string => `embedded:${key}`
   const embeddedContent = (sessionId: SessionId, key: string): string => `embedded:${sessionId}:${key}`
   const retainEmbedded = (): void => {
-    const tabs = [...held].flatMap(([sessionId, keys]) => [...keys].map(([key, contentId]) => ({ sessionId, tabId: embeddedId(key), contentId })))
+    const tabs = [...held].flatMap(([sessionId, keys]) =>
+      [...keys].map(([key, contentId]) => ({ sessionId, tabId: embeddedId(key), contentId })))
     ctx.webTerminals.retainTabs(tabs, 'embedded')
   }
-  const embeddedView = (sessionId: SessionId, key: string) => ctx.webTerminals.view(sessionId, embeddedId(key), embeddedContent(sessionId, key))
+  const embeddedView = (sessionId: SessionId, key: string) =>
+    ctx.webTerminals.view(sessionId, embeddedId(key), embeddedContent(sessionId, key))
   ctx.effect(() => () => { held.clear(); retainEmbedded() }, 'ui-sidebar-terminal.embedded-holds')
   ctx.effect(() => ctx.slots.registerFactory({
     name: 'terminal.embedded', scope: 'session', locale: namespace,
@@ -133,6 +153,14 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register(
     { name: 'sidebar.right.pane.tab.title', key: id, locale: namespace, inject }, TerminalTitle,
   )), 'ui-sidebar-terminal.title')
+  ctx.effect(() => ctx.webTerminals.onRosterCommit(reconcile), 'ui-sidebar-terminal.agent-roster')
+  ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+    name: 'conversation.session.header.actions', id, locale: namespace,
+    inject: (sessionId): AgentTerminalOpenerInjected => {
+      const roster = ctx.webTerminals.roster(sessionId)
+      return { hooks: { roster: roster.state }, retry: () => { roster.retry() } }
+    },
+  }, AgentTerminalOpener)), 'ui-sidebar-terminal.agent-opener')
   // ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
   //   name: 'conversation.session.header.actions', id, locale: namespace,
   //   inject: (sessionId): TerminalRecoveryInjected => ({

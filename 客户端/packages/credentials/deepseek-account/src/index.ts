@@ -1,7 +1,7 @@
 /** Account Service Definition shared by platform, API, and model consumers. */
 import { Context, Service } from '@deepseek-ai/cordis'
-import type { AccountBonusBatch, AccountBonusOrderId, AccountClientMetadata, AccountDetails, AccountUserId, AccountView, SignInAttemptId } from './types.ts'
-export type { AccountBonusBatch, AccountBonusNotification, AccountBonusOrderId, AccountClientMetadata, AccountDetails, AccountProfile, AccountUserId, AccountWallet, AccountLinks, AccountView, SignInAttemptId, SignInAttemptView, SignInErrorCode } from './types.ts'
+import type { AccountBonusBatch, AccountBonusOrderId, AccountClientMetadata, AccountDetails, AccountNotification, AccountNotificationBatch, AccountNotificationEvent, AccountNotificationId, AccountUserId, AccountView, SignInAttemptId } from './types.ts'
+export type { AccountBonusBatch, AccountBonusNotification, AccountBonusOrderId, AccountClientMetadata, AccountDetails, AccountNotification, AccountNotificationAction, AccountNotificationBatch, AccountNotificationEvent, AccountNotificationId, AccountProfile, AccountUserId, AccountWallet, AccountLinks, AccountView, SignInAttemptId, SignInAttemptView, SignInErrorCode } from './types.ts'
 export { isRunningAccountTask, installAccountTaskCancellation } from './account-tasks.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -65,6 +65,31 @@ export abstract class DeepSeekAccount extends Service {
    * @returns true once Platform records the acknowledgement; false if signed out or the account changed.
    */
   abstract ackBonusNotified(accountId: AccountUserId, orderId: AccountBonusOrderId, client: AccountClientMetadata): Promise<boolean>
+  /**
+   * Query unconsumed notifications without reading account profile data.
+   * @param client - requesting UI identity; its language selects server-authored copy.
+   * @returns notifications and the next poll delay, or null if signed out or the grant changed.
+   * @throws on HTTP or malformed list failures; unsupported entries are skipped.
+   */
+  abstract getNotifications(client: AccountClientMetadata): Promise<AccountNotificationBatch | null>
+  /**
+   * Read localized notification content without changing its consumption.
+   * @param id - notification identity, including one already consumed.
+   * @param client - requesting UI identity; its language selects the content.
+   * @returns content, or null if signed out or the grant changed.
+   * @throws on HTTP, malformed content, or mismatched notification identity.
+   */
+  abstract getNotificationContent(id: AccountNotificationId, client: AccountClientMetadata): Promise<AccountNotification | null>
+  /**
+   * Report an explicit interaction; the server alone decides consumption. No automatic retry is made.
+   * @param id - notification the user interacted with.
+   * @param event - displayed frame, non-dismiss action click, or explicit dismissal.
+   * @param client - requesting UI identity.
+   * @returns true after acceptance, not consumption; false if signed out or the grant changed.
+   * @throws on HTTP or malformed acknowledgements; acceptance may be unknown after a transport failure.
+   */
+  abstract reportNotificationEvent(id: AccountNotificationId, event: AccountNotificationEvent,
+    client: AccountClientMetadata): Promise<boolean>
   /**
    * Join an active attempt or start browser authorization.
    * @param client - identity of the requesting UI; a new attempt captures it, and joining retains the original attempt's identity.

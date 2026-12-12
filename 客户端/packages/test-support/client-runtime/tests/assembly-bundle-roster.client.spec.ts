@@ -89,6 +89,12 @@ describe('bundleRoster on a scratch installation', () => {
     expect(linked.roster(['@t/base', '@t/linked'])).toEqual(['@t/theme'])
   })
 
+  it('resolves a bundle’s own Host row without requiring a self dependency', () => {
+    scratch.web('@t/self-client')
+    scratch.bundle('@t/self-bundle', '- insert:\n    - name: \'@t/self-bundle\'\n    - name: \'@t/self-client\'\n')
+    expect(scratch.roster(['@t/self-bundle'])).toEqual(['@t/self-client'])
+  })
+
   it('applies the layers in order and keeps enabled browser rows once, with their dsh.client declaration', () => {
     scratch.web('@t/a', { inject: ['@t/b'], immediately: true })
     scratch.web('@t/b')

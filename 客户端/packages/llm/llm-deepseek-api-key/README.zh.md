@@ -11,7 +11,7 @@ kind: "package-reference"
 
 为 `deepseek-official` 注册独立的鉴权和模型发现插件。通过 [llm-deepseek](../llm-deepseek/README.zh.md) 共用 Messages 请求实现；本包拥有凭据解析和目录可用性判断。
 
-鉴权解析将验证后的 API key 放入 `x-api-key`，供 Messages 和 Files 请求共同使用。
+鉴权解析使用显式组合的 [DeepSeek Auth 服务](../../account/deepseek-auth/README.zh.md)，将验证后的 API key 放入 `x-api-key`，供 Messages 和 Files 请求共同使用。
 
 ## 目录
 
@@ -27,7 +27,11 @@ kind: "package-reference"
 
 `apiKeyEnv` 默认为 `DEEPSEEK_API_KEY`，在每次请求和模型发现时解析凭据。已组合 credentials 服务时，按其优先级解析；只有未组合该服务时才直接读取启动环境。请求时凭据缺失以 `MISSING_CREDENTIAL` 失败；格式错误以 `INVALID_CREDENTIAL` 失败。模型发现在凭据缺失时返回空目录，在模型选择器中隐藏该路由，但保留其设置入口。凭据格式错误和其他读取失败继续上报。添加或删除密钥会影响下一次模型发现。
 
+除 `llm` 外，还需组合 `@deepseek-ai/dsh-deepseek-auth`；缺少该服务时，提供方保持等待，不会隐式安装鉴权。提供方为其他官方消费方向 Auth 注册端点和凭据引用，卸载时移除注册。
+
 ```yaml
+- id: deepseek-auth
+  name: '@deepseek-ai/dsh-deepseek-auth'
 - id: llm-deepseek
   name: '@deepseek-ai/dsh-llm-deepseek-api-key'
   config:

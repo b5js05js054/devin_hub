@@ -73,6 +73,50 @@ afterEach(async () => {
 })
 
 describe('desktop host process', () => {
+  it('passes an absolute frame receiver flag after unchanged BaiLan Host positional arguments', async () => {
+    const runtime = projectWithHost(HTTP_HOST.replace('runtime: process.argv[2]', 'argv: process.argv.slice(2), runtime: process.argv[2]'))
+    const primaryRuntime = join(runtime, 'primary-runtime')
+    const packageManager = { pnpm: join(runtime, 'pnpm.mjs'), nodeBin: join(runtime, 'bin') }
+    const receiver = join(runtime, 'native', 'frame_receiver.node')
+    const host = new DesktopHostProcess(process.execPath, runtime, runtime, undefined, process.env, undefined,
+      primaryRuntime, packageManager, undefined, { frameReceiverPath: receiver, channels: [] })
+    hosts.push(host)
+    const { url } = await host.start()
+    expect(await (await fetch(url)).json()).toMatchObject({
+      argv: [runtime, runtime, primaryRuntime, packageManager.pnpm, packageManager.nodeBin, '--frame-receiver-path', receiver],
+    })
+  })
+
+  it('routes a claimed Host channel before lifecycle decoding without replacing update and quit controls', async () => {
+    const runtime = projectWithHost(HTTP_HOST.replace(
+      "process.send({ type: 'ready'",
+      "process.send({ type: 'texture-probe', requestId: 7 }); process.send({ type: 'ready'",
+    ))
+    const received = Promise.withResolvers<number>()
+    const host = new DesktopHostProcess(process.execPath, runtime, runtime, undefined, process.env, undefined,
+      undefined, undefined, undefined, { channels: [{ attach(child) {
+        return (message: unknown) => {
+          if (typeof message !== 'object' || message === null || !('type' in message) || message.type !== 'texture-probe') return false
+          received.resolve(child.pid!)
+          return true
+        }
+      } }] })
+    hosts.push(host)
+    await expect(host.start()).resolves.toHaveProperty('url')
+    expect(await received.promise).toBeGreaterThan(0)
+    expect(await host.updateTasks('inspect')).toBe(false)
+    expect(await host.inspectQuit()).toEqual({ activeTasks: false, scheduledTasks: false })
+  })
+
+  it('rejects a relative receiver flag before launching a Host', async () => {
+    const runtime = projectWithHost()
+    const host = new DesktopHostProcess(process.execPath, runtime, runtime, undefined, process.env, undefined,
+      undefined, undefined, undefined, { frameReceiverPath: 'native/frame_receiver.node', channels: [] })
+    hosts.push(host)
+    await expect(host.start()).rejects.toThrow('frame receiver path must be absolute')
+    expect(existsSync(join(runtime, 'stopped'))).toBe(false)
+  })
+
   it('correlates task inspections and admission changes over private IPC', async () => {
     const host = hostProcess(projectWithHost())
     await expect(host.updateTasks('inspect')).rejects.toThrow('Host is unavailable')

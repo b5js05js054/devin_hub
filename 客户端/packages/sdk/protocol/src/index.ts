@@ -11,6 +11,14 @@
 export { JsonRpcLineTransport, JsonRpcResponseError } from './transport.ts'
 export type { JsonRpcTransportPeer } from './transport.ts'
 export type {
+  CommandExecution,
+  SdkUserQuestionRequest,
+  SdkUserQuestionAnswer,
+  SdkUserQuestionResult,
+  SdkUserQuestionCancelled,
+  HarnessSdkHostRequestMap,
+  SessionQueryParams,
+  SessionQueryResult,
   HarnessSdkNotificationMap,
   HarnessSdkRequestMap,
   InitializeParams,

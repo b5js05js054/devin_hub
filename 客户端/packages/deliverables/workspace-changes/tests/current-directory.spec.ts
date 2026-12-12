@@ -9,6 +9,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
+import Worlds from '@deepseek-ai/dsh-execution-world'
 import * as StrReplaceEditor from '@deepseek-ai/dsh-tool-str-replace-editor'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as WorkspaceChanges from '../src/index.ts'
@@ -31,6 +32,7 @@ it.each(['write', 'edit', 'str_replace_editor'] as const)('captures the resolved
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   const harness = await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(LocalSubprocessRuntime)
+  await ctx.plugin(Worlds)
   await ctx.plugin(ToolFs)
   await ctx.plugin(StrReplaceEditor)
   await ctx.plugin(WorkspaceChanges)

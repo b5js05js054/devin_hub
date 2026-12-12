@@ -4,6 +4,7 @@
 - name: '@deepseek-ai/dsh-fs-local'
 - name: '@deepseek-ai/dsh-session-projection'
 - name: '@deepseek-ai/dsh-working-directory'
+- name: '@deepseek-ai/dsh-execution-world'
 - name: '@deepseek-ai/dsh-tool-fs'
 - name: '@deepseek-ai/dsh-session-query-sqlite'
   config:

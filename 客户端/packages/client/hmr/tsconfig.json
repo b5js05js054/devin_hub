@@ -26,6 +26,18 @@
       "path": "../modules"
     },
     {
+      "path": "../connection/tsconfig.host.json"
+    },
+    {
+      "path": "../../../vendor/include"
+    },
+    {
+      "path": "../../host/frontend-static"
+    },
+    {
+      "path": "../../credentials/credentials-local"
+    },
+    {
       "path": "../../host/webserver"
     },
     {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { aggregateCheckArgs, buildHostContracts, buildLibraryArtifacts, compileReferencedProjects } from './compile-referenced-projects.ts'
+import { aggregateBuildArgs, aggregateCheckArgs, buildHostContracts, buildLibraryArtifacts, compileReferencedProjects, contractSteps, libraryBuildSteps, referencedProjectsCompilerArgs } from './compile-referenced-projects.ts'
 import { runCiBench } from './run-ci-bench.ts'
 import { removeFixtureSafely } from './test-fixture-cleanup.ts'
 import { setPublishedFiles, writeTypertWorkspace } from './typert-workspace.fixture.ts'
@@ -197,6 +197,37 @@ describe('bundle-free Host contracts', { timeout: 60_000 }, () => {
 })
 
 describe('package project compilation', () => {
+  it('rejects an unknown compiler selection before constructing aggregate compiler arguments', () => {
+    vi.stubEnv('DSH_TYPESCRIPT_COMPILER', 'not-a-compiler')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+
+    expect(() => aggregateCheckArgs('host')).toThrow('DSH_TYPESCRIPT_COMPILER')
+  })
+
+  it('captures one named compiler for both faces without changing checked arguments or relative paths', () => {
+    const { root } = fixture()
+    vi.stubEnv('DSH_TYPESCRIPT_COMPILER', 'typescript6')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const plans = [libraryBuildSteps(root, 'all'), contractSteps(root, 'all')]
+    vi.stubEnv('DSH_TYPESCRIPT_COMPILER', 'not-a-compiler')
+
+    for (const plan of plans) {
+      const steps = plan.filter(step => step.id.endsWith('-src'))
+      expect(steps).toHaveLength(2)
+      for (const step of steps) {
+        expect(step.command).toBe(process.execPath)
+        expect(step.args.slice(-2)).toEqual(['-b', 'leaf package'])
+        expect(step.args).toContain(compiler)
+        expect(step.args).not.toContain('--noCheck')
+        expect(step.displayCommand).toContain('typescript6')
+      }
+    }
+    expect(aggregateCheckArgs('host', 'typescript6').slice(-2)).toEqual(['-p', 'tsconfig.host.json'])
+    expect(aggregateBuildArgs('client', 'typescript6').slice(-2)).toEqual(['-b', 'tsconfig.client.json'])
+    expect(referencedProjectsCompilerArgs(root, 'host', 'benchmark-emit', 'typescript6').slice(-3))
+      .toEqual(['-b', '--noCheck', 'leaf package'])
+  })
+
   it('records Windows-style glob keys without changing artifact bytes', () => {
     const { leaf } = fixture()
     const output = join(leaf, 'lib')

@@ -8,7 +8,7 @@ import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TeamTaskId } from '@deepseek-ai/dsh-experimental-agent-team/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import { apply, inject } from '../src/client/index.ts'
+import { registerAgentTeamUi as apply, inject } from '../src/client/mount.ts'
 import { createElement } from 'react'
 import { apply as applyResources, inject as resourcesInject } from '../../../client/resources/src/client/index.ts'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
@@ -26,6 +26,7 @@ async function bench(language: 'en' | 'zh') {
   runtime.slots.installLocale(locale)
   locale.setLocale(language)
   runtime.ctx.provide('uiWorkspace', { openSession: vi.fn() } as never)
+  runtime.ctx.provide('remote', { agentTeams: { setEnabled: vi.fn(async () => ({ ok: true, value: undefined })) } } as never)
   const lead = await runtime.sessions.add({ id: 'lead' })
   const worker = await runtime.sessions.add({ id: 'worker', summary: { parentId: lead, origin: 'subagent' } })
   const expert = await runtime.sessions.add({ id: 'reviewer' })

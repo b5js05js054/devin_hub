@@ -1,0 +1,19 @@
+# Real Client entries; the fixture replaces only the page transport and header container.
+- {name: 'cordis:terminalUi', id: terminalUi}
+- {name: 'cordis:terminalClient', id: terminalClient}
+- {name: 'cordis:sidebar', id: sidebar}
+- {name: 'cordis:uiSession', id: uiSession}
+- {name: 'cordis:layout', id: layout}
+- {name: 'cordis:theme', id: ui-theme}
+- {name: 'cordis:preferences', id: preferences}
+- {name: 'cordis:frame', id: frame}
+- {name: 'cordis:renderer', id: renderer}
+- {name: 'cordis:resources', id: resources}
+- {name: 'cordis:access', id: access}
+- {name: 'cordis:sessionClient', id: sessionClient}
+- {name: 'cordis:fileUpload', id: fileUpload}
+- {name: 'cordis:shortcuts', id: shortcuts}
+- {name: 'cordis:remote', id: remote}
+- {name: 'cordis:gateway', id: gateway}
+- {name: 'cordis:carrier', id: carrier}
+- {name: 'cordis:typert', id: typert}

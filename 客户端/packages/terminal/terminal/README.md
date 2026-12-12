@@ -78,13 +78,13 @@ The service owns everything except terminal mechanics: session identity, publica
 
 ### Data model and lifecycle
 
-Each published session is a record of its id, owner, optional name, backend type, and backend session, plus the one active send. Unpublished spawns are tracked per owner as reservations with a service-owned abort signal. Disposal aborts pending spawns, awaits their settlement and rollback, then closes every owned session and awaits quiescence before running owner detachers; a cleanup failure rejects the lifecycle instead of claiming success.
+Each published session is a record of its id, owner, optional name, backend type, and backend session, plus the one active send. Unpublished spawns are tracked per owner as reservations with a service-owned abort signal. Disposal aborts pending spawns, awaits their settlement and rollback, then releases every backend session before running owner detachers; a cleanup failure rejects the lifecycle instead of claiming success. Backends may implement `dispose(reason)` for rollback and teardown; omission uses `close(reason)`. Model `kill()` always uses `close(reason)` and preserves the record when authorization or cleanup fails.
 
 ### Ownership and cleanup rules
 
 - Fencing uses the exact `Agent` object: `hasOwnerActivity(owner)` spans unpublished setup through final close with no publication gap, so lifecycle policy can fence the owner precisely.
 - A backend that cannot clean partial startup resources rejects with `TerminalBackendCleanupError`; the service retains that failure as tracked owner activity until owner or service disposal consumes and reports it.
-- Caller cancellation keeps its exact `AbortSignal.reason`; `kill()` and disposal resolve only after the backend's captured process tree is quiescent.
+- Caller cancellation keeps its exact `AbortSignal.reason`. A closing backend awaits its captured process tree's quiescence. A backend that transfers a terminal to a user may release its own operations during disposal only when an independent controller still owns the process through Session and Host teardown.
 
 ### Send reservation
 

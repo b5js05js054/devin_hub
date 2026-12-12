@@ -66,7 +66,7 @@ async function bench() {
   const opened = vi.fn<(id: SessionId) => void>()
   let mainReference: SessionReference | undefined
   const replaceMain = (id: SessionId, beforeOpen?: (id: SessionId) => void): void => {
-    const next = runtime.sessions.retain(id, { source: 'mainView' })
+    const next = runtime.sessions.retain(id, { source: 'mainView', facets: { conversation: true } })
     try {
       beforeOpen?.(id)
     } catch (error: unknown) {
@@ -324,7 +324,7 @@ describe('Conversation inject API', () => {
       expect(activate).toHaveBeenLastCalledWith('custom')
       activate.mockClear()
 
-      using mainReference = b.runtime.sessions.retain(ROOT, { source: 'mainView' })
+      using mainReference = b.runtime.sessions.retain(ROOT, { source: 'mainView', facets: { conversation: true } })
       await b.runtime.flush()
       expect(mainReference.sessionId).toBe(ROOT)
       expect(activate).not.toHaveBeenCalled()
@@ -339,7 +339,7 @@ describe('Conversation inject API', () => {
     const b = await bench()
     onTestFinished(() => b.runtime.dispose())
     const next = await b.runtime.sessions.add({ id: 'next-session', session: sessionFakeFor() })
-    const retain = b.runtime.sessions.retain(ROOT, { source: 'mainView' })
+    const retain = b.runtime.sessions.retain(ROOT, { source: 'mainView', facets: { conversation: true } })
     onTestFinished(() => { retain.release() })
     await b.runtime.flush()
     const continueGeneration = b.composerApi(ROOT).continueGeneration!
@@ -348,7 +348,7 @@ describe('Conversation inject API', () => {
     expect(b.sessionFake.prompt).not.toHaveBeenCalled()
 
     retain.release()
-    const nextView = b.runtime.sessions.retain(next, { source: 'mainView' })
+    const nextView = b.runtime.sessions.retain(next, { source: 'mainView', facets: { conversation: true } })
     onTestFinished(() => { nextView.release() })
     await b.runtime.flush()
     continueGeneration(SessionSeq(8))

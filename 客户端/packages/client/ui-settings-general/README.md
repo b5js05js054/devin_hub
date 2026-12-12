@@ -47,6 +47,10 @@ The Coding Tools switch controls the shared `ui-settings.enabled` preference des
 
 The General section holds the built-in Coding Tools and Current version rows alongside rows registered into `settings.general.item` by feature packages. Each registrant owns its row copy and behavior. The Appearance row, for example, lives in ui-theme.
 
+Desktop carriers exposing `updates.channels` also show an Update channel menu before Current version. Stable and Development are ordinary choices; Nightly appears only when the shell reports it already unlocked, and this package provides no unlock control. The selected label comes from the shell's status, never an optimistic choice. Each selection sends only the primitive channel id, reports the shell's applied, unchanged, cancelled, or uncertain outcome through a shell-level toast, and reads status again. Feed selection does not install an update; native confirmation, persistence, and installation remain [Desktop responsibilities](../../../apps/desktop/README.md).
+
+Before the first status read settles, the selector displays loading feedback without guessing a channel. A failed settings read, failed cleanup, or rejected read disables selection and shows localized category-specific guidance with an explicit read-only retry. There is no background polling.
+
 ### Opening the configuration file
 
 On a loopback browser, the shell renders **Open configuration file** only when the Host confirms that a provider-owned local document can be prepared. The action opens that document in the native text editor (bypassing the browser file association on macOS). Remote browsers never register this native-open action, including on configured public deployments; their preferences persist through the Host settings service.

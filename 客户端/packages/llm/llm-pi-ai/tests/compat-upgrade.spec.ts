@@ -13,6 +13,29 @@ function resolved(compat: Record<string, unknown>, api = 'openai-completions') {
 }
 
 describe('pi-ai gateway compatibility declarations', () => {
+  it.each([
+    ['requiresNonNullAssistantContent', true, 'openai-completions'],
+    ['requiresToolsWithToolHistory', true, 'openai-completions'],
+    ['promptCacheKeyMode', 'disabled', 'openai-completions'],
+    ['promptCacheKeyMode', 'disabled', 'openai-responses'],
+    ['supportsMessageThreads', false, 'anthropic-messages'],
+  ])('preserves pi-ai 1.8 compatibility %s on %s', (field, value, api) => {
+    expect(resolved({ [field]: value }, api)).toMatchObject({ [field]: value })
+  })
+
+  it.each(['google', 'google-vertex', 'mistral'])('preserves strict-tool compatibility on catalog route %s', (provider) => {
+    const config = Config({ providers: { [provider]: { compat: { supportsStrictMode: false } } } })
+    const profiles = resolveProfiles(structuredClone(config.providers.get()) as import('../src/config.ts').Options['providers'])
+    const models = profiles.get(provider)?.piProvider?.getModels()
+    expect(models?.length).toBeGreaterThan(0)
+    expect(models?.every(model => model.compat !== undefined && 'supportsStrictMode' in model.compat && model.compat.supportsStrictMode === false)).toBe(true)
+  })
+
+  it('withholds catalog-owned Bedrock reasoning replay', () => {
+    expect(() => resolveProfiles({ 'amazon-bedrock': { compat: { supportsReasoningReplay: false } as never } }))
+      .toThrow(/which is not configurable here/)
+  })
+
   it.each(THINKING_TOKEN_BUDGET_FIELDS)('preserves reasoning-budget field %s', (field) => {
     expect(resolved({ thinkingTokenBudgetField: field })).toMatchObject({ thinkingTokenBudgetField: field })
   })

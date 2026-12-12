@@ -30,13 +30,23 @@ declare module '@deepseek-ai/cordis' {
   }
   interface Events {
     /**
+     * Intercept an HTTP request before named-route and fallback dispatch. A
+     * listener owns a matching response or awaits next(); upgrades bypass this event.
+     * @param request - Current unauthenticated carrier request.
+     * @param response - Response owned by the listener that handles the request.
+     * @param next - Delegate to later listeners, then the registered route or fallback.
+     * @mode waterfall
+     */
+    'webserver/request'(request: IncomingMessage, response: ServerResponse, next: () => Promise<void>): Promise<void>
+    /**
      * Collect the structured index injection table. Emitted on every index
      * render and every worker boot-payload request; listeners push their
      * current rows, so a row's data is read fresh at emit time.
      * @param table - Mutable row table; listeners append in activation order.
+     * @param request - Current HTTP request when rendered for one response; absent for request-free boot payloads.
      * @mode emit
      */
-    'webserver/index-inject'(table: IndexInjection[]): void
+    'webserver/index-inject'(table: IndexInjection[], request?: IncomingMessage): void
   }
 }
 
@@ -442,7 +452,7 @@ export class WebServer extends Service {
     // never a process exit.
     const listener = (req: IncomingMessage, res: ServerResponse): void => {
       const next = (): void => {
-        void handle(req, res).catch((err: unknown) => {
+        void this.ctx.waterfall('webserver/request', req, res, () => handle(req, res)).catch((err: unknown) => {
           this.ctx.logger.warn(err instanceof Error ? err : new Error(String(err)))
           if (res.headersSent) {
             res.destroy()
@@ -567,11 +577,12 @@ export class WebServer extends Service {
    * Gather the structured injection table: one `webserver/index-inject` emit,
    * every subscriber pushes its current rows. Fresh per call, so subscribers
    * read live state (module graph, theme preference) at emit time.
+   * @param request - Current request passed unchanged to subscribers; omission collects request-free boot rows.
    * @returns rows in subscriber activation order.
    */
-  collectIndexInjections(): IndexInjection[] {
+  collectIndexInjections(request?: IncomingMessage): IndexInjection[] {
     const table: IndexInjection[] = []
-    this.ctx.emit('webserver/index-inject', table)
+    this.ctx.emit('webserver/index-inject', table, request)
     return table
   }
 
@@ -579,10 +590,11 @@ export class WebServer extends Service {
    * Render one index.html body: the structured injection table first, then
    * the raw `tapIndex` transforms over the result.
    * @param html - the raw index.html body.
+   * @param request - Current request for response-local rows; omission preserves request-free rendering.
    * @returns the transformed body.
    */
-  renderIndex(html: string): string {
-    return this.applyIndexTaps(renderIndexInjections(html, this.collectIndexInjections()))
+  renderIndex(html: string, request?: IncomingMessage): string {
+    return this.applyIndexTaps(renderIndexInjections(html, this.collectIndexInjections(request)))
   }
 }
 

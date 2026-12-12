@@ -25,9 +25,15 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Compose UI through this package whenever you write a client plugin: register a component into a slot your parent declared, or declare child slots your component renders. The four kinds cover the composition shapes — `single` (one occupant), `list` (ordered entries), `keyed` (dispatch by a key), and `chain` (entries elect themselves).
+Compose UI through this package whenever you write a client plugin: register a component into a slot your parent declared, or declare child slots your component renders. The five kinds cover composition: `single` (one occupant), `list` (ordered entries), `keyed` (dispatch by a key), `chain` (entries elect themselves), and `hoc` (ordered layers around owner content).
 
 The keyed, Session-scoped `activity.recovery.section` slot lets goal and job providers contribute independently. The recovery page declares the slot when its right-sidebar tab type is available.
+
+### Hoc layers
+
+Declare `kind: 'hoc'` when extensions wrap or replace content that the owner supplies through `renderSlot(name, owner, { entryKey, children })`. Each registration needs an `id`; an omitted `key` applies to every dispatch, while an exact key replaces the wildcard layer with the same id. Distinct layers nest by ascending `order` (default 0, outermost first); equal orders retain the ledger sequence. `priority` chooses the lowest live registration within each `(key, id)` cell, independently from nesting order, and duplicate cells at the same priority fail during loading.
+
+`PropsRuntime<K>` supplies each Hoc component with `children: ReactNode`, the next inner layer or the owner's original content. A layer renders this value at most once, or omits it to replace the inner content. Missing content is allowed; no matching layers return the owner's content unchanged. The renderer contains a failed layer at that render occurrence and keeps rendering its current children until that occurrence unmounts, without retiring the registration for other occurrences.
 
 ### Reusable Component Factories
 
@@ -47,7 +53,7 @@ A register call may declare a store seat with `store: defineStore(...)`: `init` 
 
 ### Declaration discipline
 
-Declaring a slot is claiming it: the registering entry becomes the only entry allowed to render that key, and registering into an undeclared slot, declaring an already-declared child, mounting one shared handle under two scopes, or registering a chain without `select` throws at load. An entry's disposer collapses its declared child slots recursively — ledger rows, contributions, and store mounts die on one lifecycle axis.
+Declaring a slot is claiming it: the registering entry becomes the only entry allowed to render that key, and registering into an undeclared slot, declaring an already-declared child, mounting one shared handle under two scopes, registering a chain without `select`, or registering a Hoc layer without `id` throws at load. An entry's disposer collapses its declared child slots recursively — ledger rows, contributions, and store mounts die on one lifecycle axis.
 
 -----
 

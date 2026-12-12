@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-与语音服务定义和 Typert 组合。`maxAudioBytes` 与 `maxDurationSeconds` 限制接收的录音。浏览器 UI 启用时挂载本包生成的 `/remote` 贡献。
+与语音服务定义和 Typert 组合。`maxAudioBytes` 与 `maxDurationSeconds` 限制接收的录音。`providerId` 为 `auto` 时保留自动路由与本地回退；显式 id 始终固定。已分类的 Provider 失败带有可选的稳定 `details.code`，供界面本地化；旧的未分类失败保留原因。浏览器 UI 启用时挂载本包生成的 `/remote` 贡献。
 
 `prepare(providerId, { downloadSource })` 将公布的一个下载源转发给提供方，省略时保留其配置策略。目录通过 `downloadSources` 提供选择器选项。提供方拒绝不可用的源，以及对进行中任务的源变更。
 

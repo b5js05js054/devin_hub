@@ -65,8 +65,8 @@ describe('repository build steps', () => {
 
   it('checks both aggregate programs without artifact predecessors', () => {
     const gates = buildGates(root, 'check')
-    expect(graph(gates)).toEqual({ 'host-check': [], 'client-check': [] })
-    expect(gates.map(gate => gate.args.slice(-2))).toEqual([
+    expect(graph(gates)).toEqual({ 'test-host-src': [], 'host-check': [], 'client-check': ['test-host-src'] })
+    expect(gates.filter(gate => gate.id.endsWith('-check')).map(gate => gate.args.slice(-2))).toEqual([
       ['-p', 'tsconfig.host.json'],
       ['-p', 'tsconfig.client.json'],
     ])
@@ -75,8 +75,9 @@ describe('repository build steps', () => {
   it('starts each aggregate check after its own package compilation in the complete build', () => {
     expect(graph(buildGates(root, 'complete'))).toEqual({
       ...artifactGraph,
+      'test-host-src': ['host-bundle'],
       'host-check': ['host-src'],
-      'client-check': ['client-src'],
+      'client-check': ['client-src', 'test-host-src'],
     })
   })
 
@@ -86,8 +87,9 @@ describe('repository build steps', () => {
       'host-src': [],
       'host-typert': [],
       'client-src': ['host-src', 'host-typert'],
+      'test-host-src': ['host-src', 'host-typert'],
       'host-check': ['host-src'],
-      'client-check': ['client-src'],
+      'client-check': ['client-src', 'test-host-src'],
     })
     expect(gates.find(gate => gate.id === 'host-typert')?.args.at(-1)).toBe(resolve(root, 'scripts/generate-typert.ts'))
     expect(gates.filter(gate => gate.id.endsWith('-check')).map(gate => gate.args.slice(-2))).toEqual([

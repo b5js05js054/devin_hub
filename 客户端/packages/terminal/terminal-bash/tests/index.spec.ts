@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, onTestFinished } from 'vitest'
 import { provideWorkingDirectoryFixture, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { PassThrough } from 'node:stream'
 import { resolve } from 'node:path'
@@ -120,6 +120,22 @@ function registerStubLocalBackend(ctx: Context, createSession: () => LocalPtySes
 }
 
 describe('BashTerminalBackend startup rollback', () => {
+  it('resolves a raw relative spawn directory from the validated owner directory before allocation', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    provideWorkingDirectoryFixture(ctx)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/session-workspace' })
+    const ensure = vi.spyOn(ctx.workingDirectory, 'ensure').mockResolvedValue(resolve('/validated-owner'))
+    let actual: SubprocessTerminalSpawnSpec | undefined
+    const backend = new BashTerminalBackend(ctx, config(), async (spawnSpec) => { actual = spawnSpec; return terminalHandle() },
+      () => stubLocalSession())
+    const owner = agent(ctx, '/session-workspace')
+    await backend.spawn({ ...spec(owner), cwd: 'nested' })
+    expect(actual?.cwd).toBe(resolve('/validated-owner', 'nested'))
+    expect(ensure).toHaveBeenCalledWith(owner, undefined)
+  })
+
   it('rejects pre-aborted setup and empty sandbox argv', async () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)

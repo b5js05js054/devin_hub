@@ -27,7 +27,7 @@ export class ModelCatalogDirectory {
    * @param selection - provider and model whose effort is displayed.
    * @returns reasoning metadata observed during this Host generation.
    */
-  reasoningFor(selection: ModelSelection): ModelProviderGroup['models'][number]['reasoning'] {
+  reasoningFor(selection: Pick<ModelSelection, 'provider' | 'model'>): ModelProviderGroup['models'][number]['reasoning'] {
     return this.reasoning.get(JSON.stringify([selection.provider, selection.model]))
   }
 

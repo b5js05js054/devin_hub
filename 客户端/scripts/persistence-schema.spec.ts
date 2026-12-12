@@ -56,6 +56,38 @@ function event(inventory: PersistenceSchemaInventory, name = 'test/record'): str
 }
 
 describe('persistent source type extraction', () => {
+  it('ignores a paired emitted declaration while retaining standalone authored declarations', () => {
+    const root = fixture('export interface Payload { text: string }')
+    const source = 'packages/core/session/src/types.ts'
+    put(root, source.replace('.ts', '.d.ts'), readFileSync(join(root, source), 'utf8') + '\n//# sourceMappingURL=types.d.ts.map\n')
+    put(root, source.replace('.ts', '.d.ts.map'), JSON.stringify({ version: 3, file: 'types.d.ts', sourceRoot: '', sources: ['types.ts'], names: [], mappings: '' }))
+    put(root, 'packages/domain/payload/src/extension.d.ts', `
+import type {} from '@deepseek-ai/dsh-session/types'
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /** An authored declaration-only extension. */
+    'test/declaration': { text: string }
+  }
+}
+`)
+    expect(collectLogEvents(root).map(entry => entry.name)).toEqual(['test/record', 'test/declaration'])
+  })
+
+  it('retains authored declaration merges beside a same-named implementation', () => {
+    const root = fixture('export interface Payload { text: string }')
+    put(root, 'packages/domain/payload/src/extension.ts', 'export {}\n')
+    put(root, 'packages/domain/payload/src/extension.d.ts', `
+import type {} from '@deepseek-ai/dsh-session/types'
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /** A distinct authored declaration beside an implementation. */
+    'test/authored': { text: string }
+  }
+}
+`)
+    expect(collectLogEvents(root).map(entry => entry.name)).toContain('test/authored')
+  })
+
   it('keeps authored names and anonymous declaration locations without synthesized traversal names', () => {
     const root = fixture('interface Section { text: string }\nexport interface Payload { inserted: { source: { kind: "hooks-codex"; sections: Section[] } }[] }')
     const inventory = extractPersistenceSchema(root)

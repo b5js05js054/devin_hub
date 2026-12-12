@@ -1,0 +1,52 @@
+/** Isolated source-mode acceptance for the new vendor closure; one worker and no live tests. */
+import { fileURLToPath } from 'node:url'
+import { defineConfig } from 'vitest/config'
+import { standardDecoratorPlugin, vitestExecArgv } from '../../vitest.shared.ts'
+
+export default defineConfig({
+  plugins: [standardDecoratorPlugin()],
+  root: fileURLToPath(new URL('../../', import.meta.url)),
+  resolve: { alias: [
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-im-core$"), replacement: fileURLToPath(new URL("../../vendor/im/core/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-im-core/src/(.*)$"), replacement: fileURLToPath(new URL("../../vendor/im/core/src/$1", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-im-core/testing$"), replacement: fileURLToPath(new URL("../../vendor/im/core/src/testing.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/satori-element$"), replacement: fileURLToPath(new URL("../../vendor/im/element/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/satori-element/src/(.*)$"), replacement: fileURLToPath(new URL("../../vendor/im/element/src/$1", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/satori-element/jsx-runtime$"), replacement: fileURLToPath(new URL("../../vendor/im/element/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/satori-element/jsx-dev-runtime$"), replacement: fileURLToPath(new URL("../../vendor/im/element/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-im-markdown$"), replacement: fileURLToPath(new URL("../../vendor/im/markdown/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-im-markdown/src/(.*)$"), replacement: fileURLToPath(new URL("../../vendor/im/markdown/src/$1", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-im-adapter-lark$"), replacement: fileURLToPath(new URL("../../vendor/im/adapter-lark/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-im-adapter-lark/src/(.*)$"), replacement: fileURLToPath(new URL("../../vendor/im/adapter-lark/src/$1", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-im-adapter-qq$"), replacement: fileURLToPath(new URL("../../vendor/im/adapter-qq/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-im-adapter-qq/src/(.*)$"), replacement: fileURLToPath(new URL("../../vendor/im/adapter-qq/src/$1", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-im-adapter-telegram$"), replacement: fileURLToPath(new URL("../../vendor/im/adapter-telegram/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-im-adapter-telegram/src/(.*)$"), replacement: fileURLToPath(new URL("../../vendor/im/adapter-telegram/src/$1", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-element$"), replacement: fileURLToPath(new URL("../../vendor/element/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-element/src/(.*)$"), replacement: fileURLToPath(new URL("../../vendor/element/src/$1", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-element/jsx-runtime$"), replacement: fileURLToPath(new URL("../../vendor/element/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-element/jsx-dev-runtime$"), replacement: fileURLToPath(new URL("../../vendor/element/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-http$"), replacement: fileURLToPath(new URL("../../vendor/http/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-http/src/(.*)$"), replacement: fileURLToPath(new URL("../../vendor/http/src/$1", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-fetch-file$"), replacement: fileURLToPath(new URL("../../vendor/fetch-file/src/node.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-fetch-file/src/(.*)$"), replacement: fileURLToPath(new URL("../../vendor/fetch-file/src/$1", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis$"), replacement: fileURLToPath(new URL("../../vendor/cordis/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cosmokit$"), replacement: fileURLToPath(new URL("../../vendor/cosmokit/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/schemastery$"), replacement: fileURLToPath(new URL("../../vendor/schemastery/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-loader$"), replacement: fileURLToPath(new URL("../../vendor/loader/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-include$"), replacement: fileURLToPath(new URL("../../vendor/include/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-group$"), replacement: fileURLToPath(new URL("../../vendor/group/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-timer$"), replacement: fileURLToPath(new URL("../../vendor/timer/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-hmr$"), replacement: fileURLToPath(new URL("../../vendor/hmr/src/index.ts", import.meta.url)) },
+  { find: new RegExp("^@deepseek-ai/cordis-plugin-logger-console$"), replacement: fileURLToPath(new URL("../../vendor/logger-console/src/index.ts", import.meta.url)) },
+  ] },
+  test: {
+    include: ['vendor/im/*/tests/**/*.spec.{ts,tsx}', 'vendor/http/tests/**/*.spec.ts', 'vendor/fetch-file/tests/**/*.spec.ts'],
+    execArgv: vitestExecArgv,
+    pool: 'forks',
+    maxWorkers: 1,
+    fileParallelism: false,
+    testTimeout: 20000,
+    hookTimeout: 20000,
+  },
+})

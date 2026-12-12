@@ -176,6 +176,9 @@ function mount(
     useSessionRetainInfo: () => undefined,
     useResource: () => { throw new Error('The task manager does not load document resources') },
     ...allowAllAccess,
+    useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+    useMediaQuery: () => false,
+    useMobile: () => false,
     onDelete: vi.fn<TaskManagerPageProps['onDelete']>(async () => 'deleted'),
     onRetry: vi.fn(async () => {}),
     onNewTask: vi.fn(),
@@ -203,6 +206,28 @@ function mount(
     },
   }
 }
+
+it('opens manual creation from the task catalog without starting a conversation', () => {
+  const create = vi.fn()
+  mount({}, en, { onCreate: create })
+  fireEvent.click(screen.getByRole('button', { name: en['new.action'] }))
+  expect(screen.getByRole('form', { name: en['manual.title'] })).toBeDefined()
+})
+
+it('keeps a revisioned name draft on conflict until explicit reapply', async () => {
+  const original = { ...at, revision: 1 }
+  const test = mount({ records: [original] })
+  fireEvent.click(screen.getByRole('button', { name: 'Review release' }))
+  fireEvent.change(screen.getByRole('textbox', { name: en['detail.name'] }), { target: { value: 'My local draft' } })
+  test.update({ records: [{ ...original, revision: 2, title: 'Remote title' }] })
+  expect(screen.getByRole('textbox', { name: en['detail.name'] }).getAttribute('value')).toBe('My local draft')
+  expect(screen.getByText(en['target.conflict'])).toBeDefined()
+  const save = screen.getByRole('button', { name: en['rule.save'] }) as HTMLButtonElement
+  expect(save.disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: en['target.reapply'] }))
+  fireEvent.click(save)
+  await waitFor(() =>{  expect(test.updateTiming).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 2, title: 'My local draft' })) })
+})
 
 function taskNames(): string[] {
   return within(screen.getByRole('list', { name: en['list.label'] })).queryAllByRole('button')
@@ -1632,6 +1657,9 @@ describe('Task manager details', () => {
       useSessionStatus={unread}
       useSessionRetainInfo={unread}
       {...allowAllAccess}
+      useContextMenu={() => ({ getTriggerProps: () => ({}) })}
+      useMediaQuery={() => false}
+      useMobile={() => false}
     />)
   }
 

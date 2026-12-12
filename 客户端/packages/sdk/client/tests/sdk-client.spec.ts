@@ -126,7 +126,7 @@ describe('DeepSeekHarness', () => {
     const harness = {
       start: () => Promise.resolve(),
       client: {
-        prompt: () => Promise.resolve('accepted-message'),
+        request: () => Promise.resolve({ kind: 'prompt', messageId: 'accepted-message' }),
         subscribeSessionTree: () => ({
           next: async () => {
             const notification = notifications.shift()
@@ -218,7 +218,7 @@ describe('DeepSeekHarness', () => {
     const harness = {
       start: () => Promise.resolve(),
       client: {
-        prompt: () => Promise.resolve('accepted-message'),
+        request: () => Promise.resolve({ kind: 'prompt', messageId: 'accepted-message' }),
         subscribeSessionTree: () => ({
           next: async () => {
             const notification = notifications.shift()

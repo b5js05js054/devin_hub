@@ -5,7 +5,7 @@ import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { remediateFsError } from './error.ts'
 import { mutationResult } from './mutation-result.ts'
 import { cellOperation, editNotebook } from './notebook.ts'
-import { sessionResolveOptions } from './session-cwd.ts'
+import { sessionFiles } from './session-cwd.ts'
 import type { FsSandboxController } from './sandbox.ts'
 
 /**
@@ -42,23 +42,25 @@ export function applyNotebookEditTool(ctx: Context, sandbox: FsSandboxController
     async execute(args, exec) {
       if (!args.file_path.toLowerCase().endsWith('.ipynb')) throw new ToolArgsError(['file_path must name a .ipynb file'])
       const operation = cellOperation(args)
-      const policy = await sandbox.resolvePolicy('notebook_edit', args, exec)
-      const target = await ctx.fs.resolve(args.file_path, await sessionResolveOptions(ctx, exec))
+      const files = await sessionFiles(ctx, exec)
+      const { fs } = files
+      const policy = await sandbox.resolvePolicy('notebook_edit', args, exec, files)
+      const target = await fs.resolve(args.file_path, files.resolveOptions)
       try {
         const guard = await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
-        const info = await ctx.fs.stat(target, exec.signal)
+        const info = await fs.stat(target, exec.signal)
         if (guard && info?.version !== guard.version) {
           throw new FsError(`cannot edit "${target.displayPath}": file changed since it was read`, 'FS_STALE_VERSION')
         }
         if (!info) throw new FsError(`cannot edit "${target.displayPath}": not found`, 'FS_NOT_FOUND')
         if (info.type !== 'file') throw new FsError(`cannot edit "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
-        const before = await ctx.fs.readText(target, exec.signal)
+        const before = await fs.readText(target, exec.signal)
         const { text, ...cell } = editNotebook(before, args, operation)
         // Even a bare composition must not overwrite edits made after this internal read.
-        const outcome = await ctx.fs.editText(
+        const outcome = await fs.editText(
           target, { oldString: before, newString: text, replaceAll: false }, { version: info.version }, exec.signal, policy,
         )
-        return mutationResult(ctx, target, { version: outcome.version, ...cell }, exec)
+        return mutationResult(ctx, fs, target, { version: outcome.version, ...cell }, exec)
       } catch (error) {
         throw remediateFsError(sandbox.mapError(error, policy), target.displayPath)
       }

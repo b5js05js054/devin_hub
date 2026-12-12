@@ -56,6 +56,13 @@ export interface WorkspaceEntityHost {
   readSessionHeader(id: SessionId): Promise<SessionHeader>
 
   /**
+   * Read an already-indexed header without persistence I/O.
+   * @param id - member Session identity.
+   * @returns its detached header, or undefined when no indexed header exists.
+   */
+  indexedSessionHeader(id: SessionId): SessionHeader | undefined
+
+  /**
    * Publish a successfully validated canonical cwd to the projection index.
    * @param id - Validated session id.
    * @param path - Canonical existing directory from the immutable header cwd.
@@ -101,6 +108,13 @@ export class WorkspaceEntity implements Workspace {
 
   get sessionIds(): readonly SessionId[] {
     return this.record.sessionIds.filter(id => this.host.candidateMatches(id, this.record.path))
+  }
+
+  getSessionHeaders(): readonly SessionHeader[] {
+    return this.sessionIds.flatMap(id => {
+      const header = this.host.indexedSessionHeader(id)
+      return header === undefined ? [] : [header]
+    })
   }
 
   async setTitle(title: string): Promise<void> {

@@ -1,0 +1,4 @@
+# Explicit selection adds Timeline; interval reports remain disabled until configured.
+- insert:
+    - id: timeline-experimental
+      name: '@deepseek-ai/dsh-timeline'

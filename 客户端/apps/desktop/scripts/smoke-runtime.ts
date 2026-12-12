@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { readPrimaryRuntime, workspaceDependencyPaths } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
 import { DesktopHostProcess } from '../src/host-process.ts'
 import { initializeDesktopPlugins } from '../src/project-manager.ts'
+import { connectDesktopWelcome } from '../src/welcome-backend.ts'
 import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 import { DESKTOP_EXPERT_BUNDLE } from '../src/expert-bundle.ts'
 import { smokeExpertTools } from './expert-tools-smoke.ts'
@@ -30,7 +31,7 @@ export async function smokeDesktopRuntime(
   const profile = join(home, 'profiles', 'desktop')
   const hostEnvironment = {
     ...Object.fromEntries(Object.entries(environment).filter(([name]) => !/^(?:npm|pnpm|corepack)_/iu.test(name))),
-    DSH_HOME: home, HOME: home, USERPROFILE: home,
+    DSH_HOME: home, HOME: home, USERPROFILE: home, DSH_CLIENT_VERSION: runtime.release.version,
     XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, XDG_STATE_HOME: home,
     APPDATA: home, LOCALAPPDATA: home,
     npm_config_userconfig: join(home, 'npmrc'), npm_config_globalconfig: join(home, 'npmrc'),
@@ -169,10 +170,20 @@ export function apply(ctx) {
     clearTimeout(timer)
     const login = await fetch(ready.url, { redirect: 'manual' })
     const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
-    const response = await fetch(new URL('/', ready.url), { headers: { cookie } })
+    const index = new URL('/', ready.url).href
+    const response = await fetch(index, { headers: { cookie } })
     if (response.status !== 200 || !(await response.text()).includes('<html')) {
       throw new Error('desktop runtime: packaged frontend smoke failed')
     }
+    // Host readiness and a working frontend do not guarantee that strict RPC
+    // definitions survived plugin registration. Exercise the initial window read.
+    const welcome = await connectDesktopWelcome(index, (input, init) => {
+      const headers = new Headers(init?.headers)
+      headers.set('cookie', cookie)
+      return fetch(input, { ...init, headers })
+    })
+    await welcome.read()
+    console.log('desktop runtime: welcome account and locale RPCs passed')
     const pluginResponse = await fetch(new URL('/desktop-smoke', ready.url), { headers: { cookie } })
     if (await pluginResponse.text() !== 'plugin route ready') throw new Error('desktop runtime: plugin HTTP route failed')
     if (runtime.sharedPackages.some(entry => entry.name === DESKTOP_EXPERT_BUNDLE)) {

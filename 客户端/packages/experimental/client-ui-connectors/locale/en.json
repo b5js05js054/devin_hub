@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Connectors",
+    "description": "Adds a Connectors tab for separately installing official app connectors and managing custom MCP servers."
+  }
+}

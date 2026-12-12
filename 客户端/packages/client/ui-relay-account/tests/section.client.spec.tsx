@@ -33,7 +33,8 @@ function mount(view: RelaySnapshot['view'], overrides: Partial<Omit<RelayAccount
   let snapshot: RelaySnapshot = { view, failed: false }
   const props = { t, useRelay: <U,>(select: (value: RelaySnapshot) => U): U => select(snapshot), ...actions }
   const element = () => menu
-    ? <RelayAccountMenu {...unusedSettingsProps} {...props} wide settingsOpen={false} openSettings={vi.fn()} openOnboarding={vi.fn()} />
+    ? <RelayAccountMenu {...unusedSettingsProps} {...props} wide settingsOpen={false}
+      openSettings={vi.fn()} openSection={vi.fn()} openOnboarding={vi.fn()} />
     : <RelayAccountSection {...unusedSettingsProps} {...props} />
   const rendered = render(element())
   return { ...actions, changeAccount: (view: RelaySnapshot['view']) => { snapshot = { view, failed: false }; rendered.rerender(element()) } }
@@ -123,6 +124,9 @@ it('explains a missing backend and keeps both dictionaries in sync', () => {
 // The focused component fixture does not consume these runtime seats.
 const unusedHook = (): never => { throw new Error('unexpected settings hook in relay fixture') }
 const unusedSettingsProps: PropsRuntime<'settings.section'> = {
+  useContextMenu: () => ({ getTriggerProps: () => ({}) }),
+  useMediaQuery: () => false,
+  useMobile: () => false,
   close: () => {}, usePanelInfo: unusedHook, useRemoteAccess: unusedHook,
   useSessions: unusedHook, useSessionStatus: unusedHook, useSessionRetainInfo: unusedHook, useSessionAccess: unusedHook,
   useWorkspaces: unusedHook, useWorkspaceAccess: unusedHook, useResource: unusedHook,

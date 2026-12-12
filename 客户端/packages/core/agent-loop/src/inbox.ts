@@ -72,6 +72,8 @@ export const inboxProjectionDefinition = {
  * @param dispatch - agent-scoped notifications for Inbox lifecycle events.
  */
 export class ReactLoopInbox implements InboxContract {
+  /** Unadmitted input retains its original queue and position at the head. */
+  private claimPending: Record<InboxTarget, UserMessage[]> | undefined
   constructor(
     private readonly projections: SessionProjectionRegistry,
     private readonly session: Session,
@@ -96,6 +98,7 @@ export class ReactLoopInbox implements InboxContract {
 
   /** Durably cancel all pending input, clearing next-step before next-turn. */
   clear(): void {
+    this.claimPending = undefined
     this.splice('next-step', 0, this.nextStep.length, [])
     this.splice('next-turn', 0, this.nextTurn.length, [])
   }
@@ -107,10 +110,42 @@ export class ReactLoopInbox implements InboxContract {
    * @returns next-step input followed by the queued turn, when requested.
    */
   claim(target: InboxTarget, turn: number): UserMessage[] {
-    const claimed = this.mutate('next-step', 0, this.nextStep.length, [], false)
-    if (target === 'next-turn') claimed.push(...this.mutate('next-turn', 0, 1, [], false))
+    const pending: Record<InboxTarget, UserMessage[]> = { 'next-step': [], 'next-turn': [] }
+    this.claimPending = pending
+    pending['next-step'] = this.mutate('next-step', 0, this.nextStep.length, [], false)
+    if (target === 'next-turn') pending['next-turn'] = this.mutate('next-turn', 0, 1, [], false)
+    const claimed = [...pending['next-step'], ...pending['next-turn']]
     for (const message of claimed) this.dispatch.emit('agent/inbox/claimed', { message, turn })
     return claimed
+  }
+
+  /**
+   * Retire a claimed identity after its user message is durably admitted.
+   * @param id - Identity committed to model history.
+   */
+  admitClaim(id: MessageId): void {
+    if (this.claimPending === undefined) return
+    for (const target of ['next-step', 'next-turn'] as const) {
+      this.claimPending[target] = this.claimPending[target].filter(message => message.id !== id)
+    }
+  }
+
+  /** Retire the complete claim after its accepted, possibly rewritten batch is committed. */
+  settleClaim(): void {
+    this.claimPending = undefined
+  }
+
+  /** Return unadmitted input in its original target order after a non-cancellation failure. */
+  returnClaims(): void {
+    const pending = this.claimPending
+    if (pending === undefined) return
+    const queued = new Set([...this.nextStep, ...this.nextTurn].map(message => message.id))
+    for (const target of ['next-step', 'next-turn'] as const) {
+      const messages = pending[target].filter(message => !queued.has(message.id))
+      this.splice(target, 0, 0, messages)
+      pending[target] = []
+    }
+    this.claimPending = undefined
   }
 
   /**

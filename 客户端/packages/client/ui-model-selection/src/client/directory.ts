@@ -6,13 +6,16 @@
  */
 import type { TrackProductEvent } from '@deepseek-ai/dsh-client-product-analytics/client'
 import type {
-  ModelCatalogFailure, ModelProviderGroup, ModelSelection, ModelSelectionProjection,
+  ModelCatalogFailure, ModelProviderGroup, ModelSelection, ModelSelectionProjection, SessionSelectModelRequest,
 } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { RemoteResult, TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelCatalogDirectory } from './catalog.ts'
+
+/** Browser model choice awaiting Host validation and normalization. */
+export type ModelSelectionDraft = Omit<SessionSelectModelRequest, 'sessionId'>
 
 /** Directory snapshot both entries render from. */
 export interface ModelDirectoryState {
@@ -29,7 +32,7 @@ export interface ModelDirectoryState {
   /** Lifecycle of the in-flight operation. */
   status: 'idle' | 'loading' | 'ready' | 'selecting' | 'error'
   /** Selection submitted by the latest `select` until it settles; null otherwise. */
-  pending: ModelSelection | null
+  pending: ModelSelectionDraft | null
   /** Whole-request or selection failure text; null when none. */
   error: string | null
 }
@@ -88,7 +91,7 @@ export class ModelDirectory {
    * @param selection - provider, provider-owned model id, and optional adapter-owned effort.
    * @returns the selection outcome, including the original Remote failure.
    */
-  async select(selection: ModelSelection): Promise<RemoteResult<void>> {
+  async select(selection: ModelSelectionDraft): Promise<RemoteResult<void>> {
     this.assertAvailable()
     const previous = this.store.getSnapshot().current
     const previousEffort = previous?.reasoningEffort ?? (previous === null ? undefined : this.catalog.reasoningFor(previous)?.defaultEffort)

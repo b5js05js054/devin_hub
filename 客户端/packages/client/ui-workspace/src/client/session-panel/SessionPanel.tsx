@@ -1,30 +1,28 @@
 /** Information about the Session shown in the main Conversation. */
+import { useCallback, useEffect, useId, useRef, useState, type DragEvent } from 'react'
+import { presentationOf, type SessionPanelDockable, type SessionPanelProbes, type SessionPanelVisibility } from './visibility.ts'
 import {
   Button, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
-  IconCloseOutlineRegular, IconInfoOutlineRegular, Tooltip, isBehindModal,
+  IconCloseOutlineRegular, IconInfoOutlineRegular, Tooltip, isBehindModal, observeComposition,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-store'
-import type { HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '../contract/slots.ts'
 import css from './SessionPanel.module.css'
 
-type PanelState = { open: boolean }
-type PanelActions = { setOpen: (draft: PanelState, open: boolean) => void }
+type ToggleProps = PropsRuntime<'conversation.session.header.utilities'> & PropsLocale<'workspace'> & InjectFace<PanelVisibilityInjected>
 
-/**
- * Share the open state between the main Session's header and panel.
- * @returns A handle for one visibility state per active Session binding.
- */
-export function createSessionPanelStore(): EngineStoreHandle<PanelState, PanelActions> {
-  return defineStore({
-    init: (): PanelState => ({ open: false }),
-    actions: { setOpen: (draft, open) => { draft.open = open } },
-  })
+/** CSS docking observation and visibility actions shared by panel and header. */
+export interface PanelVisibilityInjected {
+  readonly hooks: {
+    readonly visibility: HostObservable<SessionPanelVisibility>
+    readonly dockable: HostObservable<SessionPanelDockable>
+    readonly probes: HostObservable<SessionPanelProbes>
+  }
+  readonly toggle: (id: SessionId) => void
+  readonly closeOverlay: (id: SessionId) => void
+  readonly createProbeRef: (id: SessionId, probe: string) => (element: HTMLElement | null) => void
 }
-
-type PanelStoreProps = PropsStore<ReturnType<typeof createSessionPanelStore>>
-type ToggleProps = PropsRuntime<'conversation.session.header.utilities'> & PropsLocale<'workspace'> & PanelStoreProps
 /** Registered panel text and the identity used for order and rendering. */
 export interface PanelSection {
   readonly id: string
@@ -40,8 +38,8 @@ export interface PanelSectionsInjected {
   readonly setSectionOrder: (ids: readonly string[]) => void
 }
 
-type PanelProps = PropsRuntime<'conversation.session.panel'> & PropsLocale<'workspace'> & PanelStoreProps
-  & PropsRenderSlots<'conversation.session.panel.section'> & InjectFace<PanelSectionsInjected>
+type PanelProps = PropsRuntime<'conversation.chat.aside'> & PropsLocale<'workspace'>
+  & PropsRenderSlots<'conversation.session.panel.section'> & InjectFace<PanelSectionsInjected & PanelVisibilityInjected>
 type SectionProps = PropsRuntime<'conversation.session.panel.section'> & PropsLocale<'workspace'>
 
 function panelId(sessionId: SessionId): string {
@@ -53,8 +51,10 @@ function panelId(sessionId: SessionId): string {
  * @param props - Session identity, localized label and shared visibility.
  * @returns The Session header control.
  */
-export function SessionPanelToggle({ sessionId, useStore, actions, t }: ToggleProps) {
-  const open = useStore(state => state.open)
+export function SessionPanelToggle({ sessionId, useVisibility, useDockable, toggle, t }: ToggleProps) {
+  const room = useDockable(state => state.get(sessionId))
+  const visibility = useVisibility(state => state)
+  const open = presentationOf(room === true, visibility, sessionId) !== 'hidden'
   const label = t('panel.title')
   const id = panelId(sessionId)
   return (
@@ -67,7 +67,8 @@ export function SessionPanelToggle({ sessionId, useStore, actions, t }: TogglePr
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         icon={<IconInfoOutlineRegular size={16} />}
-        onClick={() => { actions.setOpen(!open) }}
+        disabled={room === undefined}
+        onClick={() => { toggle(sessionId) }}
       />
     </Tooltip>
   )
@@ -91,6 +92,23 @@ function arrangeSections(sections: readonly PanelSection[], order: readonly stri
 
 function PanelSections({ sessionId, usePanelSections, usePanelSectionOrder, setSectionOrder, renderSlot, t }: PanelProps) {
   const sections = arrangeSections(usePanelSections(value => value), usePanelSectionOrder(value => value))
+  const [dragged, setDragged] = useState<string>()
+  const [drop, setDrop] = useState<{ id: string; placement: 'before' | 'after' }>()
+  const endDrag = (): void => { setDragged(undefined); setDrop(undefined) }
+  const placement = (id: string, event: DragEvent<HTMLElement>): 'before' | 'after' => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return id !== ENVIRONMENT_SECTION_ID && event.clientY <= rect.top + rect.height / 2 ? 'before' : 'after'
+  }
+  const dropSection = (id: string, event: DragEvent<HTMLElement>): void => {
+    if (dragged === undefined) return
+    event.preventDefault()
+    if (dragged !== id) {
+      const ids = sections.map(section => section.id).filter(section => section !== dragged)
+      ids.splice(ids.indexOf(id) + (placement(id, event) === 'after' ? 1 : 0), 0, dragged)
+      setSectionOrder(ids)
+    }
+    endDrag()
+  }
   const firstMovable = sections[0]?.id === ENVIRONMENT_SECTION_ID ? 1 : 0
   const sortable = sections.length - firstMovable > 1
   const move = (index: number, target: number): void => {
@@ -104,11 +122,38 @@ function PanelSections({ sessionId, usePanelSections, usePanelSectionOrder, setS
   return <div className={css.sections}>{sections.map(({ id, label }, index) => {
     const headingId = panelId(sessionId) + '-section-' + encodeURIComponent(id)
     return (
-      <section className={css.section} key={id} aria-labelledby={headingId}>
-        <div className={css.sectionHeading}>
+      <section className={css.section} key={id} aria-labelledby={headingId}
+        data-session-panel-section={id}
+        data-dragging={dragged === id ? '' : undefined}
+        data-drop-target={drop?.id === id ? drop.placement : undefined}
+        onDragOver={(event) => {
+          if (dragged === undefined) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+          setDrop(dragged === id ? undefined : { id, placement: placement(id, event) })
+        }}
+        onDragLeave={(event) => {
+          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+          setDrop(current => current?.id === id ? undefined : current)
+        }}
+        onDrop={(event) => { dropSection(id, event) }}
+      >
+        <div className={css.sectionHeading}
+          draggable={sortable && id !== ENVIRONMENT_SECTION_ID}
+          onDragStart={(event) => {
+            if (!sortable || id === ENVIRONMENT_SECTION_ID || (event.target instanceof Element && event.target.closest('button') !== null)) {
+              event.preventDefault()
+              return
+            }
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData('application/x-dsh-session-panel-section', id)
+            setDragged(id)
+          }}
+          onDragEnd={endDrag}
+        >
           <h3 id={headingId}>{label}</h3>
           {sortable && id !== ENVIRONMENT_SECTION_ID && <div className={css.orderActions}>
-            {([-1, 1] as const).map(direction => {
+            {([-1, 1] as const).map((direction) => {
               const target = index + direction
               const unavailable = target < firstMovable || target >= sections.length
               const name = t(direction === -1 ? 'panel.moveUp' : 'panel.moveDown', { section: label })
@@ -133,20 +178,46 @@ function PanelSections({ sessionId, usePanelSections, usePanelSectionOrder, setS
 /**
  * Render the opened Session panel and return focus to its trigger on dismissal.
  * @param props - Session identity, localized labels, visibility and section outlet.
- * @returns The information panel, or null while closed.
+ * @returns The CSS dock probe and, while docked or opened over the Chat, the information panel.
  */
 export function SessionPanel(props: PanelProps) {
-  const { sessionId, useStore, actions, t } = props
-  const open = useStore(state => state.open)
-  if (!open) return null
+  const { sessionId, useVisibility, useProbes, createProbeRef, closeOverlay, toggle, t } = props
+  const probe = useId()
+  const [probeRef] = useState(() => createProbeRef(sessionId, probe))
+  const fits = useProbes(state => state.get(probe) === true)
+  const visibility = useVisibility(state => state)
+  const presentation = presentationOf(fits, visibility, sessionId)
+  const panel = useRef<HTMLElement>(null)
   const id = panelId(sessionId)
   const headingId = id + '-heading'
-  const close = (document: Document): void => {
-    actions.setOpen(false)
-    document.getElementById(id + '-toggle')?.focus({ preventScroll: true })
-  }
-  return (
-    <aside
+  const close = useCallback((): void => {
+    closeOverlay(sessionId)
+    panel.current?.ownerDocument.getElementById(id + '-toggle')?.focus({ preventScroll: true })
+  }, [closeOverlay, sessionId, id])
+  useEffect(() => {
+    if (presentation !== 'overlay') return
+    const doc = panel.current?.ownerDocument
+    if (doc === undefined) return
+    const composition = observeComposition(doc)
+    const outside = (event: PointerEvent): void => {
+      if (!(event.target instanceof Element) || panel.current?.contains(event.target)
+        || doc.getElementById(id + '-toggle')?.contains(event.target) || event.target.closest('[role=menu]') !== null) return
+      closeOverlay(sessionId)
+    }
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || composition.guards(event) || isBehindModal(panel.current)) return
+      event.preventDefault()
+      close()
+    }
+    doc.addEventListener('pointerdown', outside)
+    doc.addEventListener('keydown', escape)
+    return () => { doc.removeEventListener('pointerdown', outside); doc.removeEventListener('keydown', escape); composition.dispose() }
+  }, [presentation, closeOverlay, sessionId, id, close])
+  return (<>
+    <span ref={probeRef} className={css.dockProbe} data-session-panel-probe="" data-session-panel-reserve={visibility.pinned ? '' : undefined} />
+    {presentation === 'hidden' ? null : <aside
+      ref={panel}
+      data-session-panel={presentation}
       id={id}
       className={css.panel}
       aria-labelledby={headingId}
@@ -155,7 +226,8 @@ export function SessionPanel(props: PanelProps) {
         if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target) || isBehindModal(event.currentTarget)) return
         event.preventDefault()
         event.stopPropagation()
-        close(event.currentTarget.ownerDocument)
+        if (presentation === 'docked') toggle(sessionId)
+        close()
       }}
     >
       <div className={css.header}>
@@ -164,16 +236,16 @@ export function SessionPanel(props: PanelProps) {
           <Button
             size="sm"
             variant="toolbar"
-            autoFocus
+            autoFocus={presentation === 'overlay'}
             aria-label={t('panel.close')}
             icon={<IconCloseOutlineRegular />}
-            onClick={event => close(event.currentTarget.ownerDocument)}
+            onClick={() => { if (presentation === 'docked') toggle(sessionId); close() }}
           />
         </Tooltip>
       </div>
       <PanelSections {...props} />
-    </aside>
-  )
+    </aside>}
+  </>)
 }
 
 /**

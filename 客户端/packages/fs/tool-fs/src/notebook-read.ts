@@ -114,10 +114,10 @@ export function applyNotebookReadTool(ctx: Context, caps: ReadToolCaps): void {
       const limit = args.limit ?? caps.limit
       if (!Number.isSafeInteger(offset) || offset < 0) throw new ToolArgsError(['offset must be a nonnegative safe integer'])
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > caps.limit) throw new ToolArgsError([`limit must be a positive safe integer no greater than ${caps.limit}`])
-      const { target, info } = await resolveRegularReadTarget(ctx, exec, args.file_path)
+      const { fs, target, info } = await resolveRegularReadTarget(ctx, exec, args.file_path)
       try {
         // readBytes enforces the cap while acquiring bytes, including unknown or changing sizes.
-        const bytes = await ctx.fs.readBytes(target, exec.signal, caps.streamMinSize)
+        const bytes = await fs.readBytes(target, exec.signal, caps.streamMinSize)
         let text: string
         try {
           text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
@@ -125,8 +125,8 @@ export function applyNotebookReadTool(ctx: Context, caps: ReadToolCaps): void {
           throw invalid(error instanceof Error ? `expected UTF-8 text: ${error.message}` : 'expected UTF-8 text.')
         }
         const stored = storedCells(text, offset, limit)
-        const value = notebookWindow(ctx.fs.processPath(target), offset, stored.total, stored.cells, caps)
-        const after = await ctx.fs.stat(target, exec.signal)
+        const value = notebookWindow(fs.processPath(target), offset, stored.total, stored.cells, caps)
+        const after = await fs.stat(target, exec.signal)
         if (after?.type !== 'file' || after.version !== info.version) throw new FsError(`cannot read notebook "${target.displayPath}": file changed while it was read`, 'FS_STALE_VERSION')
         if (exec.signal.aborted) throw new FsError('Notebook read was aborted.', 'FS_ABORTED')
         // No await separates version validation and the synchronous observation commit.

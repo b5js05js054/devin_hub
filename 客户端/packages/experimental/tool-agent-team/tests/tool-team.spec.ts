@@ -94,7 +94,7 @@ async function setup(
   if (legacyControl) await ctx.plugin(ToolSubagentControl)
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
-  await ctx.plugin(TeamService)
+  await ctx.plugin(TeamService, { defaultEnabled: true })
   if (selection !== undefined) await ctx.plugin(SubagentModelSelectionConfig, selection)
   const fiber = await ctx.plugin(toolTeam, config)
   const adapter = new MockAdapter(script)
@@ -516,7 +516,7 @@ describe('dsh-tool-team', () => {
     expect(leadPrompt).toContain('FS_STALE_VERSION')
     expect(leadPrompt).toContain('Bash, formatters, code generators, and scripts are not fully protected')
     expect(leadPrompt).toContain('Task readiness never starts an owner')
-    expect(leadPrompt).toContain('returns noProgress immediately')
+    expect(leadPrompt).toContain('wait_agent observes your next-step inbox')
     expect(leadPrompt).not.toContain('Your Team role')
     expect(renderContextSnapshot(leadAssembly)).toContain('You are the Team Lead named "lead".')
 
@@ -713,43 +713,34 @@ describe('dsh-tool-team', () => {
     expect(runtimeContextText(adapter.requests[0]!)).toContain('You are teammate "reviewer".')
   })
 
-  it('returns actionable no-progress output and renders structured wait cancellation', async () => {
-    const inactiveSetup = await setup([textResponse('worker done')])
-    const inactiveSpawn = await execute(inactiveSetup.ctx, inactiveSetup.lead, 'spawn_teammate', {
-      name: 'inactive-worker', description: 'finish immediately', prompt: 'finish',
-    })
-    const inactiveId = spawnedChildId(inactiveSetup.ctx, inactiveSetup.lead, inactiveSpawn)
-    await waitNoAgent(inactiveSetup.ctx, inactiveId)
-    const noProgress = await execute(inactiveSetup.ctx, inactiveSetup.lead, 'wait_agent', { timeout_ms: 3_600_000 })
-    expect(noProgress.isError).toBe(false)
-    expect(JSON.parse(text(noProgress))).toEqual({
-      timedOut: false,
-      noProgress: {
-        reason: 'no-active-peer',
-        message: 'No other Team member is running or provisioning. wait_agent cannot make progress or wake inactive teammates. Re-list with list_agents and team_task_list, then use send_message to wake each required inactive teammate before waiting again.',
-      },
-    })
+  it('waits for pending caller input without consuming it and reports cancellation', async () => {
+    const { ctx, lead } = await setup([])
+    const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'new input' }] })
+    lead.inbox.append('next-step', message)
+    const waitingInput = await execute(ctx, lead, 'wait_agent', { timeout_ms: 3_600_000 })
+    expect(waitingInput.isError).toBe(false)
+    expect(JSON.parse(text(waitingInput))).toEqual({ timedOut: false })
+    expect(lead.inbox.nextStep.map(input => input.id)).toEqual([message.id])
     for (const timeout_ms of [9_999, 3_600_001, Number.MAX_SAFE_INTEGER + 1]) {
-      const invalid = await execute(inactiveSetup.ctx, inactiveSetup.lead, 'wait_agent', { timeout_ms })
+      const invalid = await execute(ctx, lead, 'wait_agent', { timeout_ms })
       expect(invalid.isError).toBe(true)
-      expect(text(invalid)).toContain('timeoutMs must be an integer from 10000 through 3600000')
+      expect(invalid.error?.info?.code).toBe('WAIT_INVALID_TIMEOUT')
     }
 
-    const activeSetup = await setup(['hang'])
-    const activeSpawn = await execute(activeSetup.ctx, activeSetup.lead, 'spawn_teammate', {
-      name: 'active-worker', description: 'stay active', prompt: 'wait',
+    const other = await setup([])
+    const entered = Promise.withResolvers<void>()
+    other.ctx.on('tools/execute', (exec, next) => {
+      const result = next()
+      if (exec.name === 'wait_agent') entered.resolve()
+      return result
     })
-    const activeId = spawnedChildId(activeSetup.ctx, activeSetup.lead, activeSpawn)
-    await waitRunning(activeSetup.ctx, activeId)
     const controller = new AbortController()
-    const waiting = execute(activeSetup.ctx, activeSetup.lead, 'wait_agent', { timeout_ms: 10_000 }, controller.signal)
-    await new Promise(resolve => setTimeout(resolve, 0))
-    controller.abort({ kind: 'user' })
+    const waiting = execute(other.ctx, other.lead, 'wait_agent', { timeout_ms: 10_000 }, controller.signal)
+    await entered.promise
+    controller.abort(new DOMException('cancel wait', 'AbortError'))
     const aborted = await waiting
     expect(aborted.isError).toBe(true)
-    expect(text(aborted)).toBe("Error: wait_agent aborted: { kind: 'user' }")
-    await execute(activeSetup.ctx, activeSetup.lead, 'interrupt_agent', { target: 'active-worker' })
-    await waitNoAgent(activeSetup.ctx, activeId)
+    expect(aborted.error?.info?.code).toBe('ABORTED')
   })
 
   it('adapts roster, mailbox, wait, and task CAS operations to canonical JSON', async () => {
@@ -801,18 +792,28 @@ describe('dsh-tool-team', () => {
     expect(stale.isError).toBe(true)
     expect(text(stale)).toContain('stale team task')
 
-    const wait = execute(ctx, lead, 'wait_agent', { timeout_ms: 10_000 })
-    const completedCall = new Promise<Awaited<ReturnType<typeof execute>>>((resolve, reject) => {
-      setTimeout(() => {
-        void execute(ctx, child, 'team_task_update', {
-          task_id: task.id,
-          expected_revision: 2,
-          action: 'complete',
-        }).then(resolve, reject)
-      }, 0)
+    const enteredWait = Promise.withResolvers<void>()
+    ctx.on('tools/execute', (exec, next) => {
+      const result = next()
+      if (exec.name === 'wait_agent') enteredWait.resolve()
+      return result
     })
-    await expect(wait).resolves.toMatchObject({ isError: false })
-    expect((await completedCall).isError).toBe(false)
+    let waitFinished = false
+    const wait = execute(ctx, lead, 'wait_agent', { timeout_ms: 10_000 }).then(result => {
+      waitFinished = true
+      return result
+    })
+    await enteredWait.promise
+    const completedCall = await execute(ctx, child, 'team_task_update', {
+      task_id: task.id, expected_revision: 2, action: 'complete',
+    })
+    expect(completedCall.isError).toBe(false)
+    expect(waitFinished).toBe(false)
+    lead.inbox.append('next-step', createUserMessage({ source: { kind: 'user' },
+      content: [{ type: 'text', text: 'review completed task' }] }))
+    const waited = await wait
+    expect(waited.isError).toBe(false)
+    expect(JSON.parse(text(waited))).toEqual({ timedOut: false })
 
     const childInterrupt = await execute(ctx, child, 'interrupt_agent', { target: 'json-worker' })
     expect(childInterrupt.isError).toBe(true)
@@ -880,16 +881,18 @@ describe('dsh-tool-team', () => {
       owner: 'fork-worker',
     })).isError).toBe(true)
 
-    const wait = execute(ctx, lead, 'wait_agent', {})
-    const wake = new Promise<Awaited<ReturnType<typeof execute>>>((resolve, reject) => {
-      setTimeout(() => {
-        void execute(ctx, lead, 'team_task_create', {
-          subject: 'wake', description: 'wake default wait',
-        }).then(resolve, reject)
-      }, 0)
+    const enteredWait = Promise.withResolvers<void>()
+    ctx.on('tools/execute', (exec, next) => {
+      const result = next()
+      if (exec.name === 'wait_agent') enteredWait.resolve()
+      return result
     })
+    const wait = execute(ctx, lead, 'wait_agent', {})
+    await enteredWait.promise
+    const wake = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'wake default wait' }] })
+    lead.inbox.append('next-step', wake)
     expect((await wait).isError).toBe(false)
-    expect((await wake).isError).toBe(false)
+    expect(lead.inbox.nextStep).toContainEqual(wake)
 
     await execute(ctx, lead, 'interrupt_agent', { target: 'fork-worker' })
     await vi.waitFor(() => { expect(ctx.agents.get(childId)).toBeUndefined() }, { timeout: 5_000 })

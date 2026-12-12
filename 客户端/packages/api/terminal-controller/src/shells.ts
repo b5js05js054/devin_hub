@@ -10,7 +10,7 @@ import type { TerminalShell } from './types.ts'
  * @returns one verified shell; a declared default that cannot resolve rejects.
  */
 export async function resolveShell(
-  subprocess: SubprocessRuntime, configured: TerminalShell | undefined, signal: AbortSignal,
+  subprocess: Pick<SubprocessRuntime, 'terminalEnvironment' | 'resolveExecutable'>, configured: TerminalShell | undefined, signal: AbortSignal,
 ): Promise<TerminalShell> {
   let shell = configured
   if (shell === undefined) {
@@ -44,7 +44,7 @@ function shellKind(path: string): string {
  * @returns installed shells with the default first, keeping the earliest entry per name; transport failures reject.
  */
 export async function discoverShells(
-  subprocess: SubprocessRuntime, configured: TerminalShell | undefined,
+  subprocess: Pick<SubprocessRuntime, 'terminalEnvironment' | 'resolveExecutable'>, configured: TerminalShell | undefined,
   candidates: readonly string[], signal: AbortSignal,
 ): Promise<TerminalShell[]> {
   const preferred = await resolveShell(subprocess, configured, signal)

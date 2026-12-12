@@ -33,6 +33,8 @@ Every operation that reaches Platform takes the calling UI's `AccountClientMetad
 
 The controller forwards operations to the account service and maintains no independent account state.
 
+`account.getNotifications(client)`, `account.getNotificationContent(id, client)`, and `account.reportNotificationEvent(id, event, client)` expose the [account notification operations](../../credentials/deepseek-account/README.md#use-this-package) through ordinary authenticated Remote dispatch. Only the provider validates notification HTTP responses or decides grant removal. The controller starts no polling or event reporting, and credentials remain Host-only.
+
 <a id="further-exploration"></a>
 ## Further Exploration
 

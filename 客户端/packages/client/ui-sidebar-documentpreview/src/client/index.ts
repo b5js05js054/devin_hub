@@ -20,6 +20,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-files/remote'
 import type { WorkspaceFileParams } from '@deepseek-ai/dsh-api-workspace-files/client'
+import type {} from '@deepseek-ai/dsh-client-ui-file-actions/client'
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { TextPreview } from './TextPreview.tsx'
 import type { TextPreviewInjected } from './TextPreview.tsx'
 import { TextTitle } from './TextTitle.tsx'
@@ -50,6 +52,7 @@ export type { ReadDocumentBytes, DocumentFileBytes, ReadWorkspaceFilePage, Sessi
 export type { TextPage, TextState, TextStore, TextTabState } from './store.ts'
 export type { DocumentContent, DocumentPreviewProps, DocumentTextPage } from './document/contract.ts'
 export type { DocumentLoadMode, DocumentPreviewDefinition } from './document/registry.ts'
+export type { OfficeNativeOwner } from './office/OfficeBody.tsx'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -106,9 +109,13 @@ export function apply(ctx: ClientContext): void {
         'sidebar.right.tab.document.unpreviewable': { kind: 'list', scope: 'session' },
         'sidebar.right.tab.document.action': { kind: 'keyed', scope: 'session', inject: { hooks: { tabInfo: documentTabInfoFactory } } },
       },
-      inject: (sessionId, actions): TextPreviewInjected => ({
-        ...face(sessionId, actions), hooks: { documentPreviews: source },
-      }),
+      inject: (sessionId, actions): TextPreviewInjected => {
+        const files = ctx.get('fileActions')
+        return {
+          ...face(sessionId, actions), hooks: { documentPreviews: source },
+          saveOriginal: files === undefined ? undefined : (source, mode, signal) => files.save(source, mode, signal),
+        }
+      },
     },
     TextPreview,
   )), 'ui-sidebar-documentpreview: text body')

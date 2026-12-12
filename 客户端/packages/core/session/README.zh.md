@@ -37,6 +37,12 @@ ctx.sessions.get(sessionId)      // the live session
 ctx.sessions.list()              // every live session, in creation order
 ```
 
+### 从独立数据构造
+
+`Session.fromData(data, { mode: 'create' | 'restore' }, projections?)` 与 `Session.create()`、`Session.fromRestore()` 保持同一个 `Session` 类。它只构造尚未发布的 Session，不进入 store、打开存储或创建 Agent。调用方将事件修改权独占交给该 Session，在发布前刷新数据，并在生命周期结束后关闭数据。`session.readonlyView()` 返回数据缓存的只读视图，旧构造入口则提供转发视图。`readEvents(from?, to?)` 捕获不可变的半开区间，不执行 I/O。
+
+现有 `SessionStore`、`create`、`prepare`、`enter` 和 `announce` 保持身份及生命周期顺序。数据驱动的追加先提交数据，再发布 `session/event`；数据拒绝写入时，Session 日志不变。
+
 ### 追加与派生
 
 `session.append(type, data, opts?)` 提交一个类型化事件——它先快照并冻结载荷、校验其为无损 JSON，再通知观察者。`session.deriveMessages()` 把日志投影为模型看到的 `Message[]`，采用增量且有缓存的方式：

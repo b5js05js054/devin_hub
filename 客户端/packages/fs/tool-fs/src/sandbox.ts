@@ -14,7 +14,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { ESCALATION_TARGETS, approveEscalation, escalationHintMarker, sandboxDenialMarker, sandboxPermissionsDescription, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
-import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import type { ExecutionWorld } from '@deepseek-ai/dsh-execution-world'
+import { ExecutionWorldError } from '@deepseek-ai/dsh-execution-world'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { FsError } from '@deepseek-ai/dsh-fs'
 
 /** The two escalation arguments a mutating tool may carry (advertised only under a confining backend). */
@@ -37,14 +40,11 @@ export interface EscalationSchemaFields {
 export class FsSandboxController {
   /** The escalation targets this composition advertises (`[]` when no confining backend is mounted). */
   readonly escalationModes: readonly SandboxMode[]
-  /** Shared per-session policy resolver, required by a confining backend. */
-  private readonly policy: SandboxPolicyService | undefined
 
   constructor(private readonly ctx: Context) {
     const defaultMode = ctx.fs.sandboxMode
     this.escalationModes = defaultMode === undefined ? [] : ESCALATION_TARGETS
-    this.policy = defaultMode === undefined ? undefined : ctx.get('sandboxPolicy')
-    if (defaultMode !== undefined && this.policy === undefined) {
+    if (defaultMode !== undefined && ctx.get('sandboxPolicy') === undefined) {
       throw new Error('tool-fs: the mounted filesystem confines but ctx.sandboxPolicy is missing')
     }
   }
@@ -81,19 +81,25 @@ export class FsSandboxController {
    * @param toolName - the mutating tool's name, for the approval audit trail.
    * @param args - the call's escalation arguments.
    * @param exec - the tool-execution context (agent, callId, signal).
+   * @param world - filesystem and standing policy captured by this execution.
    * @returns the policy to pass to the mutation, or undefined for an
    *   unsandboxed backend.
    */
-  async resolvePolicy(toolName: string, args: FsEscalationArgs, exec: ToolExecution): Promise<SandboxExecutionPolicy | undefined> {
+  async resolvePolicy(
+    toolName: string, args: FsEscalationArgs, exec: ToolExecution, world: ExecutionWorld,
+  ): Promise<SandboxExecutionPolicy | undefined> {
     validateEscalationArgs(args.sandbox_permissions, args.justification)
-    const standingPolicy = this.policy?.resolve({ ...exec.agent ? { session: exec.agent.session } : {} })
+    const standingPolicy = world.fs.sandboxMode === undefined ? undefined : world.sandboxPolicy
+    if (world.fs.sandboxMode !== undefined && standingPolicy === undefined) {
+      throw new ExecutionWorldError('WORLD_CAPABILITY_UNAVAILABLE', 'The selected filesystem confines mutations but has no paired sandbox policy.')
+    }
     if (args.sandbox_permissions === undefined || args.justification === undefined) {
       return standingPolicy
     }
-    if (this.escalationModes.length === 0) {
-      throw new Error('sandbox_permissions is not available in this composition (no sandboxing filesystem to escalate)')
+    if (this.escalationModes.length === 0 || standingPolicy === undefined) {
+      throw new HarnessError('sandbox_permissions is not available in this composition (no sandboxing filesystem to escalate)', 'SANDBOX_ESCALATION_UNAVAILABLE')
     }
-    const policy = standingPolicy as SandboxExecutionPolicy
+    const policy = standingPolicy
     const approvedMode = await approveEscalation(
       { requestedMode: args.sandbox_permissions, justification: args.justification, effectiveMode: policy.mode, subject: 'operation' },
       {
@@ -125,7 +131,8 @@ export class FsSandboxController {
     if (!(error instanceof FsError) || error.code !== 'FS_SANDBOX_DENIED') return error
     // A FS_SANDBOX_DENIED only arises under a confining backend, whose tool
     // path always resolves a policy before mutation.
-    const mode = (policy as SandboxExecutionPolicy).mode
-    return new FsError(`${sandboxDenialMarker(mode)}\n${escalationHintMarker('operation')}`, 'FS_SANDBOX_DENIED', { cause: error })
+    if (policy === undefined) return error
+    const hint = this.escalationModes.length === 0 ? '' : `\n${escalationHintMarker('operation')}`
+    return new FsError(`${sandboxDenialMarker(policy.mode)}${hint}`, 'FS_SANDBOX_DENIED', { cause: error })
   }
 }

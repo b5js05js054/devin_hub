@@ -1,0 +1,5 @@
+- id: manager
+  name: cordis:detailManager
+  config:
+    detailMaxBytes: 1024
+    detailImageMaxBytes: 32

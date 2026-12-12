@@ -14,6 +14,7 @@ import * as systemPromptPlugin from '@deepseek-ai/dsh-system-prompt'
 import * as toolsPlugin from '@deepseek-ai/dsh-tools'
 import * as fsPlugin from '@deepseek-ai/dsh-fs-local'
 import * as toolFsPlugin from '@deepseek-ai/dsh-tool-fs'
+import Worlds from '@deepseek-ai/dsh-execution-world'
 import * as sessionPlugin from '@deepseek-ai/dsh-session'
 import * as sessionProjectionPlugin from '@deepseek-ai/dsh-session-projection'
 import * as workingDirectoryPlugin from '@deepseek-ai/dsh-working-directory'
@@ -52,6 +53,7 @@ describe('session-reference real Loader composition', () => {
       ['@deepseek-ai/dsh-system-prompt', systemPromptPlugin],
       ['@deepseek-ai/dsh-tools', toolsPlugin],
       ['@deepseek-ai/dsh-fs-local', fsPlugin],
+      ['@deepseek-ai/dsh-execution-world', Worlds],
       ['@deepseek-ai/dsh-tool-fs', toolFsPlugin],
       ['@deepseek-ai/dsh-session-query-sqlite', queryPlugin],
       ['@deepseek-ai/dsh-session-reference', referencePlugin],

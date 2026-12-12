@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/util/file-drag/README.md
+/deepseek-ai-dsh-util-file-drag:
+  en: 14576e00ef611dc8
+  zh: 5025097fae022087
+/deepseek-ai-dsh-util-file-drag/summary:
+  en: edac34fe7c9f25ae
+  zh: 353ff3a79a0e11e3
+/deepseek-ai-dsh-util-file-drag/model-experience:
+  en: fa84e84a70f5d2e4
+  zh: 276815d28aad77be
+/deepseek-ai-dsh-util-file-drag/known-limitations-and-deferred-work:
+  en: c3e2b17b9eefcdd7
+  zh: 343dd8b23835e438

@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/client-ui-environment/README.md
+/execution-environment-selector:
+  en: 726569eb2bc38e89
+  zh: 5f868500e973e62e
+/execution-environment-selector/use-this-package:
+  en: 01b77e613e3fcb08
+  zh: e073b665fe8ec146
+/execution-environment-selector/access-and-failures:
+  en: 8967c29748f9f0f4
+  zh: 94d335e2c8d82728
+/execution-environment-selector/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/execution-environment-selector/model-experience/explicit-host-selection:
+  en: e89c33d01ef814ff
+  zh: 27e7bd2e30e56dd3
+/execution-environment-selector/model-experience/explicit-host-selection/what-the-model-sees:
+  en: 092f889dcdef2767
+  zh: 87a83456f278363e
+/execution-environment-selector/model-experience/explicit-host-selection/token-effect:
+  en: 1e7e9d1d43145ea9
+  zh: 9b604c8d6b80d706
+/execution-environment-selector/model-experience/explicit-host-selection/kv-cache-effect:
+  en: c29ad869e1168db2
+  zh: 9d1d12c38e7b7ed2
+/execution-environment-selector/known-limitations-and-deferred-work:
+  en: 146fd07be4c63894
+  zh: 9f46313a1d381e7f

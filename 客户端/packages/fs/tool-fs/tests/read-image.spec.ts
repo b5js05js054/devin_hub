@@ -6,7 +6,11 @@
  * regression that `read` keeps its text-only contract.
  */
 
-import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import Worlds from '@deepseek-ai/dsh-execution-world'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session/types'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -108,13 +112,15 @@ interface SetupOptions {
 async function setup(options: SetupOptions = {}) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
-  provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime, { mode: options.toolMode ?? 'native' })
   if (options.toolMode === 'ptc') {
     await ctx.plugin(FakeRuntime)
   }
   await ctx.plugin(LocalFileSystem, { cwd: dir })
+  await ctx.plugin(SessionProjections)
+  await ctx.plugin(WorkingDirectory, { defaultDirectory: dir })
+  await ctx.plugin(Worlds)
   await ctx.plugin(FsPolicy)
   if (options.attachments !== false) {
     await ctx.plugin(LocalAttachmentStore, { dshHome: home, ...options.storeConfig })
@@ -133,15 +139,13 @@ async function setup(options: SetupOptions = {}) {
 
 /** A fake calling agent pinned to one routed provider/model. */
 function agentOn(model: string | undefined, provider = 'visual', messages: readonly Message[] = []): object {
-  return {
-    options: {},
-    session: {
-      header: { cwd: dir },
-      requestHeader: () => (model === undefined ? undefined : { config: { provider, model } }),
-      deriveMessages: () => [...messages],
-      append: () => undefined,
-    },
-  }
+  const id = SessionId('image-reader')
+  const session = Session.create(id, undefined, { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd: dir, isSeeded: false })
+  Object.assign(session, {
+    requestHeader: () => (model === undefined ? undefined : { config: { provider, model } }),
+    deriveMessages: () => [...messages],
+  })
+  return { options: {}, session }
 }
 
 let callCounter = 0
@@ -151,7 +155,7 @@ function call(ctx: Context, name: string, args: unknown, agent?: object) {
     callId: ToolCallId(`img-call-${++callCounter}`),
     name,
     arguments: args,
-    ...agent ? { agent: agent as never } : {},
+    ...agent ? { agent: Object.assign(agent, { ctx }) as never } : {},
   })
 }
 
@@ -285,7 +289,7 @@ describe('read_image happy path', () => {
     const ctx = await setup()
     const agent = {
       options: { provider: 'visual', model: 'vision-model' },
-      session: { header: { cwd: dir }, requestHeader: () => undefined },
+      session: (agentOn(undefined) as { session: Session }).session,
     }
     const result = await readImage(ctx, { file_path: 'red.png' }, agent)
     expect(result.isError).toBe(false)
@@ -785,10 +789,12 @@ describe('registration surface', () => {
   it('withdraws and restores image-only registration with the attachment store', async () => {
     const ctx = new Context()
     try {
-      provideWorkingDirectoryFixture(ctx)
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
       await ctx.plugin(LocalFileSystem, { cwd: dir })
+      await ctx.plugin(SessionProjections)
+      await ctx.plugin(WorkingDirectory, { defaultDirectory: dir })
+      await ctx.plugin(Worlds)
       const attachment = await ctx.plugin(LocalAttachmentStore, { dshHome: home })
       const plugin = await ctx.plugin(ToolFs, { read: false, write: false, edit: false })
       const names = () => ctx.tools.schemas().map(tool => tool.name).sort()
@@ -806,10 +812,12 @@ describe('registration surface', () => {
 
   it('withdraws read_image when the tool-fs fiber or the attachment store is disposed (HMR safety)', async () => {
     const ctx = new Context()
-    provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime, { mode: 'native' })
     await ctx.plugin(LocalFileSystem, { cwd: dir })
+    await ctx.plugin(SessionProjections)
+    await ctx.plugin(WorkingDirectory, { defaultDirectory: dir })
+    await ctx.plugin(Worlds)
     await ctx.plugin(FsPolicy)
     const attachmentsFiber = await ctx.plugin(LocalAttachmentStore, { dshHome: home })
     const toolFsFiber = await ctx.plugin(ToolFs)

@@ -33,6 +33,7 @@ it('keeps one reference per View until the final committed root of a retired Vie
   const view = new SidebarSessionView(A, r.sessions, disposed, changed)
   owners.push(view)
   await view.reference.ready
+  expect(r.sessions.retainInfo(A).getSnapshot().retainedFacets?.conversation).toBe(1)
   const release = vi.spyOn(view.reference, 'release')
   const firstMount = view.mount()
   const secondMount = view.mount()

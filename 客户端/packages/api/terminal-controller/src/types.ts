@@ -52,6 +52,24 @@ export interface WebTerminalInfo {
   readonly state: 'running' | 'exited' | 'failed'
   readonly exitCode: number | null
   readonly error?: string
+  /** Creator; absent in older metadata means user. */
+  readonly origin?: 'user' | 'agent'
+  /** Input owner; absent means user. First human write permanently replaces agent control. */
+  readonly control?: 'user' | 'agent'
+  /** File policy the Agent shell launched under; absent for user shells. */
+  readonly sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access'
+}
+
+/** A newest-relative window of already rendered terminal text. */
+export interface TerminalScreenRequest { readonly offset: number; readonly count: number; readonly maxBytes: number }
+
+/** Screen text after terminal escape sequences and wrapping have been applied. */
+export interface TerminalScreenPage {
+  readonly text: string
+  readonly totalLines: number
+  readonly lineBegin: number
+  readonly lineEnd: number
+  readonly truncated: boolean
 }
 
 /** Create is idempotent for an open identity; closed identities cannot be recreated. */

@@ -8,6 +8,9 @@
     "src"
   ],
   "references": [
+    { "path": "../../packages/client/ui-file-actions" },
+    { "path": "../../packages/client/ui-file-drag" },
+    { "path": "../../packages/util/file-drag" },
     {
       "path": "../../packages/browser-use/browser-use"
     },

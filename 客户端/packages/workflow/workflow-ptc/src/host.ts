@@ -296,7 +296,7 @@ export class PtcWorkflowRun implements WorkflowRun {
         throw new Error(`workflow runtime cannot enforce the ${this.policy.mode} file policy`)
       }
       const outcome = await this.runtime.run(this.runtime.resolve({
-        program: this.runtime.programFormat === 'repl' ? `await (async () => {\n${PROGRAM}\n})()` : PROGRAM,
+        program: this.runtime.programFormat === 'repl' || this.runtime.programFormat === 'script' ? `await (async () => {\n${PROGRAM}\n})()` : PROGRAM,
         bindings: [{ global: 'workflowHost', functions: this.bindings() }],
         cwd,
         ...this.runtime.sandboxMode === undefined ? {} : { sandboxPolicy: this.policy },

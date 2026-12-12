@@ -175,18 +175,18 @@ describe('prepareCompletion', () => {
     })
   })
 
-  it('uses the remaining combined budget for invalid-output diagnostics', () => {
+  it('preserves invalid-output for host combined accounting after the log budget is exhausted', () => {
     expect(prepareCompletion(() => 1, 4, 64)).toEqual({
-      error: { kind: 'output-limit', message: 'outer output exceeded 64 bytes' },
+      error: { kind: 'invalid-output', message: 'program completion must be lossless JSON' },
     })
   })
 })
 
 describe('prepareException', () => {
-  it('passes a fitting diagnostic and rejects one byte over without carrying its text', () => {
+  it('preserves a diagnostic fitting the full budget so the host can crop earlier logs', () => {
     expect(prepareException('boom', 6, 64)).toEqual({ error: { kind: 'exception', message: 'boom' } })
     expect(prepareException('boom', 5, 64)).toEqual({
-      error: { kind: 'output-limit', message: 'outer output exceeded 64 bytes' },
+      error: { kind: 'exception', message: 'boom' },
     })
   })
 
@@ -363,7 +363,7 @@ describe('runProgram', () => {
     expect(barePort.done()).toEqual({ type: 'done', error: { kind: 'exception', message: 'bare' } })
   })
 
-  it('replaces giant thrown strings and Error stacks before posting the done message', async () => {
+  it('bounds giant thrown strings and Error stacks without replacing the exception kind', async () => {
     const rawPort = new FakePort()
     await runProgram(rawPort, {
       maxOutputBytes: 64,
@@ -371,8 +371,8 @@ describe('runProgram', () => {
       namespaces: [],
     }, fakeStreams())
     expect(rawPort.done()).toEqual({
-      type: 'done',
-      error: { kind: 'output-limit', message: 'outer output exceeded 64 bytes' },
+      type: 'done', outputTruncated: true,
+      error: { kind: 'exception', message: 'x'.repeat(60) },
     })
 
     const stackPort = new FakePort()
@@ -382,8 +382,8 @@ describe('runProgram', () => {
       namespaces: [],
     }, fakeStreams())
     expect(stackPort.done()).toEqual({
-      type: 'done',
-      error: { kind: 'output-limit', message: 'outer output exceeded 64 bytes' },
+      type: 'done', outputTruncated: true,
+      error: { kind: 'exception', message: 'Error: ' + 'x'.repeat(53) },
     })
   })
 

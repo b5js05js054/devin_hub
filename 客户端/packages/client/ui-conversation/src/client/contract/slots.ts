@@ -140,6 +140,21 @@ export interface MessageImagesContentInput extends MessageImagesOwnerProps {
   readonly labels?: MessageImageLabels
 }
 
+/** Literal quote presentation without interpreting references or Markdown. */
+export interface QuotePreviewInput {
+  readonly text: string
+  readonly summary?: import('./draft-editor.ts').QuoteSummary | undefined
+  readonly removal?: { readonly label: string; readonly onRemove: () => void } | undefined
+}
+
+/** Selection action owned by a quotation plugin; callbacks recheck the live selection before insertion. */
+export interface QuoteSelectionInput {
+  readonly readText: () => string | null
+  readonly clearSelection: () => void
+  readonly insertQuote: (text: string) => boolean
+  readonly dismiss: () => void
+}
+
 /** Transform inputs and independently controlled rendering behavior. */
 export interface UserTextInput extends UserTextDocumentInput {
   /** Enable renderer-owned reference actions; omitted values keep references read-only. */
@@ -174,6 +189,8 @@ export type UseConversationViews = SnapshotSelectorHook<readonly ViewTab[]>
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotFactoryMap {
+    /** Literal quote display shared by composer decorators and sent UserText nodes. */
+    'conversation.quote.preview': { scope: 'root'; props: QuotePreviewInput }
     /** Parse one original text and render its business nodes through the owned keyed Slot. */
     'conversation.user.text': {
       scope: 'session'
@@ -192,6 +209,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 
   interface SlotMap {
+    /** Chat-owned floating edge layer; declared here so its occupants need no reverse Chat dependency. */
+    'conversation.chat.aside': { kind: 'list'; scope: 'session'; owner: object }
     /** One business-owned inline renderer for a pure JSON text node. */
     'conversation.user.text.node': {
       kind: 'keyed'
@@ -208,8 +227,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       scope: 'session'
       owner: { view?: string }
     }
-    /** Optional information panel alongside the main Conversation body. */
-    'conversation.session.panel': { kind: 'single'; scope: 'session' }
+    /** Quotation action admitted by the current main Chat's native selection. */
+    'conversation.quote.selection': { kind: 'single'; scope: 'session'; owner: QuoteSelectionInput }
     /** Resident navigation container, including when no Session is selected. */
     'conversation.header': { kind: 'single'; scope: 'session-maybe' }
     /** Strict per-Session title, actions, and View navigation. */
@@ -312,6 +331,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
         'conversation.composer': { kind: 'chain'; scope: 'session' }
         'conversation.composer.bar': { kind: 'single'; scope: 'session-maybe' }
         'conversation.input.dock': { kind: 'list'; scope: 'session' }
+        'conversation.quote.selection': { kind: 'single'; scope: 'session' }
         'conversation.hero.brand.mark': { kind: 'single'; scope: 'root' }
         'conversation.hero.workspace': { kind: 'single'; scope: 'root' }
         'conversation.hero.agentPreset': { kind: 'single'; scope: 'session-maybe' }
@@ -409,7 +429,7 @@ export type ConvViewProps = PropsRuntime<'conversation.view'>
 export interface ConversationInjected {
   /** Connect and open a blank Session in the selected Workspace. */
   selectWorkspace: (workspaceId: WorkspaceId) => Promise<void>
-  /** Appends the selected reply text as Markdown to the current main Session's draft. */
+  /** Inserts selected reply text as one quote atom in the current main Session's draft; submission encodes Markdown. */
   appendQuote: (text: string) => boolean
   /** Session-addressed composer block source, or the stable absent source. */
   hooks: { composerBlock: ObservableSnapshot<ComposerBlock | undefined> }
@@ -544,7 +564,7 @@ export interface HeroBrandMarkOwnerProps {
 /** Full props of the resident optional-Session Conversation shell. */
 export type ConversationSlotProps =
   PropsRuntime<'main.conversation'>
-  & PropsRenderSlots<'conversation.header' | 'conversation.session.panel'>
+  & PropsRenderSlots<'conversation.header'>
   & PropsRenderFactories
 
 /** Inputs shared by main and embedded Conversation content occurrences. */

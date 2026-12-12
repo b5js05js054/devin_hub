@@ -15,6 +15,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ShortcutCommandId, ShortcutFixedCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { UiConversation } from './conversation/assembly.ts'
+import { QuotePreview } from './QuotePreview.tsx'
 import { UserText, PlainUserText, SessionReference } from './user-text/UserText.tsx'
 import { sessionReferenceRule } from './user-text/session-reference-rule.ts'
 import { collapseWhitespaceRule, trimWhitespaceRule } from './user-text/whitespace-rules.ts'
@@ -71,10 +72,10 @@ export interface Config {
   maxConcurrentFileUploads?: number
 }
 
-/** Validated Conversation runtime configuration. */
-export const Config: z<Config> = z.object({
-  maxConcurrentFileUploads: z.natural().min(1).default(2),
-})
+// The Host owns the synced conversation schema. Validate the upload limit
+// locally so the browser entry can receive the Host's preference references.
+const uploadConcurrency = z.natural().min(1).default(2)
+type SyncedUploadConfig = { readonly maxConcurrentFileUploads?: { get(): number | undefined } }
 
 // Stable no-session sources keep the renderer's observable-hook cache and
 // hook order unchanged across current-Session transitions.
@@ -157,17 +158,19 @@ function concreteConversation(ctx: Context): ConversationController {
 /**
  * Mount the Conversation core and target-neutral presentation.
  * @param ctx - Client root context.
+ * @param config - Host-synced references or plain options for a direct mount.
  */
-export function apply(ctx: Context, config: Config = Config({})): void {
+export function apply(ctx: Context, config: Config | SyncedUploadConfig = {}): void {
   const sessions = ctx.sessions
   const slots = ctx.slots
-  // Schemastery's field default is materialized before Cordis calls apply.
-  const maxConcurrentFileUploads = config.maxConcurrentFileUploads as number
+  const limit = config.maxConcurrentFileUploads
+  const maxConcurrentFileUploads = uploadConcurrency(typeof limit === 'object' ? limit.get() : limit)
   const workspaceNavigation = ctx.get('uiWorkspace') as unknown as WorkspaceNavigation
   const uiConversation = new UiConversation(ctx, sessions)
   uiConversation.userText.register(sessionReferenceRule)
   uiConversation.userText.register(collapseWhitespaceRule)
   uiConversation.userText.register(trimWhitespaceRule)
+  slots.registerFactory({ name: 'conversation.quote.preview', scope: 'root' }, QuotePreview)
   slots.registerFactory({
     name: 'conversation.user.text',
     scope: 'session',
@@ -361,7 +364,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     name: 'main.conversation',
     children: {
       'conversation.header': { kind: 'single', scope: 'session-maybe' },
-      'conversation.session.panel': { kind: 'single', scope: 'session' },
     },
   }, ConversationRoot)
 
@@ -374,6 +376,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       'conversation.composer': { kind: 'chain', scope: 'session' },
       'conversation.composer.bar': { kind: 'single', scope: 'session-maybe' },
       'conversation.input.dock': { kind: 'list', scope: 'session' },
+      'conversation.quote.selection': { kind: 'single', scope: 'session' },
       'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
       'conversation.hero.workspace': { kind: 'single', scope: 'root' },
       'conversation.hero.agentPreset': { kind: 'single', scope: 'session-maybe' },

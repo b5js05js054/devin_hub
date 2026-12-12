@@ -41,6 +41,8 @@ Mount alongside `fs`, `sessionProjections`, and `systemPrompt`. `defaultDirector
 
 The Session projection owns the effective directory and exposes it in Session observations, so cold readers can use it without activating an Agent; the header continues to identify the original project. Changes serialize per Session, validate through the filesystem provider, check cancellation and Agent lifetime, commit an event, and queue a user-context notice. If notice queuing fails after commit, the operation returns the committed directory and logs a warning; the next request or resume still receives the required directory context. Prompt assembly validates the current directory before publishing its required context contribution. Existing processes and sandbox grants keep their independent ownership. The [service implementation](src/index.ts) defines the API.
 
+`capture(agent, signal)` synchronously retains the committed directory and filesystem without I/O. Its returned resolver validates that fixed directory on demand. An unavailable directory recovers to the original project or deployment fallback; recovery commits only while the Session still selects the captured directory, so an older operation cannot replace a newer selection. `ensure` retains its current-directory validation behavior.
+
 No runtime invariant companion is published because the service reads its only directory state from the Session projection and checks filesystem validity at use.
 
 </details>

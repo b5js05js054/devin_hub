@@ -49,6 +49,16 @@ Every graph carries the Host release identity as `release`: this package's `vers
 
 The shell seeds a frozen module table ([`PLATFORM_MODULES`](../web/README.md#the-shared-module-table)); every dynamic bundle resolves its externals against exactly that baseline. `dsh.client.external` adds only exact non-baseline requests, each answered by the dynamic package row it names or an exact static-table key. Type-only imports are erased and create no request. Composition rejects malformed requests, missing suppliers, self-requests, and synchronous request cycles.
 
+### Public volatile configuration
+
+Client Modules projects only top-level Host Config fields marked `volatile()`, removes `role('secret')` positions at every declared depth and drops undeclared properties. Unknown object schemas authorize no data; approved values must round-trip through JSON. The public `graph()` and unattributed index injections carry safe schema defaults. `graphForPrincipal(principal)` returns effective values only for an authenticated owner; absent, expert, BaiLan and other non-owner principals receive defaults. Carriers must select the per-principal graph both initially and for live updates.
+
+A Client entry without its own Config schema receives read-only observable field references through `apply`; the types and read semantics belong to [Client Config](../config/README.md). The page controller updates every changed field before notifying any subscriber, does not restart a plugin for a value-only graph update and stops updating an activation when its teardown begins.
+
+### Explicit script isolation
+
+A Host Loader row opts in with `__unstable_enable_client_isolation: script`; omission or null retains the existing main-page behavior. Isolated rows never join a main-page combo or fall back to it when a provider is missing. The graph must include both [script-realm](../script-realm/README.md) and [script-realm-iframe](../script-realm-iframe/README.md); stage-one rows cannot request isolation. A package and its dynamic chunks reuse one iframe across code replacement. Removal waits for plugin effects, then evicts its unused module and frame. Page disposal releases every remaining environment. This is script-global isolation, not a security sandbox or a promised operating-system process.
+
 ### Build requirements
 
 The host serves built client bundles, so `pnpm run build` must have produced each `lib/client.js` before launch; a missing bundle fails activation loudly with one build instruction and a package/path list. Source launch maps host imports to TypeScript source but still consumes the built client export. The package accepts no plugin config of its own.

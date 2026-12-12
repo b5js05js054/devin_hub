@@ -64,6 +64,10 @@ export function TerminalBody({ useTabInfo, useTerminal, useTheme, view, t }: Ter
           : <Button variant="outline" size="sm" onClick={() => { model.connect() }}>{t('reconnect')}</Button>)}
         {ended && newTerminal}
       </div>}
+      {state.info?.origin === 'agent' && <div className={css.agentNotice} role="status">
+        <span>{t('agentOrigin')}</span>
+        {state.info.control === 'agent' && <p>{t('agentTakeover')}</p>}
+      </div>}
       {state.info !== undefined && <TerminalScreen state={state} model={model} visible={tab.visible} label={t('title')} theme={theme} />}
       {error !== undefined && <p className={css.error} role="alert">{t('failed', { message: error })}</p>}
     </section>

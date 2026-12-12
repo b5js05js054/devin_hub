@@ -11,11 +11,12 @@ import type {
   AgentOptions,
   AgentStatus,
   CancelOptions,
+  ModelSelection,
   InboxTarget,
   PreStepDecision,
   RequestErrorAction,
 } from '@deepseek-ai/dsh-agent'
-import { agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
+import { AgentModel, agentEvents, assembleContextFor, installModelSelection } from '@deepseek-ai/dsh-agent'
 import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import {
   LlmError,
@@ -31,6 +32,7 @@ import type { EpochHeader, RequestContext, Session, SessionId, SessionSeq, TurnE
 import { canonicalHeader, headerEquals, ToolCallRecovery } from '@deepseek-ai/dsh-session'
 import { joinContextSections, renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
+import { ToolStep } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type { Context } from '@deepseek-ai/cordis'
 import { ReactLoopInbox } from './inbox.ts'
@@ -58,6 +60,8 @@ type PreparedStep =
     messages: UserMessage[]
     startsRequestSeries?: true
     assembly: PromptAssembly
+    selection: Readonly<ModelSelection> | undefined
+    toolStep: ToolStep
   }
 
 /** Remove adapter-derived values before plugins propose the next request config. */
@@ -96,6 +100,7 @@ function abortedCancelCause(signal: AbortSignal): AgentCancelCause | undefined {
 
 /** Drives one session through turn and step boundaries. */
 export class ReactLoopAgent implements Agent {
+  readonly model: AgentModel
   readonly inbox: ReactLoopInbox
   private phase: Phase
   private disposing = false
@@ -130,6 +135,12 @@ export class ReactLoopAgent implements Agent {
     this.dispatch = agentEvents(loopCtx, this)
     this.scope = createScope(loopCtx, this)
     this.ctx = this.scope.ctx
+    this.model = new AgentModel(() => {
+      const state = this.loopCtx.sessionProjections.stateOf(session, 'modelSelection')
+      if (state === undefined) throw new Error(`agent "${id}" cannot read model selection: its projection registration is not active`)
+      return state
+    }, session, options)
+    installModelSelection(this.ctx)
     this.inbox = new ReactLoopInbox(this.ctx.sessionProjections, session, this.dispatch)
     /* v8 ignore next -- the loop registers its own turnBoundary unit, so the key is always present */
     const lastTurn = this.loopCtx.sessionProjections.stateOf(session, 'turnBoundary')?.lastTurn ?? 0
@@ -280,10 +291,17 @@ export class ReactLoopAgent implements Agent {
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": pre-step outside running phase`)
     const signal = this.phase.abort.signal
     const claimed = this.inbox.claim(target, position.turn)
-    const assembly = await this.loopCtx.systemPrompt.assemble(assembleContextFor(this, signal))
+    const current = this.dispatch.waterfall('agent/current-model', {}, () => this.model.current())
+    const selection = current === undefined ? undefined : Object.freeze({ ...current })
+    const toolStep = ToolStep.capture(this.loopCtx.tools, this)
+    const assembly = await this.loopCtx.systemPrompt.assemble({
+      ...assembleContextFor(this, signal),
+      ...selection === undefined ? {} : { modelSelection: selection },
+      toolStep,
+    })
     signal.throwIfAborted()
     const decision = await this.dispatch.waterfall(
-      'agent/pre-step', { messages: claimed, ...position, signal },
+      'agent/pre-step', { messages: claimed, ...position, signal, ...selection === undefined ? {} : { modelSelection: selection } },
       (): Promise<PreStepDecision> => {
         const sections = renderContextSections(assembly)
         const context = this.runtimeContext.project(joinContextSections(sections), sections)
@@ -295,7 +313,7 @@ export class ReactLoopAgent implements Agent {
     )
     signal.throwIfAborted()
     if (decision.kind === 'reject') return decision
-    return { ...decision, assembly }
+    return { ...decision, assembly, selection, toolStep }
   }
 
   /** Whether the assembled tool schemas differ from the logged request header's. */
@@ -385,6 +403,11 @@ export class ReactLoopAgent implements Agent {
           ? error.failure
           : { message: errorChain(error), code: 'UNKNOWN' },
       }
+      try {
+        this.inbox.returnClaims()
+      } catch (recoveryError: unknown) {
+        this.throwError(new AggregateError([error, recoveryError], 'Failed input could not be returned to its inbox', { cause: error }))
+      }
       this.dispatch.emit('agent/error', { turn, step: phase.step, error })
     } finally {
       try {
@@ -415,8 +438,12 @@ export class ReactLoopAgent implements Agent {
     const renderedPrompt = renderPrompt(assembly)
     let firstAttempt = true
     while (true) {
-      const { config, preparedCall } = await this.prepareRequest(turn, step, signal)
-      const currentContext = this.loopCtx.systemPrompt.refreshContext(assembly, assembleContextFor(this, signal))
+      const { config, preparedCall } = await this.prepareRequest(turn, step, decision.selection, signal)
+      const currentContext = this.loopCtx.systemPrompt.refreshContext(assembly, {
+        ...assembleContextFor(this, signal),
+        ...decision.selection === undefined ? {} : { modelSelection: decision.selection },
+        toolStep: decision.toolStep,
+      })
       const sections = renderContextSections(currentContext)
       const context = this.runtimeContext.project(joinContextSections(sections), sections)
       signal.throwIfAborted()
@@ -440,12 +467,14 @@ export class ReactLoopAgent implements Agent {
             }
           } else {
             this.session.append('user/message', message, { surfaceOp: 'append' })
+            this.inbox.admitClaim(message.id)
           }
         }
       }
       if (context !== undefined && !contextAdmitted) {
         this.session.append('user/message', context, { surfaceOp: 'append' })
       }
+      if (firstAttempt) this.inbox.settleClaim()
       firstAttempt = false
       const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
       const live = new AssistantStreamAttempt(
@@ -557,7 +586,7 @@ export class ReactLoopAgent implements Agent {
         const toolCalls = message.content.filter(block => block.type === 'tool-call')
         if (toolCalls.length === 0) return { kind: 'completed' }
         const { concluded } = await executeToolCalls(
-          this.loopCtx, turn, step, toolCalls, signal,
+          this.loopCtx, turn, step, toolCalls, decision.toolStep, signal,
           context => this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context]),
         )
         return concluded ? { kind: 'completed' } : null
@@ -572,6 +601,7 @@ export class ReactLoopAgent implements Agent {
   private async prepareRequest(
     turn: number,
     step: number,
+    selection: Readonly<ModelSelection> | undefined,
     signal: AbortSignal,
   ): Promise<{ config: LlmCallConfig; preparedCall?: PreparedLlmCall }> {
     const { session } = this
@@ -580,15 +610,15 @@ export class ReactLoopAgent implements Agent {
     // effort owned by that exact model. Later steps re-resolve marked defaults.
     const persistedHeader = session.requestHeader()
     const persistedConfig = persistedHeader?.config
-    const route = { provider: this.options.provider ?? '', model: this.options.model ?? '' }
+    const route = { provider: selection?.provider ?? '', model: selection?.model ?? '' }
     const persistedReasoningEffort = persistedConfig?.provider === route.provider
       && persistedConfig.model === route.model
       && persistedHeader?.adapterDefaults?.reasoningEffort !== true
       ? persistedConfig.reasoningEffort
       : undefined
-    const reasoningEffort = this.options.reasoningEffort ?? persistedReasoningEffort
+    const reasoningEffort = selection === undefined ? persistedReasoningEffort : selection.reasoningEffort
     const maxTokens = this.options.maxTokens
-    const seedConfig = deepFreeze(structuredClone(
+    const previousConfig = structuredClone(
       this.requestHeaderLogged
         // oxlint-disable-next-line typescript/no-non-null-assertion -- the instance logged the header it now folds
         ? requestProposal(persistedHeader!)
@@ -597,11 +627,18 @@ export class ReactLoopAgent implements Agent {
           ...reasoningEffort === undefined ? {} : { reasoningEffort },
           ...maxTokens === undefined ? {} : { maxTokens },
         },
-    ))
-    const proposedConfig = await this.dispatch.waterfall(
+    )
+    const { reasoningEffort: _previousEffort, ...previousControls } = previousConfig
+    const seedConfig = deepFreeze(selection === undefined ? previousConfig : { ...previousControls, ...selection })
+    const resolvedConfig = await this.dispatch.waterfall(
       'agent/request', { turn, step, signal },
       () => Promise.resolve(seedConfig),
     )
+    const { reasoningEffort: _inheritedEffort, ...withoutInheritedEffort } = resolvedConfig
+    const proposedConfig = selection === undefined ? resolvedConfig : {
+      ...withoutInheritedEffort,
+      ...selection,
+    }
     signal.throwIfAborted()
     if (!proposedConfig.provider || !proposedConfig.model) {
       throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or supply both via the agent/request waterfall`)

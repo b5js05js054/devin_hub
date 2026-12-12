@@ -11,6 +11,7 @@
 
 export { DeepSeekHarness, HarnessSession, validatedSessionEvent } from './api.ts'
 export type { RunOptions } from './api.ts'
+export type { SdkUserQuestionRequest, SdkUserQuestionAnswer, SdkUserQuestionResult, SessionResumeParams } from '@deepseek-ai/dsh-sdk-protocol'
 export {
   HarnessClient,
   RequestTimeoutError,
